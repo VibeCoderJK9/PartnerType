@@ -5,6 +5,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-01
+
+Recurring affiliate commission. Database migrations `0021_affiliate_subscriptions` and
+`0022_affiliate_conv_sub_ref` are applied automatically on start; the new setting is off (0 months)
+until an administrator turns it on.
+
 ### Added
 
 - Affiliate recurring commissions: an administrator can set how many months (0–60, 0 by default,
