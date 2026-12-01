@@ -2,7 +2,7 @@
 # the demo seeders (a fixed, public admin password) and the test-only tools.
 # Pruned in a stage of their own so the files never reach a release layer;
 # the test stage below copies the full tree.
-FROM python:3.12-slim@sha256:4840d514c583a4d3d8cad3940e68dee6f0f6f3635c12fcd0a3d74c21a5b93a54 AS release-source
+FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS release-source
 WORKDIR /src
 COPY api/ api/
 COPY tools/ tools/
@@ -10,7 +10,7 @@ COPY deploy/ deploy/
 COPY js/ js/
 RUN rm -rf api/tests tools/test_database.py deploy/test-init.sh js/__tests__
 
-FROM python:3.12-slim@sha256:4840d514c583a4d3d8cad3940e68dee6f0f6f3635c12fcd0a3d74c21a5b93a54 AS runtime
+FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS runtime
 WORKDIR /app
 COPY requirements.txt .
 # Debian security updates are applied at build time: the base image lags behind
@@ -35,7 +35,7 @@ COPY img/ img/
 USER 10001
 CMD ["gunicorn", "--config", "gunicorn.conf.py", "server:create_app()"]
 
-FROM python:3.12-slim@sha256:4840d514c583a4d3d8cad3940e68dee6f0f6f3635c12fcd0a3d74c21a5b93a54 AS test
+FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS test
 WORKDIR /app
 COPY requirements.txt requirements-dev.txt ./
 RUN pip install --no-cache-dir -r requirements.txt -r requirements-dev.txt
