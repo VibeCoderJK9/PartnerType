@@ -5,8 +5,30 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-01
+
+Recurring affiliate commission. Database migrations `0021_affiliate_subscriptions` and
+`0022_affiliate_conv_sub_ref` are applied automatically on start; the new setting is off (0 months)
+until an administrator turns it on.
+
 ### Added
 
+- Affiliate recurring commissions: an administrator can set how many months (0–60, 0 by default,
+  with a 3-day calendar grace period) a partner earns commission on paid subscription renewals.
+  Subscriptions are tracked in `affiliate_subscriptions` (under row-level security and included in
+  GDPR exports) for both the generic webhook (optional `subscription_id` on `order.paid`, including
+  free-trial starts) and Stripe (`invoice.paid` with `billing_reason = subscription_cycle` across
+  pre-`2025-03-31.basil` and `2025-03-31.basil` payload shapes, checking window eligibility against
+  the invoice `created` time, ignoring mid-cycle `subscription_update` invoices, and deduplicating
+  first payments and free trials). Assigning an unattributed first subscription payment records the
+  subscription so future renewals go to that partner. Renewals are marked in the admin sales list
+  and on the partner's referral card, where initial/one-time purchases and renewals are counted
+  separately while pending and approved commission totals include both. Saving affiliate settings
+  refreshes the admin sales list immediately; switching renewals off, deactivating a partner, or
+  cancelling/fully refunding/rejecting/reversing the first subscription payment stops new renewals
+  and blocks approval of pending ones (while partial refunds on the first payment and free trials
+  remain unaffected), and Stripe subscription orders and renewals stay manual-approval only. See
+  `docs/AFFILIATE.md`.
 - AI assistant: the administrator can ask it to change how many units (for example licences) an
   open lead covers. The card shows the new quantity, the value recalculated from the deal's price
   per unit, the expected commission and, if asked, the new sales stage; nothing changes until the

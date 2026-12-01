@@ -32,6 +32,7 @@
   let selected = new Set();
   let busy = false;
   let rerenderBound = false;
+  let refreshSeq = 0;
 
   function el(tag, className, text) {
     const node = document.createElement(tag);
@@ -86,6 +87,8 @@
   // for the whole request, so only these say what happened to each order.
   const NOT_DONE = {
     partner_inactive: 'aff_result_partner_inactive',
+    initial_order_cancelled: 'aff_result_initial_cancelled',
+    recurring_disabled: 'aff_result_recurring_disabled',
     skipped: 'aff_result_skipped',
   };
 
@@ -114,17 +117,18 @@
   async function act(request, success, done) {
     if (busy) return;
     busy = true;
+    let shouldRender = true;
     try {
       const body = await request();
       if (done) report(body, success, done);
       else showToast('success', App.t(success), '');
       selected = new Set();
-      await refresh();
+      shouldRender = await refresh();
     } catch (error) {
       showToast('error', App.t('aff_action_failed'), error?.message || '');
     } finally {
       busy = false;
-      render();
+      if (shouldRender) render();
     }
   }
 
@@ -180,6 +184,25 @@
     return 'aff_partner_inactive_info';
   }
 
+  function initialOrderCancelled(item) {
+    return Boolean(item.is_renewal && item.initial_order_cancelled);
+  }
+
+  function recurringDisabled(item) {
+    return Boolean(item.is_renewal && data && data.recurring_months === 0);
+  }
+
+  function orderCell(item) {
+    if (!item.is_renewal) return item.order_id;
+    const wrap = el('div');
+    wrap.style.cssText = 'display:flex;gap:6px;align-items:center;flex-wrap:wrap';
+    wrap.append(
+      el('span', '', item.order_id),
+      el('span', 'badge badge-neutral', App.t('aff_renewal_badge')),
+    );
+    return wrap;
+  }
+
   function actions(item) {
     const cell = el('div');
     cell.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap';
@@ -197,6 +220,16 @@
     if (item.status === 'pending' && item.partner_active === false) {
       // The server refuses to approve it; say why and leave only Reject.
       cell.appendChild(el('span', 'text-xs text-tertiary', App.t(inactiveReason(item))));
+      const no = button('btn btn-secondary btn-sm', App.t('aff_reject'));
+      no.addEventListener('click', () => reject([item.id]));
+      cell.appendChild(no);
+    } else if (item.status === 'pending' && initialOrderCancelled(item)) {
+      cell.appendChild(el('span', 'text-xs text-tertiary', App.t('aff_initial_cancelled_info')));
+      const no = button('btn btn-secondary btn-sm', App.t('aff_reject'));
+      no.addEventListener('click', () => reject([item.id]));
+      cell.appendChild(no);
+    } else if (item.status === 'pending' && recurringDisabled(item)) {
+      cell.appendChild(el('span', 'text-xs text-tertiary', App.t('aff_recurring_disabled_info')));
       const no = button('btn btn-secondary btn-sm', App.t('aff_reject'));
       no.addEventListener('click', () => reject([item.id]));
       cell.appendChild(no);
@@ -219,7 +252,8 @@
   }
 
   function checkbox(item) {
-    if (!isAdmin() || item.status !== 'pending' || item.partner_active === false) {
+    if (!isAdmin() || item.status !== 'pending' || item.partner_active === false
+      || initialOrderCancelled(item) || recurringDisabled(item)) {
       return el('span');
     }
     const box = document.createElement('input');
@@ -250,8 +284,7 @@
       status = choose.value;
       page = 1;
       selected = new Set();
-      await refresh();
-      render();
+      if (await refresh()) render();
     });
     bar.appendChild(choose);
     if (isAdmin() && selected.size) {
@@ -289,7 +322,7 @@
         App.t(`aff_status_${item.status}`));
       const cells = [
         checkbox(item),
-        item.order_id,
+        orderCell(item),
         day(item.occurred_at),
         item.partner_name || App.t('aff_no_partner'),
         amount,
@@ -320,16 +353,14 @@
     prev.addEventListener('click', async () => {
       page -= 1;
       selected = new Set();
-      await refresh();
-      render();
+      if (await refresh()) render();
     });
     const next = button('btn btn-secondary btn-sm', App.t('aff_next'));
     next.disabled = page >= pages;
     next.addEventListener('click', async () => {
       page += 1;
       selected = new Set();
-      await refresh();
-      render();
+      if (await refresh()) render();
     });
     bar.append(prev, el('span', 'text-sm text-secondary',
       App.t('aff_page', { page, pages })), next);
@@ -354,14 +385,25 @@
   }
 
   async function refresh() {
+    const seq = ++refreshSeq;
     const query = new URLSearchParams({ page: String(page) });
     if (status) query.set('status', status);
     try {
       const body = await ApiClient.get(`${LIST_URL}?${query}`);
+      if (seq !== refreshSeq) return false;
       data = body && Array.isArray(body.items) ? body : null;
     } catch {
+      if (seq !== refreshSeq) return false;
       data = null;
     }
+    return true;
+  }
+
+  async function reload() {
+    if (!document.getElementById('affiliate-sales')) return;
+    if (!await refresh()) return;
+    selected = new Set();
+    render();
   }
 
   async function load() {
@@ -384,6 +426,6 @@
     }
   }
 
-  global.AffiliateSales = { load, render };
+  global.AffiliateSales = { load, reload, render };
   document.addEventListener('DOMContentLoaded', load);
 })(window);

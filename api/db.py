@@ -7,7 +7,7 @@ from api.postgres import Connection, system_context
 from api.i18n import t
 
 REJECTED_RETENTION_DAYS = 7
-SCHEMA_VERSION = '0020_audit_log_append_only'
+SCHEMA_VERSION = '0022_affiliate_conv_sub_ref'
 
 
 def get_conn():

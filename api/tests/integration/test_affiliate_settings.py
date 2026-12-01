@@ -16,6 +16,7 @@ def test_everything_is_off_by_default(admin_token, call_api):
     assert body["enabled"] is False
     assert body["auto_approve"] is False
     assert (body["cookie_days"], body["auto_approve_days"]) == (30, 14)
+    assert body["recurring_months"] == 0
     assert body["shop_url"] == ""
     assert body["secret"] is None
     assert body["currency"] == "PLN"
@@ -53,6 +54,12 @@ def test_nobody_else_configures_it(who, request, admin_user, call_api):
     {"cookie_days": 366},
     {"cookie_days": True},
     {"auto_approve_days": "14"},
+    {"recurring_months": -1},
+    {"recurring_months": 61},
+    {"recurring_months": True},
+    {"recurring_months": False},
+    {"recurring_months": "12"},
+    {"recurring_months": None},
     {"currency": "EUR"},
     {"shop_url": "http://shop.example.com/"},
     {"shop_url": "javascript:alert(1)"},
@@ -66,6 +73,36 @@ def test_invalid_settings_are_refused(admin_token, call_api, body):
     status, response = call_api("PATCH", "/api/affiliate/settings", token=admin_token, body=body)
     assert status == 400
     assert response["error"]
+
+
+@pytest.mark.parametrize("months", [0, 12, 60])
+def test_recurring_months_saves_within_bounds_and_is_audited(admin_token, call_api, mocker, months):
+    mocker.stopall()
+    status, body = call_api("PATCH", "/api/affiliate/settings", token=admin_token,
+                            body={"recurring_months": months})
+    assert status == 200
+    assert body["recurring_months"] == months
+    get_status, view = call_api("GET", "/api/affiliate/settings", token=admin_token)
+    assert get_status == 200
+    assert view["recurring_months"] == months
+    with get_conn() as conn:
+        entry = conn.execute(
+            """SELECT action, entity, entity_id, detail FROM audit_log
+                WHERE action = 'affiliate.settings'
+                  AND entity_id = 'affiliate_recurring_months'
+                ORDER BY id DESC LIMIT 1""",
+        ).fetchone()
+    assert entry is not None
+    assert (entry["action"], entry["entity"], entry["entity_id"], entry["detail"]) == (
+        "affiliate.settings", "settings", "affiliate_recurring_months", str(months))
+
+
+@pytest.mark.parametrize("who", ["manager_user", "partner_user"])
+def test_non_admin_cannot_change_recurring_months(who, request, admin_user, call_api):
+    token = login(call_api, request.getfixturevalue(who))
+    status, _ = call_api("PATCH", "/api/affiliate/settings", token=token,
+                         body={"recurring_months": 12})
+    assert status == 403
 
 
 def test_a_local_shop_may_use_plain_http(admin_token, call_api):

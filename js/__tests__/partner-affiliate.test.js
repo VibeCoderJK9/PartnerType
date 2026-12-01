@@ -114,4 +114,113 @@ describe("my referral link", () => {
     await flush();
     expect(showToast).toHaveBeenCalledWith("warning", pl.int_copy_failed, "");
   });
+
+  it("hides renewals tile and orders table when renewals and recurring_months are zero and orders are empty", async () => {
+    const card = await mount({ ...SUMMARY, renewals: 0, recurring_months: 0, orders: [] });
+    expect(document.getElementById("affiliate-renewals")).toBeNull();
+    expect(card.querySelector("table")).toBeNull();
+    expect(card.textContent).not.toContain(pl.aff_recent_orders);
+  });
+
+  it("shows renewals tile when recurring_months is enabled or renewals exist", async () => {
+    await mount({ ...SUMMARY, renewals: 0, recurring_months: 12, orders: [] });
+    expect(document.getElementById("affiliate-renewals").textContent).toBe("0");
+
+    await mount({ ...SUMMARY, renewals: 2, recurring_months: 0, orders: [] });
+    expect(document.getElementById("affiliate-renewals").textContent).toBe("2");
+  });
+
+  it("renders recent orders with renewal badges only on renewal rows", async () => {
+    const card = await mount({
+      ...SUMMARY,
+      renewals: 1,
+      recurring_months: 12,
+      orders: [
+        {
+          id: 10, order_id: "ORD-1", status: "approved", amount: "100.00",
+          currency: "PLN", occurred_at: "2026-11-01T10:00:00+00:00",
+          commission: "10.00", is_renewal: false,
+        },
+        {
+          id: 11, order_id: "ORD-2", status: "pending", amount: "100.00",
+          currency: "PLN", occurred_at: "2026-12-01T10:00:00+00:00",
+          commission: null, is_renewal: true,
+        },
+      ],
+    });
+    expect(card.textContent).toContain(pl.aff_recent_orders);
+    const rows = card.querySelectorAll("tbody tr");
+    expect(rows).toHaveLength(2);
+    expect(rows[0].textContent).toContain("ORD-1");
+    expect(rows[0].textContent).not.toContain(pl.aff_renewal_badge);
+    expect(rows[0].textContent).toContain(pl.aff_status_approved);
+    expect(rows[1].textContent).toContain("ORD-2");
+    expect(rows[1].textContent).toContain(pl.aff_renewal_badge);
+    expect(rows[1].textContent).toContain(pl.aff_status_pending);
+    expect(rows[1].textContent).toContain("—");
+  });
+
+  it("renders hostile order_id in recent orders strictly as text", async () => {
+    const hostile = '<script>window.pwned=1</script><img src=x onerror="alert(1)">';
+    const card = await mount({
+      ...SUMMARY,
+      renewals: 1,
+      recurring_months: 12,
+      orders: [{
+        id: 12, order_id: hostile, status: "pending", amount: "50.00",
+        currency: "PLN", occurred_at: "2026-12-01T10:00:00+00:00",
+        commission: "5.00", is_renewal: true,
+      }],
+    });
+    expect(card.querySelector("script, img")).toBeNull();
+    expect(card.textContent).toContain(hostile);
+    expect(card.textContent).toContain(pl.aff_renewal_badge);
+    expect(window.pwned).toBeUndefined();
+  });
+
+  it("renders null, undefined and empty money values as em-dash instead of zero", async () => {
+    const card = await mount({
+      ...SUMMARY,
+      pending_commission: null,
+      approved_commission: "",
+      orders: [{
+        id: 13, order_id: "ORD-MISSING", status: "pending", amount: undefined,
+        currency: "PLN", occurred_at: "2026-12-01T10:00:00+00:00",
+        commission: "", is_renewal: false,
+      }],
+    });
+    expect(document.getElementById("affiliate-pending").textContent).toBe("—");
+    expect(document.getElementById("affiliate-approved").textContent).toBe("—");
+    const cells = card.querySelectorAll("tbody tr td");
+    expect(cells[2].textContent).toBe("—");
+    expect(cells[3].textContent).toBe("—");
+  });
+
+  it("displays separate Purchases and Renewals counts alongside combined commission totals", async () => {
+    const card = await mount({
+      ...SUMMARY,
+      purchases: 1,
+      renewals: 1,
+      recurring_months: 12,
+      pending_commission: "20.00",
+      approved_commission: "10.00",
+      orders: [
+        {
+          id: 20, order_id: "SUB-INIT-1", status: "approved", amount: "100.00",
+          currency: "PLN", occurred_at: "2026-11-01T10:00:00+00:00",
+          commission: "10.00", is_renewal: false,
+        },
+        {
+          id: 21, order_id: "SUB-REN-1", status: "pending", amount: "200.00",
+          currency: "PLN", occurred_at: "2026-12-01T10:00:00+00:00",
+          commission: "20.00", is_renewal: true,
+        },
+      ],
+    });
+    expect(document.getElementById("affiliate-purchases").textContent).toBe("1");
+    expect(document.getElementById("affiliate-renewals").textContent).toBe("1");
+    expect(document.getElementById("affiliate-pending").textContent).toBe(money(20));
+    expect(document.getElementById("affiliate-approved").textContent).toBe(money(10));
+    expect(card.querySelectorAll("tbody tr")).toHaveLength(2);
+  });
 });
