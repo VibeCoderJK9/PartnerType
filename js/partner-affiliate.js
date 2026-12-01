@@ -11,6 +11,15 @@
 
   const SUMMARY_URL = '/api/affiliate/me';
   const LINK_URL = '/api/affiliate/me/link';
+  const BADGES = {
+    pending: 'badge-warning',
+    unattributed: 'badge-neutral',
+    approved: 'badge-success',
+    rejected: 'badge-neutral',
+    refunded: 'badge-neutral',
+    refund_after_approval: 'badge-error',
+    reversed: 'badge-neutral',
+  };
 
   let summary = null;
   let rerenderBound = false;
@@ -26,12 +35,69 @@
     return App.lang === 'en' ? 'en-GB' : 'pl-PL';
   }
 
-  function money(amount) {
+  function money(amount, currency) {
+    if (amount === null || amount === undefined || amount === '') return '—';
     const value = Number(amount);
     if (!Number.isFinite(value)) return '—';
     return new Intl.NumberFormat(locale(), {
-      style: 'currency', currency: summary.currency || 'PLN',
+      style: 'currency', currency: currency || summary.currency || 'PLN',
     }).format(value);
+  }
+
+  function day(iso) {
+    if (!iso) return '—';
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return String(iso);
+    return new Intl.DateTimeFormat(locale(), {
+      day: '2-digit', month: '2-digit', year: 'numeric',
+    }).format(date);
+  }
+
+  function orderCell(item) {
+    if (!item.is_renewal) return item.order_id;
+    const wrap = el('div');
+    wrap.style.cssText = 'display:flex;gap:6px;align-items:center;flex-wrap:wrap';
+    wrap.append(
+      el('span', '', item.order_id),
+      el('span', 'badge badge-neutral', App.t('aff_renewal_badge')),
+    );
+    return wrap;
+  }
+
+  function ordersTable(orders) {
+    const wrap = el('div', 'table-scroll');
+    wrap.style.marginTop = '8px';
+    const tbl = el('table', 'data-table');
+    const head = el('tr');
+    for (const key of ['aff_col_order', 'aff_col_date', 'aff_col_amount',
+      'aff_col_commission', 'aff_col_status']) {
+      head.appendChild(el('th', '', App.t(key)));
+    }
+    const thead = el('thead');
+    thead.appendChild(head);
+    const tbody = el('tbody');
+    for (const item of orders) {
+      const row = el('tr');
+      const badge = el('span', `badge ${BADGES[item.status] || 'badge-neutral'}`,
+        App.t(`aff_status_${item.status}`));
+      const cells = [
+        orderCell(item),
+        day(item.occurred_at),
+        money(item.amount, item.currency),
+        item.commission == null ? '—' : money(item.commission, item.currency),
+        badge,
+      ];
+      for (const cell of cells) {
+        const td = el('td');
+        if (cell instanceof Node) td.appendChild(cell);
+        else td.textContent = String(cell ?? '');
+        row.appendChild(td);
+      }
+      tbody.appendChild(row);
+    }
+    tbl.append(thead, tbody);
+    wrap.appendChild(tbl);
+    return wrap;
   }
 
   async function copy(text, input) {
@@ -122,7 +188,15 @@
       stat('aff_pending_commission', money(summary.pending_commission), 'affiliate-pending'),
       stat('aff_approved_commission', money(summary.approved_commission), 'affiliate-approved'),
     );
+    if ((summary.renewals || 0) > 0 || (summary.recurring_months || 0) > 0) {
+      stats.appendChild(stat('aff_renewals', String(summary.renewals ?? 0), 'affiliate-renewals'));
+    }
     host.appendChild(stats);
+    if (Array.isArray(summary.orders) && summary.orders.length > 0) {
+      const heading = el('div', 'text-xs text-tertiary', App.t('aff_recent_orders'));
+      heading.style.marginTop = '16px';
+      host.append(heading, ordersTable(summary.orders));
+    }
   }
 
   async function load() {

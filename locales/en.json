@@ -1899,7 +1899,7 @@
     "audit_action_affiliate_reverse": "Affiliate commission reversed",
     "audit_action_affiliate_settings": "Affiliate settings changed",
     "aff_stripe_title": "Stripe",
-    "aff_stripe_hint": "Add this address as an endpoint in the Stripe Dashboard with the events checkout.session.completed, checkout.session.async_payment_succeeded and charge.refunded, then paste its signing secret here.",
+    "aff_stripe_hint": "Add this address as an endpoint in the Stripe Dashboard with the events checkout.session.completed, checkout.session.async_payment_succeeded, invoice.paid and charge.refunded, then paste its signing secret here.",
     "aff_stripe_none": "No Stripe signing secret yet.",
     "aff_stripe_secret": "Stripe signing secret",
     "aff_stripe_save": "Save Stripe secret",
@@ -1913,6 +1913,15 @@
     "aff_result_partner_inactive": "Not approved: {orders}. The partner is no longer active.",
     "aff_result_skipped": "Not changed: {orders}. The status changed in the meantime; the list now shows the current one.",
     "aff_partner_erased_info": "The partner's data was erased on request, so this order cannot be approved. Reject the order.",
-    "aff_partner_removed_info": "The partner's account no longer exists, so this order cannot be approved. Reject the order."
+    "aff_partner_removed_info": "The partner's account no longer exists, so this order cannot be approved. Reject the order.",
+    "aff_recurring_months": "Commission on renewals for (months)",
+    "aff_recurring_months_hint": "0 means first payment only. Suggested: 12, maximum: 60.",
+    "aff_renewal_badge": "Renewal",
+    "aff_renewals": "Renewals",
+    "aff_recent_orders": "Recent orders",
+    "aff_recurring_disabled_info": "Renewal commissions are turned off, so this renewal can be rejected or approved after enabling renewals.",
+    "aff_result_recurring_disabled": "Not approved: {orders}. Renewal commissions are turned off in settings.",
+    "aff_initial_cancelled_info": "The first subscription payment was refunded or cancelled, so this renewal can be rejected.",
+    "aff_result_initial_cancelled": "Not approved: {orders}. The first subscription payment was refunded or cancelled."
   }
 }

@@ -1935,7 +1935,7 @@
     "audit_action_affiliate_reverse": "Cofnięto prowizję afiliacyjną",
     "audit_action_affiliate_settings": "Zmieniono ustawienia programu afiliacyjnego",
     "aff_stripe_title": "Stripe",
-    "aff_stripe_hint": "Dodaj ten adres jako endpoint w panelu Stripe ze zdarzeniami checkout.session.completed, checkout.session.async_payment_succeeded i charge.refunded, a potem wklej tu jego sekret do podpisu.",
+    "aff_stripe_hint": "Dodaj ten adres jako endpoint w panelu Stripe ze zdarzeniami checkout.session.completed, checkout.session.async_payment_succeeded, invoice.paid i charge.refunded, a potem wklej tu jego sekret do podpisu.",
     "aff_stripe_none": "Nie ma jeszcze sekretu do podpisu Stripe.",
     "aff_stripe_secret": "Sekret do podpisu Stripe",
     "aff_stripe_save": "Zapisz sekret Stripe",
@@ -1951,6 +1951,15 @@
     "aff_result_partner_inactive": "Nie zatwierdzono: {orders}. Partner nie jest już aktywny.",
     "aff_result_skipped": "Bez zmian: {orders}. Status zmienił się w międzyczasie; lista pokazuje już aktualny.",
     "aff_partner_erased_info": "Dane partnera usunięto na jego żądanie, więc tego zamówienia nie można zatwierdzić. Odrzuć zamówienie.",
-    "aff_partner_removed_info": "Konto partnera już nie istnieje, więc tego zamówienia nie można zatwierdzić. Odrzuć zamówienie."
+    "aff_partner_removed_info": "Konto partnera już nie istnieje, więc tego zamówienia nie można zatwierdzić. Odrzuć zamówienie.",
+    "aff_recurring_months": "Prowizja za odnowienia przez (miesiące)",
+    "aff_recurring_months_hint": "0 oznacza prowizję tylko za pierwszą płatność. Zalecane: 12, maksymalnie: 60.",
+    "aff_renewal_badge": "Odnowienie",
+    "aff_renewals": "Odnowienia",
+    "aff_recent_orders": "Ostatnie zamówienia",
+    "aff_recurring_disabled_info": "Prowizja za odnowienia jest wyłączona. Włącz odnowienia w ustawieniach, aby zatwierdzić to zamówienie, albo je odrzuć.",
+    "aff_result_recurring_disabled": "Nie zatwierdzono: {orders}. Prowizja za odnowienia jest wyłączona w ustawieniach.",
+    "aff_initial_cancelled_info": "Pierwsza płatność za subskrypcję została zwrócona lub anulowana. Odrzuć to odnowienie.",
+    "aff_result_initial_cancelled": "Nie zatwierdzono: {orders}. Pierwsza płatność za subskrypcję została zwrócona lub anulowana."
   }
 }

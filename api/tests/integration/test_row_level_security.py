@@ -25,6 +25,7 @@ RLS_TABLES = (
     "partner_bonus_assignments", "notifications", "users",
     "registration_field_values", "audit_log",
     "affiliate_links", "affiliate_clicks", "affiliate_conversions",
+    "affiliate_subscriptions",
 )
 
 # table -> (key column, a text column the update test rewrites)
@@ -44,6 +45,7 @@ MUTABLE = {
     "affiliate_links": ("id", "code"),
     "affiliate_clicks": ("id", "click_id"),
     "affiliate_conversions": ("id", "ref"),
+    "affiliate_subscriptions": ("id", "subscription_id"),
 }
 
 # Tables every signed-in account reads but only staff write. Nothing in them
@@ -122,6 +124,12 @@ def _seed_partner(conn, partner, tag, field_id, reg_field_id, bonus_def_id):
                    partner_id, link_id, body_sha256)
            VALUES (?, 'webhook', 'pending', 100, 'PLN', now(), ?, ?, ?, ?) RETURNING id""",
         (f"order-{tag}", f"ref{tag}", pid, ids["affiliate_links"], "0" * 64),
+    ).fetchone()["id"]
+    ids["affiliate_subscriptions"] = conn.execute(
+        """INSERT INTO affiliate_subscriptions
+                  (source, subscription_id, partner_id, link_id, started_at)
+           VALUES ('webhook', ?, ?, ?, now()) RETURNING id""",
+        (f"sub-{tag}", pid, ids["affiliate_links"]),
     ).fetchone()["id"]
     return ids
 
@@ -362,6 +370,7 @@ def test_staff_and_observer_see_every_partner(two_partners, admin_user, manager_
     # Read-only and leads only: no money, and no writing to a lead.
     assert _visible_ids("commission_payouts", observer) == set()
     assert _visible_ids("affiliate_conversions", observer) == set()
+    assert _visible_ids("affiliate_subscriptions", observer) == set()
     with user_context(observer), get_conn() as conn:
         assert conn.execute("UPDATE leads SET notes = 'x' WHERE id = ?", (a["leads"],)).rowcount == 0
 
@@ -571,6 +580,30 @@ def test_partner_cannot_count_clicks_or_report_orders_himself(two_partners):
             "UPDATE affiliate_conversions SET status = 'approved' WHERE id = ?",
             (a["affiliate_conversions"],)).rowcount
     assert changed == 0
+
+
+def test_partner_cannot_create_or_modify_subscriptions_himself(two_partners):
+    partner_a, _b, a, _bb = two_partners
+    with user_context(partner_a), get_conn() as conn:
+        with pytest.raises(errors.InsufficientPrivilege):
+            conn.execute(
+                """INSERT INTO affiliate_subscriptions
+                          (source, subscription_id, partner_id, link_id, started_at)
+                   VALUES ('webhook', 'sub-forged', ?, ?, now())""",
+                (partner_a["id"], a["affiliate_links"]),
+            )
+    with user_context(partner_a), get_conn() as conn:
+        changed = conn.execute(
+            "UPDATE affiliate_subscriptions SET subscription_id = 'hijacked' WHERE id = ?",
+            (a["affiliate_subscriptions"],)).rowcount
+        removed = conn.execute(
+            "DELETE FROM affiliate_subscriptions WHERE id = ?",
+            (a["affiliate_subscriptions"],)).rowcount
+    assert changed == 0
+    assert removed == 0
+    with get_conn() as conn:
+        assert _one(conn, "SELECT subscription_id FROM affiliate_subscriptions WHERE id = ?",
+                    (a["affiliate_subscriptions"],)) != "hijacked"
 
 
 def test_held_refunds_are_for_the_instance_only(two_partners, admin_user, manager_user):

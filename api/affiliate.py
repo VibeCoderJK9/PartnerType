@@ -18,6 +18,7 @@ body, only the order id, net amount, currency, time, partner code or click id
 and the SHA-256 of the body. See docs/AFFILIATE.md.
 """
 import base64
+import calendar
 import hashlib
 import hmac
 import ipaddress
@@ -72,6 +73,11 @@ KEY_SHOP_URL = "affiliate_shop_url"
 KEY_COOKIE_DAYS = "affiliate_cookie_days"
 KEY_AUTO_APPROVE = "affiliate_auto_approve"
 KEY_AUTO_APPROVE_DAYS = "affiliate_auto_approve_days"
+KEY_RECURRING_MONTHS = "affiliate_recurring_months"
+MAX_RECURRING_MONTHS = 60
+# Calendar grace days beyond the configured renewal months so anniversary invoices
+# finalized a few hours late still qualify.
+RENEWAL_WINDOW_GRACE_DAYS = 3
 
 DEFAULTS = {
     KEY_ENABLED: "0",
@@ -79,6 +85,7 @@ DEFAULTS = {
     KEY_COOKIE_DAYS: "30",
     KEY_AUTO_APPROVE: "0",
     KEY_AUTO_APPROVE_DAYS: "14",
+    KEY_RECURRING_MONTHS: "0",
 }
 
 CONVERSION_STATUSES = (
@@ -88,6 +95,7 @@ CONVERSION_STATUSES = (
 
 STRIPE_SIGNATURE_HEADER = "Stripe-Signature"
 STRIPE_PAID_EVENTS = ("checkout.session.completed", "checkout.session.async_payment_succeeded")
+STRIPE_INVOICE_EVENT = "invoice.paid"
 STRIPE_REFUND_EVENT = "charge.refunded"
 # Currencies Stripe counts in whole units rather than hundredths.
 STRIPE_ZERO_DECIMAL = frozenset(
@@ -98,7 +106,9 @@ ORDER_PAID = "order.paid"
 ORDER_REFUNDED = "order.refunded"
 PING = "ping"
 EVENTS = (ORDER_PAID, ORDER_REFUNDED, PING)
-_EVENT_FIELDS = {"event", "order_id", "amount", "currency", "ref", "occurred_at"}
+_EVENT_FIELDS = {
+    "event", "order_id", "amount", "currency", "ref", "occurred_at", "subscription_id",
+}
 
 _ORDER_ID_RE = re.compile(r"^[\x21-\x7e]{1,128}$")
 _REF_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -164,6 +174,14 @@ def _parse_days(value, field):
     return str(value)
 
 
+def _parse_months(value, field):
+    if (isinstance(value, bool) or not isinstance(value, int)
+            or not 0 <= value <= MAX_RECURRING_MONTHS):
+        raise ValueError(t("Field '{field}' must be a whole number of months from 0 to {max}.",
+                           field=field, max=MAX_RECURRING_MONTHS))
+    return str(value)
+
+
 def parse_shop_url(value):
     """The one address /r/ may send a visitor to.
 
@@ -198,6 +216,7 @@ _SETTING_FIELDS = {
     "cookie_days": (KEY_COOKIE_DAYS, _parse_days),
     "auto_approve": (KEY_AUTO_APPROVE, _parse_switch),
     "auto_approve_days": (KEY_AUTO_APPROVE_DAYS, _parse_days),
+    "recurring_months": (KEY_RECURRING_MONTHS, _parse_months),
 }
 
 
@@ -238,6 +257,7 @@ def settings_view(user):
         "cookie_days": int(values[KEY_COOKIE_DAYS]),
         "auto_approve": values[KEY_AUTO_APPROVE] == "1",
         "auto_approve_days": int(values[KEY_AUTO_APPROVE_DAYS]),
+        "recurring_months": int(values[KEY_RECURRING_MONTHS]),
         "currency": values["currency"],
         "webhook_url": f"{base}/api/affiliate/webhook",
         "stripe_webhook_url": f"{base}/api/affiliate/stripe",
@@ -533,12 +553,20 @@ def parse_event(body, currency, now=None):
             raise _bad(N_("Field 'ref' must be a partner code or a click id."))
     else:
         ref = None
+    sub_id = body.get("subscription_id")
+    if sub_id is not None and sub_id != "":
+        if not isinstance(sub_id, str) or not _ORDER_ID_RE.fullmatch(sub_id):
+            raise _bad(N_("Field 'subscription_id' must be up to {max} printable ASCII characters."),
+                       max=MAX_ORDER_ID)
+    else:
+        sub_id = None
     return {
         "event": event,
         "order_id": order_id,
         "amount": amount,
         "currency": currency,
         "ref": ref,
+        "subscription_id": sub_id,
         "occurred_at": _parse_time(body.get("occurred_at"), now),
     }
 
@@ -638,7 +666,62 @@ def sweep_early_refunds(conn):
         (EARLY_REFUND_RETENTION_DAYS,)).rowcount
 
 
-def record_order(event, body_sha256, source="webhook", payment_ref=None, other_refs=()):
+def _add_months(moment, months):
+    """Add exact calendar months to `moment`, clamping the day to month length."""
+    total_months = (moment.month - 1) + months
+    year = moment.year + total_months // 12
+    month = total_months % 12 + 1
+    day = min(moment.day, calendar.monthrange(year, month)[1])
+    return moment.replace(year=year, month=month, day=day)
+
+
+def _find_subscription(conn, source, external_id):
+    return conn.execute(
+        """SELECT id, source, subscription_id, partner_id, link_id, click_id, started_at
+             FROM affiliate_subscriptions
+            WHERE source = ? AND subscription_id = ?""",
+        (source, external_id),
+    ).fetchone()
+
+
+def _ensure_subscription(conn, source, external_id, partner_id, link_id, click_id, started_at):
+    """Record a subscription once and return its row id."""
+    row = conn.execute(
+        """INSERT INTO affiliate_subscriptions
+                  (source, subscription_id, partner_id, link_id, click_id, started_at)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT (source, subscription_id) DO NOTHING
+           RETURNING id""",
+        (source, external_id, partner_id, link_id, click_id, started_at),
+    ).fetchone()
+    if row is not None:
+        return row["id"]
+    existing = _find_subscription(conn, source, external_id)
+    return existing["id"] if existing is not None else None
+
+
+_INVALID_INITIAL_COND = (
+    "(init.status IN ('refunded', 'rejected', 'reversed')"
+    " OR (init.status = 'refund_after_approval'"
+    " AND init.refunded_amount IS NOT NULL"
+    " AND init.refunded_amount >= init.amount))"
+)
+
+
+def _subscription_first_payment_invalid(conn, sub_id):
+    """Return True when the subscription's initial payment was fully refunded,
+    rejected, reversed, or fully refunded after approval."""
+    return conn.execute(
+        f"""SELECT 1 FROM affiliate_conversions init
+             WHERE init.subscription_id = ? AND NOT init.is_renewal
+               AND {_INVALID_INITIAL_COND}
+             LIMIT 1""",
+        (sub_id,),
+    ).fetchone() is not None
+
+
+def record_order(event, body_sha256, source="webhook", payment_ref=None, other_refs=(),
+                 subscription_id=None, require_subscription=False, window_at=None):
     """Store one paid order once; return (status code, response body).
 
     `payment_ref` is the Stripe id a later refund is matched by; `other_refs`
@@ -650,10 +733,18 @@ def record_order(event, body_sha256, source="webhook", payment_ref=None, other_r
     refused (409) and nothing changes. A refund that arrived first is applied
     at once, so the order starts out refunded (or partly) and never waits as
     if it were payable.
+
+    When `subscription_id` is present, the first attributed order records the
+    subscription (a zero-amount trial records the subscription without a
+    conversion) and later renewals inherit the partner for the configured
+    number of calendar months.
     """
+    external_sub = subscription_id or event.get("subscription_id") or None
     conn = get_conn()
     try:
         conn.begin()
+        if external_sub is not None:
+            _lock(conn, f"affiliate-sub:{source}:{external_sub}")
         _lock(conn, f"affiliate-order:{event['order_id']}")
         payment_refs = sorted({ref for ref in (payment_ref, *other_refs) if ref})
         # Sorted, as the refund side takes them, so the two never wait on
@@ -672,7 +763,66 @@ def record_order(event, body_sha256, source="webhook", payment_ref=None, other_r
                     409, "order_conflict",
                     t("This order id was already reported with a different amount or currency."))
             return 200, _conversion_result(existing)
-        partner_id, link_id, click_id = _attribution(conn, event["ref"])
+        if source == "stripe":
+            # Stripe Checkout and invoice.paid events can reference the same
+            # payment under different order ids; match any shared payment ref
+            # before inserting so the unique payment_ref index never fails.
+            lookup_refs = sorted({event["order_id"], *payment_refs})
+            by_payment = conn.execute(
+                """SELECT id, status FROM affiliate_conversions
+                    WHERE source = 'stripe' AND payment_ref = ANY(?) LIMIT 1""",
+                (lookup_refs,),
+            ).fetchone()
+            if by_payment is not None:
+                conn.rollback()
+                return 200, _conversion_result(by_payment)
+        sub_row_id = None
+        is_renewal = False
+        if external_sub is not None:
+            sub = _find_subscription(conn, source, external_sub)
+            if sub is not None:
+                if event["amount"] == 0:
+                    conn.rollback()
+                    return 200, {"status": "ignored"}
+                has_prior = conn.execute(
+                    "SELECT 1 FROM affiliate_conversions WHERE subscription_id = ? LIMIT 1",
+                    (sub["id"],),
+                ).fetchone() is not None
+                is_renewal = has_prior
+                if is_renewal:
+                    recurring_months = int(_read_settings(conn)[KEY_RECURRING_MONTHS])
+                    deadline = (
+                        _add_months(sub["started_at"], recurring_months)
+                        + timedelta(days=RENEWAL_WINDOW_GRACE_DAYS)
+                    )
+                    if (recurring_months <= 0
+                            or (window_at or event["occurred_at"]) > deadline
+                            or _subscription_first_payment_invalid(conn, sub["id"])):
+                        conn.rollback()
+                        return 200, {"status": "ignored"}
+                if sub["partner_id"] is None or not _partner_is_active(conn, sub["partner_id"]):
+                    conn.rollback()
+                    return 200, {"status": "ignored"}
+                partner_id, link_id, click_id = sub["partner_id"], sub["link_id"], sub["click_id"]
+                sub_row_id = sub["id"]
+            elif require_subscription:
+                conn.rollback()
+                return 200, {"status": "ignored"}
+            else:
+                partner_id, link_id, click_id = _attribution(conn, event["ref"])
+                if partner_id is not None:
+                    sub_row_id = _ensure_subscription(
+                        conn, source, external_sub, partner_id, link_id, click_id,
+                        event["occurred_at"],
+                    )
+                    if event["amount"] == 0:
+                        conn.commit()
+                        return 200, {"status": "subscription_recorded"}
+                elif event["amount"] == 0:
+                    conn.rollback()
+                    return 200, {"status": "ignored"}
+        else:
+            partner_id, link_id, click_id = _attribution(conn, event["ref"])
         status = "pending" if partner_id else "unattributed"
         refunded, refunded_at = _take_held_refund(
             conn, source, [event["order_id"]] if source == "webhook" else payment_refs,
@@ -683,12 +833,14 @@ def record_order(event, body_sha256, source="webhook", payment_ref=None, other_r
             """INSERT INTO affiliate_conversions
                       (order_id, source, status, amount, currency, occurred_at, ref,
                        partner_id, link_id, click_id, body_sha256, payment_ref,
-                       refunded_amount, refunded_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       refunded_amount, refunded_at, subscription_id, is_renewal,
+                       external_subscription_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                RETURNING id, status""",
             (event["order_id"], source, status, event["amount"], event["currency"],
              event["occurred_at"], event["ref"], partner_id, link_id, click_id,
-             body_sha256, payment_ref, refunded, refunded_at),
+             body_sha256, payment_ref, refunded, refunded_at, sub_row_id, is_renewal,
+             external_sub),
         ).fetchone()
         conn.commit()
         return 200, _conversion_result(row)
@@ -938,16 +1090,36 @@ def receive_webhook(headers, body, address=None, test_event=False):
 
 # ─── STRIPE ──────────────────────────────────────────────────────────────────
 
+def _is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_non_negative_int(value):
+    return _is_int(value) and value >= 0
+
+
 def _stripe_amount(value, currency):
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+    if not _is_non_negative_int(value):
         raise _bad(N_("The Stripe event has no valid amount."))
     exponent = 0 if currency in STRIPE_ZERO_DECIMAL else 2
     return (Decimal(value) / (Decimal(10) ** exponent)).quantize(Decimal("0.01"))
 
 
+def _stripe_timestamp(raw, now):
+    occurred = (datetime.fromtimestamp(raw, timezone.utc)
+                if isinstance(raw, int) and not isinstance(raw, bool)
+                and 0 < raw <= now.timestamp() + SIGNATURE_TOLERANCE_SECONDS else now)
+    return max(occurred, now - timedelta(days=MAX_ORDER_AGE_DAYS))
+
+
 def _stripe_order(obj, currency, body):
-    """A paid Checkout session; one not paid yet waits for its async event."""
-    if obj.get("payment_status") != "paid":
+    """A paid Checkout session (or free-trial subscription checkout); an unpaid
+    session waits for its async event."""
+    is_sub = obj.get("mode") == "subscription"
+    sub_id = _stripe_id(obj.get("subscription")) if is_sub else None
+    payment_status = obj.get("payment_status")
+    free_trial = payment_status == "no_payment_required" and is_sub and sub_id is not None
+    if payment_status != "paid" and not free_trial:
         return 200, {"status": "ignored"}
     metadata = obj.get("metadata") if isinstance(obj.get("metadata"), dict) else {}
     ref = obj.get("client_reference_id") or metadata.get("pt_ref")
@@ -964,15 +1136,16 @@ def _stripe_order(obj, currency, body):
     session_id = obj.get("id")
     if not isinstance(session_id, str) or not _ORDER_ID_RE.fullmatch(session_id):
         raise _bad(N_("The Stripe event has no valid session id."))
-    tax = (obj.get("total_details") or {}).get("amount_tax") or 0
-    net = _stripe_amount(obj.get("amount_total"), currency) - _stripe_amount(tax, currency)
-    if net < 0:
-        raise _bad(N_("The Stripe event has no valid amount."))
-    created = obj.get("created")
+    raw_total = obj.get("amount_total")
+    if free_trial and not isinstance(raw_total, bool) and (raw_total is None or raw_total == 0):
+        net = Decimal("0.00")
+    else:
+        details = obj.get("total_details") if isinstance(obj.get("total_details"), dict) else {}
+        tax = details.get("amount_tax") or 0
+        net = _stripe_amount(raw_total, currency) - _stripe_amount(tax, currency)
+        if net < 0:
+            raise _bad(N_("The Stripe event has no valid amount."))
     now = datetime.now(timezone.utc)
-    occurred = (datetime.fromtimestamp(created, timezone.utc)
-                if isinstance(created, int) and not isinstance(created, bool)
-                and 0 < created <= now.timestamp() + SIGNATURE_TOLERANCE_SECONDS else now)
     payment = obj.get("payment_intent")
     event = {
         "event": ORDER_PAID,
@@ -980,34 +1153,180 @@ def _stripe_order(obj, currency, body):
         "amount": net,
         "currency": currency,
         "ref": ref if isinstance(ref, str) and _REF_RE.fullmatch(ref) else None,
-        "occurred_at": max(occurred, now - timedelta(days=MAX_ORDER_AGE_DAYS)),
+        "occurred_at": _stripe_timestamp(obj.get("created"), now),
     }
     # A subscription session has no payment intent of its own; its first
     # invoice is the only handle a later refund can be matched by.
     invoice = _stripe_id(obj.get("invoice"))
     payment_ref = _stripe_id(payment) or invoice
     return record_order(event, hashlib.sha256(body).hexdigest(), source="stripe",
-                        payment_ref=payment_ref, other_refs=(invoice,))
+                        payment_ref=payment_ref, other_refs=(invoice,),
+                        subscription_id=sub_id)
 
 
 def _stripe_id(value):
     return value if isinstance(value, str) and 0 < len(value) <= 128 else None
 
 
+def _stripe_invoice_subscription(obj):
+    parent = obj.get("parent")
+    if isinstance(parent, dict) and parent.get("type") == "subscription_details":
+        details = parent.get("subscription_details")
+        if isinstance(details, dict):
+            sub = _stripe_id(details.get("subscription"))
+            if sub:
+                return sub
+    return _stripe_id(obj.get("subscription"))
+
+
+def _stripe_invoice_net(obj, currency):
+    """Extract the tax-excluded net amount paid on a Stripe invoice across both
+    legacy and API 2025-03-31.basil+ shapes."""
+    amount_paid = obj.get("amount_paid")
+    if not _is_non_negative_int(amount_paid):
+        raise _bad(N_("The Stripe event has no valid amount."))
+    if amount_paid == 0:
+        return Decimal("0.00")
+    paid = _stripe_amount(amount_paid, currency)
+    total = obj.get("total")
+    has_total = _is_non_negative_int(total) and total > 0
+    excl = obj.get("total_excluding_tax")
+    if has_total and _is_non_negative_int(excl) and excl <= total:
+        if amount_paid == total:
+            return _stripe_amount(excl, currency)
+        return (paid * Decimal(excl) / Decimal(total)).quantize(Decimal("0.01"))
+    if isinstance(obj.get("total_taxes"), list):
+        tax_entries = obj["total_taxes"]
+    elif isinstance(obj.get("total_tax_amounts"), list):
+        tax_entries = obj["total_tax_amounts"]
+    else:
+        tax_entries = None
+    if tax_entries is not None:
+        tax_minor = 0
+        for entry in tax_entries:
+            if isinstance(entry, dict):
+                amt = entry.get("amount")
+                if _is_int(amt):
+                    tax_minor += amt
+                elif amt is not None:
+                    raise _bad(N_("The Stripe event has no valid amount."))
+    else:
+        raw_tax = obj.get("tax")
+        if raw_tax is None:
+            tax_minor = 0
+        elif _is_int(raw_tax):
+            tax_minor = raw_tax
+        else:
+            raise _bad(N_("The Stripe event has no valid amount."))
+    tax_minor = max(0, tax_minor)
+    if has_total and amount_paid != total:
+        net_total = total - tax_minor
+        if net_total < 0:
+            raise _bad(N_("The Stripe event has no valid amount."))
+        return (paid * Decimal(net_total) / Decimal(total)).quantize(Decimal("0.01"))
+    net = paid - _stripe_amount(tax_minor, currency)
+    if net < 0:
+        raise _bad(N_("The Stripe event has no valid amount."))
+    return net
+
+
+def _stripe_invoice_payment_refs(obj, invoice_id):
+    pis, chs = [], []
+    top_pi = _stripe_id(obj.get("payment_intent"))
+    top_ch = _stripe_id(obj.get("charge"))
+    if top_pi:
+        pis.append(top_pi)
+    if top_ch:
+        chs.append(top_ch)
+    payments = obj.get("payments")
+    if isinstance(payments, dict) and isinstance(payments.get("data"), list):
+        for entry in payments["data"]:
+            if not isinstance(entry, dict):
+                continue
+            status = entry.get("status")
+            if status is not None and status != "paid":
+                continue
+            payment = entry.get("payment")
+            if not isinstance(payment, dict):
+                continue
+            entry_pi = _stripe_id(payment.get("payment_intent"))
+            entry_ch = _stripe_id(payment.get("charge"))
+            if entry_pi and entry_pi not in pis:
+                pis.append(entry_pi)
+            if entry_ch and entry_ch not in chs:
+                chs.append(entry_ch)
+    all_refs = [*pis, *chs, invoice_id]
+    primary = all_refs[0]
+    others = tuple(dict.fromkeys(r for r in all_refs[1:] if r and r != primary))
+    return primary, others
+
+
+def _stripe_invoice(obj, currency, body):
+    """A paid subscription cycle invoice (renewal, or first paid invoice after
+    a free trial). Initial subscription_create invoices are always ignored so
+    the first payment is counted once via Checkout."""
+    if obj.get("billing_reason") != "subscription_cycle":
+        return 200, {"status": "ignored"}
+    sub_id = _stripe_invoice_subscription(obj)
+    if not sub_id:
+        return 200, {"status": "ignored"}
+    with get_conn() as conn:
+        known = _find_subscription(conn, "stripe", sub_id) is not None
+    if not known:
+        return 200, {"status": "ignored"}
+    if str(obj.get("currency") or "").upper() != currency:
+        logger.warning("affiliate_stripe_unsupported_currency currency=%s",
+                       re.sub(r"[^A-Za-z]", "", str(obj.get("currency")))[:3])
+        return 200, {"status": "unsupported_currency"}
+    invoice_id = obj.get("id")
+    if not isinstance(invoice_id, str) or not _ORDER_ID_RE.fullmatch(invoice_id):
+        raise _bad(N_("The Stripe event has no valid invoice id."))
+    net = _stripe_invoice_net(obj, currency)
+    if net == 0:
+        return 200, {"status": "ignored"}
+    now = datetime.now(timezone.utc)
+    transitions = obj.get("status_transitions")
+    paid_at = transitions.get("paid_at") if isinstance(transitions, dict) else None
+    raw_ts = (paid_at if isinstance(paid_at, int) and not isinstance(paid_at, bool) and paid_at > 0
+              else obj.get("created"))
+    primary, others = _stripe_invoice_payment_refs(obj, invoice_id)
+    event = {
+        "event": ORDER_PAID,
+        "order_id": invoice_id,
+        "amount": net,
+        "currency": currency,
+        "ref": None,
+        "occurred_at": _stripe_timestamp(raw_ts, now),
+    }
+    created_raw = obj.get("created")
+    window_at = (
+        _stripe_timestamp(created_raw, now)
+        if isinstance(created_raw, int) and not isinstance(created_raw, bool) and created_raw > 0
+        else event["occurred_at"]
+    )
+    return record_order(
+        event, hashlib.sha256(body).hexdigest(), source="stripe",
+        payment_ref=primary, other_refs=others, subscription_id=sub_id,
+        require_subscription=True, window_at=window_at,
+    )
+
+
 def _stripe_refund(obj, currency):
-    """A refunded charge, matched to its order through the payment intent
-    (or, for a subscription's first payment, the invoice); a partial refund
-    is converted to the net amount in proportion.
+    """A refunded charge, matched to its order through the payment intent,
+    charge id or invoice; a partial refund is converted to the net amount in
+    proportion.
 
     The account sends every refund, most of them not for referral sales, so a
     charge that matches no order is acknowledged and ignored. One in the
     instance currency may still be an order that has not arrived yet; it is
     held quietly so that order starts out refunded."""
-    refs = sorted({ref for ref in (_stripe_id(obj.get("payment_intent")),
-                                   _stripe_id(obj.get("invoice"))) if ref})
+    pi = _stripe_id(obj.get("payment_intent"))
+    invoice = _stripe_id(obj.get("invoice"))
+    charge = _stripe_id(obj.get("id"))
+    refs = sorted({ref for ref in (pi, invoice, charge) if ref})
+    hold_refs = sorted({ref for ref in (pi, invoice) if ref}) or ([charge] if charge else [])
     charged, refunded = obj.get("amount"), obj.get("amount_refunded")
-    valid = all(isinstance(value, int) and not isinstance(value, bool) and value >= 0
-                for value in (charged, refunded))
+    valid = all(_is_non_negative_int(value) for value in (charged, refunded))
     if not refs:
         return 200, {"status": "ignored"}
     conn = get_conn()
@@ -1016,12 +1335,15 @@ def _stripe_refund(obj, currency):
         for ref in refs:
             _payment_lock(conn, ref)
         row = conn.execute(
-            "SELECT order_id, amount FROM affiliate_conversions WHERE payment_ref = ANY(?)",
-            (refs,)).fetchone()
+            """SELECT order_id, amount FROM affiliate_conversions
+                WHERE payment_ref = ANY(?)
+                   OR (source = 'stripe' AND order_id = ANY(?))""",
+            (refs, refs),
+        ).fetchone()
         if row is None:
             ours = str(obj.get("currency") or "").upper() == currency
             if ours and valid and refunded > 0:
-                for ref in refs:
+                for ref in hold_refs:
                     _hold_refund(conn, "stripe", ref, charged=charged, refunded=refunded)
             conn.commit()
             return 200, {"status": "ignored"}
@@ -1043,7 +1365,7 @@ def _stripe_refund(obj, currency):
 
 def receive_stripe(headers, body, address=None):
     """Handle one Stripe event; return (status, response body). Every event
-    type other than the three it needs is acknowledged and ignored, so Stripe
+    type other than the ones it needs is acknowledged and ignored, so Stripe
     does not retry it."""
     with system_context("affiliate stripe webhook"):
         settings = current_settings()
@@ -1062,6 +1384,8 @@ def receive_stripe(headers, body, address=None):
             raise _bad(N_("The body is not a Stripe event."))
         if kind in STRIPE_PAID_EVENTS:
             return _stripe_order(obj, settings["currency"], body)
+        if kind == STRIPE_INVOICE_EVENT:
+            return _stripe_invoice(obj, settings["currency"], body)
         if kind == STRIPE_REFUND_EVENT:
             return _stripe_refund(obj, settings["currency"])
         return 200, {"status": "ignored"}
@@ -1120,6 +1444,7 @@ def _approve(conn, ids, actor_id, automatic=False):
     transaction; return one result per id, in order. An automatic approval
     also leaves alone any order with a refund, which waits for a person."""
     from api import leads
+    recurring_months = int(_read_settings(conn)[KEY_RECURRING_MONTHS])
     rows = _locked(conn, ids)
     results = []
     for conversion_id in ids:
@@ -1134,6 +1459,15 @@ def _approve(conn, ids, actor_id, automatic=False):
             # deleted after the purchase earns nothing new. The order stays
             # pending, and the list tells the administrator why.
             results.append({"id": conversion_id, "result": "partner_inactive",
+                            "status": row["status"]})
+            continue
+        if (row["is_renewal"] and row["subscription_id"] is not None
+                and _subscription_first_payment_invalid(conn, row["subscription_id"])):
+            results.append({"id": conversion_id, "result": "initial_order_cancelled",
+                            "status": row["status"]})
+            continue
+        if row["is_renewal"] and recurring_months <= 0:
+            results.append({"id": conversion_id, "result": "recurring_disabled",
                             "status": row["status"]})
             continue
         value = money(row["amount"]) - money(row["refunded_amount"] or 0)
@@ -1207,14 +1541,15 @@ def auto_approve():
     administrator has switched that on. The window starts at the later of
     the shop's order time and its arrival here, so an order reported late
     (or paid late, as with bank debits) still gets the whole window. Orders
-    with any refund wait for a person, and so does a Stripe order not tied
-    to a payment intent (a subscription's first payment), whose refund newer
-    Stripe API versions give no way to match. Returns how many were
-    approved."""
+    with any refund wait for a person, and so do Stripe subscription orders
+    and renewals (whose refunds newer Stripe API versions do not expose
+    reliably on webhooks) and renewals when recurring commission is switched
+    off. Returns how many were approved."""
     settings = current_settings()
     if settings[KEY_ENABLED] != "1" or settings[KEY_AUTO_APPROVE] != "1":
         return 0
     days = int(settings[KEY_AUTO_APPROVE_DAYS])
+    recurring_months = int(settings[KEY_RECURRING_MONTHS])
     conn = get_conn()
     try:
         conn.begin()
@@ -1222,16 +1557,25 @@ def auto_approve():
         # either commits first (and the row no longer matches) or waits, and a
         # row someone else holds is left for the next run.
         ids = [row["id"] for row in conn.execute(
-            """SELECT id FROM affiliate_conversions
+            f"""SELECT id FROM affiliate_conversions
                 WHERE status = 'pending' AND refunded_amount IS NULL
                   AND partner_id IS NOT NULL
                   AND EXISTS (SELECT 1 FROM users u WHERE u.id = partner_id
                                  AND u.active = 1 AND u.role = 'partner')
-                  AND (source <> 'stripe' OR left(payment_ref, 3) = 'pi_')
+                  AND (source <> 'stripe' OR (left(payment_ref, 3) = 'pi_'
+                                              AND subscription_id IS NULL
+                                              AND external_subscription_id IS NULL
+                                              AND NOT is_renewal))
+                  AND (? > 0 OR NOT is_renewal)
+                  AND (NOT is_renewal OR subscription_id IS NULL
+                       OR NOT EXISTS (SELECT 1 FROM affiliate_conversions init
+                                       WHERE init.subscription_id = affiliate_conversions.subscription_id
+                                         AND NOT init.is_renewal
+                                         AND {_INVALID_INITIAL_COND}))
                   AND GREATEST(occurred_at, received_at) <= now() - make_interval(days => ?)
                 ORDER BY id LIMIT 1000
                 FOR UPDATE SKIP LOCKED""",
-            (days,)).fetchall()]
+            (recurring_months, days)).fetchall()]
         results = _approve(conn, ids, None, automatic=True) if ids else []
         conn.commit()
     except Exception:
@@ -1293,7 +1637,32 @@ def assign(user, conversion_id, partner_id):
     conn = get_conn()
     try:
         conn.begin()
-        row = _locked(conn, [conversion_id]).get(conversion_id)
+        # Lock the subscription before locking conversion rows, matching
+        # record_order and record_refund so concurrent deliveries cannot cycle.
+        meta = conn.execute(
+            "SELECT source, external_subscription_id FROM affiliate_conversions WHERE id = ?",
+            (conversion_id,),
+        ).fetchone()
+        if meta is None:
+            raise AffiliateError(404, "not_found", t("Order not found."))
+        existing_sub = None
+        prior_initial_ids = []
+        if meta["external_subscription_id"]:
+            _lock(conn, f"affiliate-sub:{meta['source']}:{meta['external_subscription_id']}")
+            existing_sub = _find_subscription(
+                conn, meta["source"], meta["external_subscription_id"],
+            )
+            if existing_sub is not None and existing_sub["partner_id"] == partner_id:
+                prior_initial_ids = [
+                    r["id"] for r in conn.execute(
+                        """SELECT id FROM affiliate_conversions
+                            WHERE subscription_id = ? AND NOT is_renewal""",
+                        (existing_sub["id"],),
+                    ).fetchall()
+                ]
+        lock_ids = sorted({conversion_id, *prior_initial_ids})
+        rows = _locked(conn, lock_ids)
+        row = rows.get(conversion_id)
         if row is None:
             raise AffiliateError(404, "not_found", t("Order not found."))
         if row["status"] != "unattributed":
@@ -1302,10 +1671,53 @@ def assign(user, conversion_id, partner_id):
             "SELECT id, active, role FROM users WHERE id = ?", (partner_id,)).fetchone()
         if partner is None or not partner["active"] or partner["role"] != "partner":
             raise ValueError(t("Choose an active partner."))
+        sub_row_id = row["subscription_id"]
+        is_renewal = bool(row["is_renewal"])
+        if row["external_subscription_id"] and sub_row_id is None:
+            if existing_sub is None:
+                link = _live_link(conn, partner_id)
+                sub_row_id = _ensure_subscription(
+                    conn, row["source"], row["external_subscription_id"], partner_id,
+                    link["id"] if link else None, row["click_id"], row["occurred_at"],
+                )
+            elif existing_sub["partner_id"] == partner_id:
+                sub_row_id = existing_sub["id"]
+                prior_initials = sorted(
+                    [rows[i] for i in prior_initial_ids
+                     if i in rows and i != conversion_id and not rows[i]["is_renewal"]],
+                    key=lambda r: (r["occurred_at"], r["id"]),
+                )
+                if prior_initials:
+                    earliest = prior_initials[0]
+                    if row["occurred_at"] < earliest["occurred_at"]:
+                        is_renewal = False
+                        # Demote later initial rows strictly on is_renewal; never alter
+                        # status, lead_id, or already-approved commission.
+                        conn.execute(
+                            "UPDATE affiliate_conversions SET is_renewal = TRUE WHERE id = ANY(?)",
+                            ([r["id"] for r in prior_initials],),
+                        )
+                        conn.execute(
+                            """UPDATE affiliate_subscriptions
+                                  SET started_at = LEAST(started_at, ?)
+                                WHERE id = ?""",
+                            (row["occurred_at"], sub_row_id),
+                        )
+                    else:
+                        is_renewal = True
+                else:
+                    is_renewal = False
+                    conn.execute(
+                        """UPDATE affiliate_subscriptions
+                              SET started_at = LEAST(started_at, ?)
+                            WHERE id = ?""",
+                        (row["occurred_at"], sub_row_id),
+                    )
         changed = conn.execute(
-            """UPDATE affiliate_conversions SET status = 'pending', partner_id = ?
+            """UPDATE affiliate_conversions
+                  SET status = 'pending', partner_id = ?, subscription_id = ?, is_renewal = ?
                 WHERE id = ? AND status = 'unattributed'""",
-            (partner_id, conversion_id)).rowcount
+            (partner_id, sub_row_id, is_renewal, conversion_id)).rowcount
         if changed == 0:
             raise not_unattributed
         conn.commit()
@@ -1433,7 +1845,7 @@ def my_summary(user):
             "SELECT count(*) AS n FROM affiliate_clicks WHERE partner_id = ?",
             (user["id"],)).fetchone()["n"]
         rows = conn.execute(
-            """SELECT c.status, c.amount, c.refunded_amount, l.commission
+            """SELECT c.status, c.amount, c.refunded_amount, c.is_renewal, l.commission
                  FROM affiliate_conversions c
                  LEFT JOIN leads l ON l.id = c.lead_id
                 WHERE c.partner_id = ?
@@ -1442,6 +1854,7 @@ def my_summary(user):
     finally:
         conn.close()
     pending = [row for row in rows if row["status"] == "pending"]
+    renewals = sum(1 for row in rows if row["is_renewal"])
     pending_commission = sum(
         Decimal(str(leads.affiliate_commission_forecast(
             user["id"], money(row["amount"]) - money(row["refunded_amount"] or 0))))
@@ -1456,11 +1869,14 @@ def my_summary(user):
         "enabled": settings[KEY_ENABLED] == "1",
         "link": link,
         "clicks": clicks,
-        "purchases": len(rows),
+        "purchases": len(rows) - renewals,
+        "renewals": renewals,
+        "recurring_months": int(settings[KEY_RECURRING_MONTHS]),
         "pending_count": len(pending),
         "pending_commission": f"{money(pending_commission):.2f}",
         "approved_commission": f"{money(approved_commission):.2f}",
         "currency": settings["currency"],
+        "orders": read_orders(user, limit=20),
     }
 
 
@@ -1498,12 +1914,20 @@ def list_conversions(user, filters):
     clause = ("WHERE " + " AND ".join(where)) if where else ""
     conn = get_conn()
     try:
+        settings = _read_settings(conn)
         total = conn.execute(
             f"SELECT count(*) AS n FROM affiliate_conversions c {clause}", params
         ).fetchone()["n"]
         rows = conn.execute(
             f"""SELECT c.id, c.order_id, c.source, c.status, c.amount, c.refunded_amount,
                        c.currency, c.occurred_at, c.received_at, c.partner_id,
+                       c.is_renewal,
+                       (c.is_renewal AND c.subscription_id IS NOT NULL
+                        AND EXISTS (SELECT 1 FROM affiliate_conversions init
+                                     WHERE init.subscription_id = c.subscription_id
+                                       AND NOT init.is_renewal
+                                       AND {_INVALID_INITIAL_COND}))
+                           AS initial_order_cancelled,
                        u.name AS partner_name, u.email AS partner_email,
                        (u.active = 1 AND u.role = 'partner') AS partner_active,
                        c.lead_id, c.decided_at,
@@ -1544,6 +1968,8 @@ def list_conversions(user, filters):
                                 else f"{money(row['refunded_amount']):.2f}"),
             "commission": None if commission is None else f"{money(commission):.2f}",
             "commission_paid": bool(row["commission_paid_at"]),
+            "is_renewal": bool(row["is_renewal"]),
+            "initial_order_cancelled": bool(row["initial_order_cancelled"]),
             "partner_active": bool(row["partner_active"]),
             "partner_state": partner_state,
             "occurred_at": _iso(row["occurred_at"]),
@@ -1552,7 +1978,13 @@ def list_conversions(user, filters):
         })
         item.pop("commission_paid_at")
         items.append(item)
-    return {"items": items, "page": page, "per_page": PAGE_SIZE, "total": total}
+    return {
+        "items": items,
+        "page": page,
+        "per_page": PAGE_SIZE,
+        "total": total,
+        "recurring_months": int(settings[KEY_RECURRING_MONTHS]),
+    }
 
 
 def _route_my_link(user, groups, qs, body):
@@ -1583,7 +2015,7 @@ def read_orders(user, status=None, limit=20):
     try:
         rows = conn.execute(
             f"""SELECT c.id, c.order_id, c.status, c.amount, c.refunded_amount, c.currency,
-                       c.occurred_at, l.commission
+                       c.occurred_at, c.is_renewal, l.commission
                   FROM affiliate_conversions c
                   LEFT JOIN leads l ON l.id = c.lead_id
                   {where}
@@ -1601,6 +2033,7 @@ def read_orders(user, status=None, limit=20):
             "amount": f"{money(row['amount']):.2f}", "currency": row["currency"],
             "occurred_at": _iso(row["occurred_at"]),
             "commission": None if commission is None else f"{money(commission):.2f}",
+            "is_renewal": bool(row["is_renewal"]),
         })
     return items
 

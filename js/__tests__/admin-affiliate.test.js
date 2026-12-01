@@ -23,21 +23,24 @@ function order(overrides = {}) {
     id: 1, order_id: "A-1001", source: "webhook", status: "pending", amount: "1000.00",
     refunded_amount: null, currency: "PLN", occurred_at: "2026-11-01T10:00:00+00:00",
     partner_id: 5, partner_name: "Anna Partner", lead_id: null, commission: "70.00",
-    commission_paid: false, ...overrides,
+    commission_paid: false, is_renewal: false, ...overrides,
   };
 }
 
-function respond(items, partners = [{ id: 5, name: "Anna Partner" }, { id: 6, name: "Jan Partner" }]) {
+function respond(items, partners = [{ id: 5, name: "Anna Partner" }, { id: 6, name: "Jan Partner" }],
+  recurringMonths = 12) {
   ApiClient.get.mockReset().mockImplementation((url) => {
     if (url === "/api/partners") return Promise.resolve({ partners });
-    return Promise.resolve({ items, page: 1, per_page: 50, total: items.length });
+    return Promise.resolve({
+      items, page: 1, per_page: 50, total: items.length, recurring_months: recurringMonths,
+    });
   });
 }
 
-async function mount(items, role = "admin") {
+async function mount(items, role = "admin", recurringMonths = 12) {
   sessionStorage.setItem("ph_session", JSON.stringify({ role }));
   document.body.innerHTML = '<div id="affiliate-sales"></div>';
-  respond(items);
+  respond(items, undefined, recurringMonths);
   // By default the server does what it was asked for every order.
   ApiClient.post.mockReset().mockImplementation((url, body) => {
     const done = { approve: "approved", reject: "rejected" }[url.split("/").pop()];
@@ -294,6 +297,53 @@ describe("affiliate sales", () => {
     expect(host.textContent).toContain("<img src=x onerror=alert(1)>");
   });
 
+  it("marks renewal rows with a badge and leaves first payments plain", async () => {
+    const host = await mount([
+      order({ id: 1, order_id: "A-1001", is_renewal: false }),
+      order({ id: 2, order_id: "A-1002", is_renewal: true }),
+    ]);
+    const firstRow = host.querySelector('tr[data-id="1"]');
+    const renewalRow = host.querySelector('tr[data-id="2"]');
+    expect(firstRow.textContent).not.toContain(pl.aff_renewal_badge);
+    expect(renewalRow.textContent).toContain("A-1002");
+    expect(renewalRow.textContent).toContain(pl.aff_renewal_badge);
+    expect(rowButtons(host, 2)).toEqual([pl.aff_approve, pl.aff_reject]);
+    expect(renewalRow.querySelector('input[type="checkbox"]')).not.toBeNull();
+  });
+
+  it("blocks approval and hides checkbox on pending renewals when recurring months is 0", async () => {
+    const host = await mount([
+      order({ id: 1, order_id: "A-1001", is_renewal: false }),
+      order({ id: 2, order_id: "A-1002", is_renewal: true }),
+    ], "admin", 0);
+    expect(rowButtons(host, 1)).toEqual([pl.aff_approve, pl.aff_reject]);
+    expect(host.querySelector('tr[data-id="1"] input[type="checkbox"]')).not.toBeNull();
+    const renewalRow = host.querySelector('tr[data-id="2"]');
+    expect(rowButtons(host, 2)).toEqual([pl.aff_reject]);
+    expect(renewalRow.textContent).toContain(pl.aff_recurring_disabled_info);
+    expect(renewalRow.querySelector('input[type="checkbox"]')).toBeNull();
+  });
+
+  it("says an approval was refused when renewal commissions are turned off", async () => {
+    const host = await mount([order({ id: 1, order_id: "A-1002", is_renewal: true })]);
+    ApiClient.post.mockResolvedValue({ results: [
+      { id: 1, result: "recurring_disabled", status: "pending" }] });
+    host.querySelector('tr[data-id="1"] button').click();
+    await flush();
+    expect(showToast).not.toHaveBeenCalledWith("success", expect.anything(), expect.anything());
+    expect(showToast).toHaveBeenCalledWith("warning", App.t("aff_result_recurring_disabled",
+      { orders: App.pluralize(1, "unit_order") }), "");
+  });
+
+  it("renders hostile order_id on a renewal row strictly as text", async () => {
+    const hostile = '<script>window.pwned=1</script><img src=x onerror="alert(1)">';
+    const host = await mount([order({ id: 2, order_id: hostile, is_renewal: true })]);
+    expect(host.querySelector("script, img")).toBeNull();
+    expect(host.textContent).toContain(hostile);
+    expect(host.textContent).toContain(pl.aff_renewal_badge);
+    expect(window.pwned).toBeUndefined();
+  });
+
   it("pages through a long list", async () => {
     sessionStorage.setItem("ph_session", JSON.stringify({ role: "admin" }));
     document.body.innerHTML = '<div id="affiliate-sales"></div>';
@@ -306,5 +356,176 @@ describe("affiliate sales", () => {
     [...host.querySelectorAll("button")].find((b) => b.textContent === pl.aff_next).click();
     await flush();
     expect(ApiClient.get).toHaveBeenLastCalledWith("/api/affiliate/conversions?page=2&status=pending");
+  });
+
+  it("reloads while preserving the active status filter and page", async () => {
+    sessionStorage.setItem("ph_session", JSON.stringify({ role: "admin" }));
+    document.body.innerHTML = '<div id="affiliate-sales"></div>';
+    ApiClient.get.mockReset().mockImplementation((url) => (url === "/api/partners"
+      ? Promise.resolve({ partners: [] })
+      : Promise.resolve({ items: [order({ status: "approved" })], page: 1, per_page: 50, total: 120,
+        recurring_months: 12 })));
+    await AffiliateSales.load();
+    const host = document.getElementById("affiliate-sales");
+    const select = document.getElementById("aff-status-filter");
+    select.value = "approved";
+    select.dispatchEvent(new Event("change"));
+    await flush();
+    [...host.querySelectorAll("button")].find((b) => b.textContent === pl.aff_next).click();
+    await flush();
+    expect(ApiClient.get).toHaveBeenLastCalledWith("/api/affiliate/conversions?page=2&status=approved");
+
+    ApiClient.get.mockClear();
+    await AffiliateSales.reload();
+    expect(ApiClient.get).toHaveBeenCalledTimes(1);
+    expect(ApiClient.get).toHaveBeenCalledWith("/api/affiliate/conversions?page=2&status=approved");
+    expect(document.getElementById("aff-status-filter").value).toBe("approved");
+  });
+
+  it("reloads pending renewals from recurring 12 to 0 and clears stale bulk selection", async () => {
+    const items = [
+      order({ id: 1, order_id: "A-1001", is_renewal: false }),
+      order({ id: 2, order_id: "A-1002", is_renewal: true }),
+    ];
+    const host = await mount(items, "admin", 12);
+    const renewalBox = host.querySelector('tr[data-id="2"] input[type="checkbox"]');
+    expect(renewalBox).not.toBeNull();
+    renewalBox.checked = true;
+    renewalBox.dispatchEvent(new Event("change"));
+    expect(document.getElementById("aff-approve-selected")).not.toBeNull();
+
+    respond(items, undefined, 0);
+    await AffiliateSales.reload();
+
+    expect(document.getElementById("aff-approve-selected")).toBeNull();
+    expect(rowButtons(host, 1)).toEqual([pl.aff_approve, pl.aff_reject]);
+    const renewalRow = host.querySelector('tr[data-id="2"]');
+    expect(rowButtons(host, 2)).toEqual([pl.aff_reject]);
+    expect(renewalRow.querySelector('input[type="checkbox"]')).toBeNull();
+    expect(renewalRow.textContent).toContain(pl.aff_recurring_disabled_info);
+  });
+
+  it("reloads pending renewals from recurring 0 to 12 and restores approval controls", async () => {
+    const items = [order({ id: 2, order_id: "A-1002", is_renewal: true })];
+    const host = await mount(items, "admin", 0);
+    expect(rowButtons(host, 2)).toEqual([pl.aff_reject]);
+    expect(host.querySelector('tr[data-id="2"] input[type="checkbox"]')).toBeNull();
+
+    respond(items, undefined, 12);
+    await AffiliateSales.reload();
+
+    const renewalRow = host.querySelector('tr[data-id="2"]');
+    expect(rowButtons(host, 2)).toEqual([pl.aff_approve, pl.aff_reject]);
+    expect(renewalRow.querySelector('input[type="checkbox"]')).not.toBeNull();
+    expect(renewalRow.textContent).not.toContain(pl.aff_recurring_disabled_info);
+  });
+
+  it("skips reload requests when #affiliate-sales is not in the DOM", async () => {
+    document.body.innerHTML = "";
+    ApiClient.get.mockReset();
+    await AffiliateSales.reload();
+    expect(ApiClient.get).not.toHaveBeenCalled();
+  });
+
+  it("keeps the latest response when overlapping reloads resolve out of order", async () => {
+    const host = await mount([order({ id: 1, order_id: "A-1001" })], "admin", 12);
+    let resolveFirst;
+    let resolveSecond;
+    ApiClient.get.mockReset()
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveSecond = resolve; }));
+
+    const firstReload = AffiliateSales.reload();
+    const secondReload = AffiliateSales.reload();
+
+    resolveSecond({
+      items: [order({ id: 2, order_id: "A-NEW", is_renewal: true })],
+      page: 1, per_page: 50, total: 1, recurring_months: 0,
+    });
+    await secondReload;
+    expect(host.textContent).toContain("A-NEW");
+    expect(rowButtons(host, 2)).toEqual([pl.aff_reject]);
+
+    resolveFirst({
+      items: [order({ id: 3, order_id: "A-STALE", is_renewal: true })],
+      page: 1, per_page: 50, total: 1, recurring_months: 12,
+    });
+    await firstReload;
+
+    expect(host.textContent).toContain("A-NEW");
+    expect(host.textContent).not.toContain("A-STALE");
+    expect(rowButtons(host, 2)).toEqual([pl.aff_reject]);
+  });
+
+  it("clears a renewal selected while a recurring 12 to 0 reload is in flight", async () => {
+    const items = [
+      order({ id: 1, order_id: "A-1001", is_renewal: false }),
+      order({ id: 2, order_id: "A-1002", is_renewal: true }),
+    ];
+    const host = await mount(items, "admin", 12);
+    let resolveReload;
+    ApiClient.get.mockReset().mockImplementationOnce(
+      () => new Promise((resolve) => { resolveReload = resolve; }),
+    );
+
+    const pendingReload = AffiliateSales.reload();
+
+    const renewalBox = host.querySelector('tr[data-id="2"] input[type="checkbox"]');
+    expect(renewalBox).not.toBeNull();
+    renewalBox.checked = true;
+    renewalBox.dispatchEvent(new Event("change"));
+    expect(document.getElementById("aff-approve-selected")).not.toBeNull();
+
+    resolveReload({ items, page: 1, per_page: 50, total: items.length, recurring_months: 0 });
+    await pendingReload;
+
+    expect(document.getElementById("aff-approve-selected")).toBeNull();
+    expect(host.querySelector('tr[data-id="2"] input[type="checkbox"]')).toBeNull();
+    expect(rowButtons(host, 2)).toEqual([pl.aff_reject]);
+  });
+
+  it("hides approve and bulk checkbox on pending renewals when the first payment was cancelled", async () => {
+    const host = await mount([
+      order({ id: 1, order_id: "A-1001", is_renewal: false, initial_order_cancelled: false }),
+      order({ id: 2, order_id: "A-1002", is_renewal: true, initial_order_cancelled: true }),
+      order({ id: 3, order_id: "A-1003", is_renewal: true, initial_order_cancelled: false }),
+    ], "admin", 12);
+
+    const cancelledRow = host.querySelector('tr[data-id="2"]');
+    expect(rowButtons(host, 2)).toEqual([pl.aff_reject]);
+    expect(cancelledRow.querySelector('input[type="checkbox"]')).toBeNull();
+    expect(pl.aff_initial_cancelled_info).toBeTruthy();
+    expect(cancelledRow.textContent).toContain(pl.aff_initial_cancelled_info);
+
+    const healthyRow = host.querySelector('tr[data-id="3"]');
+    expect(rowButtons(host, 3)).toEqual([pl.aff_approve, pl.aff_reject]);
+    expect(healthyRow.querySelector('input[type="checkbox"]')).not.toBeNull();
+  });
+
+  it("shows the cancelled first-payment message even when recurring months is 0", async () => {
+    const host = await mount([
+      order({ id: 2, order_id: "A-1002", is_renewal: true, initial_order_cancelled: true }),
+    ], "admin", 0);
+
+    const cancelledRow = host.querySelector('tr[data-id="2"]');
+    expect(rowButtons(host, 2)).toEqual([pl.aff_reject]);
+    expect(cancelledRow.querySelector('input[type="checkbox"]')).toBeNull();
+    expect(pl.aff_initial_cancelled_info).toBeTruthy();
+    expect(cancelledRow.textContent).toContain(pl.aff_initial_cancelled_info);
+    expect(cancelledRow.textContent).not.toContain(pl.aff_recurring_disabled_info);
+  });
+
+  it("shows a warning toast when approval returns initial_order_cancelled", async () => {
+    const host = await mount([
+      order({ id: 2, order_id: "A-1002", is_renewal: true, initial_order_cancelled: false }),
+    ], "admin", 12);
+    ApiClient.post.mockResolvedValue({ results: [
+      { id: 2, result: "initial_order_cancelled", status: "pending" }] });
+    host.querySelector('tr[data-id="2"] button').click();
+    await flush();
+    expect(pl.aff_result_initial_cancelled).toBeTruthy();
+    expect(showToast).not.toHaveBeenCalledWith("success", expect.anything(), expect.anything());
+    expect(showToast).toHaveBeenCalledWith("warning", App.t("aff_result_initial_cancelled",
+      { orders: App.pluralize(1, "unit_order") }), "");
   });
 });

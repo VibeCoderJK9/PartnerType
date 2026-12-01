@@ -3,6 +3,7 @@
 Requests go through the real Flask app, so the route, its place before the
 cookie router and the JSON error shape are tested as a shop would meet them.
 """
+import calendar
 import hashlib
 import json
 import time
@@ -276,3 +277,656 @@ def test_the_webhook_needs_no_browser_origin_or_session(secret):
 def test_the_webhook_takes_post_only(secret):
     from api.tests.integration.affiliate_helpers import client
     assert client().get("/api/affiliate/webhook").status_code in (404, 405)
+
+
+def test_subscription_renewal_inherits_partner_without_ref(secret, admin_user, partner_user):
+    updated = affiliate.update_settings(admin_user, {"recurring_months": 12})
+    assert updated["recurring_months"] == 12
+    link = link_for(partner_user)
+    first_at = (datetime.now(timezone.utc) - timedelta(days=31)).replace(microsecond=0)
+    renewal_at = (datetime.now(timezone.utc) - timedelta(days=1)).replace(microsecond=0)
+
+    first = post_webhook(secret, {
+        **ORDER,
+        "order_id": "SUB-1",
+        "subscription_id": "sub_1",
+        "ref": link["code"],
+        "occurred_at": first_at.isoformat().replace("+00:00", "Z"),
+    })
+    assert first.status_code == 200
+    assert first.get_json()["status"] == "pending"
+
+    renewal = post_webhook(secret, {
+        **ORDER,
+        "order_id": "SUB-2",
+        "subscription_id": "sub_1",
+        "occurred_at": renewal_at.isoformat().replace("+00:00", "Z"),
+    })
+    assert renewal.status_code == 200
+    assert renewal.get_json()["status"] == "pending"
+
+    rows = conversions()
+    assert len(rows) == 2
+    with get_conn() as conn:
+        subs = [dict(r) for r in conn.execute(
+            "SELECT * FROM affiliate_subscriptions ORDER BY id").fetchall()]
+    assert len(subs) == 1
+    sub = subs[0]
+    assert (sub["source"], sub["subscription_id"]) == ("webhook", "sub_1")
+    assert (sub["partner_id"], sub["link_id"]) == (partner_user["id"], link["id"])
+    assert sub["started_at"] == first_at
+
+    assert (rows[0]["order_id"], rows[0]["partner_id"], rows[0]["link_id"]) == (
+        "SUB-1", partner_user["id"], link["id"])
+    assert (rows[0]["subscription_id"], rows[0]["is_renewal"]) == (sub["id"], False)
+    assert (rows[1]["order_id"], rows[1]["partner_id"], rows[1]["link_id"]) == (
+        "SUB-2", partner_user["id"], link["id"])
+    assert (rows[1]["subscription_id"], rows[1]["is_renewal"]) == (sub["id"], True)
+
+
+def _subscriptions():
+    with get_conn() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT * FROM affiliate_subscriptions ORDER BY id").fetchall()]
+
+
+def _iso_utc(moment):
+    return moment.isoformat().replace("+00:00", "Z")
+
+
+def test_add_months_calendar_clamping_and_year_rollover():
+    assert affiliate._add_months(
+        datetime(2025, 1, 31, 12, 0, 0, tzinfo=timezone.utc), 1
+    ) == datetime(2025, 2, 28, 12, 0, 0, tzinfo=timezone.utc)
+    assert affiliate._add_months(
+        datetime(2024, 1, 31, 12, 0, 0, tzinfo=timezone.utc), 1
+    ) == datetime(2024, 2, 29, 12, 0, 0, tzinfo=timezone.utc)
+    assert affiliate._add_months(
+        datetime(2024, 2, 29, 12, 0, 0, tzinfo=timezone.utc), 12
+    ) == datetime(2025, 2, 28, 12, 0, 0, tzinfo=timezone.utc)
+    assert affiliate._add_months(
+        datetime(2025, 3, 31, 8, 15, 30, tzinfo=timezone.utc), 1
+    ) == datetime(2025, 4, 30, 8, 15, 30, tzinfo=timezone.utc)
+    assert affiliate._add_months(
+        datetime(2025, 11, 30, 23, 59, 59, tzinfo=timezone.utc), 2
+    ) == datetime(2026, 1, 30, 23, 59, 59, tzinfo=timezone.utc)
+
+
+def test_recurring_months_zero_ignores_subsequent_renewals(secret, partner_user):
+    link = link_for(partner_user)
+    first = post_webhook(secret, {
+        **ORDER, "order_id": "DEF-1", "subscription_id": "sub_def", "ref": link["code"],
+    })
+    assert first.status_code == 200
+    assert first.get_json()["status"] == "pending"
+
+    second = post_webhook(secret, {
+        **ORDER, "order_id": "DEF-2", "subscription_id": "sub_def",
+    })
+    assert second.status_code == 200
+    assert second.get_json() == {"status": "ignored"}
+
+    [row] = conversions()
+    assert row["order_id"] == "DEF-1"
+    assert row["is_renewal"] is False
+
+
+def test_renewal_window_accepts_exact_calendar_boundary_and_ignores_one_second_past(
+        secret, partner_user):
+    set_affiliate_settings(recurring_months="1")
+    link = link_for(partner_user)
+    # Pick the most recent 31st whose following month has fewer than 31 days and
+    # whose clamped deadline plus the 3-day grace window (+ 1s) is already in the past.
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    year, month = now.year, now.month
+    while True:
+        next_year = year + (1 if month == 12 else 0)
+        next_month = 1 if month == 12 else month + 1
+        if (calendar.monthrange(year, month)[1] == 31
+                and calendar.monthrange(next_year, next_month)[1] < 31):
+            candidate = datetime(year, month, 31, 12, 0, 0, tzinfo=timezone.utc)
+            if affiliate._add_months(candidate, 1) + timedelta(days=3, seconds=1) < now:
+                started_at = candidate
+                break
+        month -= 1
+        if month == 0:
+            month = 12
+            year -= 1
+    anniversary = affiliate._add_months(started_at, 1)
+    assert anniversary.day < 31
+    deadline = anniversary + timedelta(days=3)
+
+    assert post_webhook(secret, {
+        **ORDER, "order_id": "WIN-1", "subscription_id": "sub_win",
+        "ref": link["code"], "occurred_at": _iso_utc(started_at),
+    }).status_code == 200
+
+    one_hour_late = post_webhook(secret, {
+        **ORDER, "order_id": "WIN-2", "subscription_id": "sub_win",
+        "occurred_at": _iso_utc(anniversary + timedelta(hours=1)),
+    })
+    assert one_hour_late.status_code == 200
+    assert one_hour_late.get_json()["status"] == "pending"
+
+    at_grace_boundary = post_webhook(secret, {
+        **ORDER, "order_id": "WIN-3", "subscription_id": "sub_win",
+        "occurred_at": _iso_utc(deadline),
+    })
+    assert at_grace_boundary.status_code == 200
+    assert at_grace_boundary.get_json()["status"] == "pending"
+
+    past_boundary = post_webhook(secret, {
+        **ORDER, "order_id": "WIN-4", "subscription_id": "sub_win",
+        "occurred_at": _iso_utc(deadline + timedelta(seconds=1)),
+    })
+    assert past_boundary.status_code == 200
+    assert past_boundary.get_json() == {"status": "ignored"}
+
+    rows = conversions()
+    assert [(r["order_id"], r["is_renewal"]) for r in rows] == [
+        ("WIN-1", False), ("WIN-2", True), ("WIN-3", True),
+    ]
+    assert affiliate.RENEWAL_WINDOW_GRACE_DAYS == 3
+
+
+def test_recurring_months_twelve_monthly_and_annual_windows(secret, partner_user):
+    set_affiliate_settings(recurring_months="12")
+    link = link_for(partner_user)
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    start = affiliate._add_months(now - timedelta(days=2), -12)
+
+    # Monthly subscription: 12 monthly renewals (including 12th at +12m + 1h) accepted, 13th ignored.
+    assert post_webhook(secret, {
+        **ORDER, "order_id": "M12-0", "subscription_id": "sub_m12", "ref": link["code"],
+    }).status_code == 200
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE affiliate_subscriptions SET started_at = ? WHERE subscription_id = ?",
+            (start, "sub_m12"),
+        )
+    for month_num in range(1, 13):
+        ts = affiliate._add_months(start, month_num)
+        if month_num == 12:
+            ts += timedelta(hours=1)
+        res = post_webhook(secret, {
+            **ORDER, "order_id": f"M12-{month_num}", "subscription_id": "sub_m12",
+            "occurred_at": _iso_utc(ts),
+        })
+        assert res.status_code == 200
+        assert res.get_json()["status"] == "pending"
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE affiliate_subscriptions SET started_at = ? WHERE subscription_id = ?",
+            (affiliate._add_months(start, -1), "sub_m12"),
+        )
+    thirteenth = post_webhook(secret, {
+        **ORDER, "order_id": "M12-13", "subscription_id": "sub_m12",
+        "occurred_at": _iso_utc(now - timedelta(minutes=1)),
+    })
+    assert thirteenth.status_code == 200
+    assert thirteenth.get_json() == {"status": "ignored"}
+
+    m12_rows = [r for r in conversions() if r["order_id"].startswith("M12-")]
+    assert len(m12_rows) == 13
+    assert m12_rows[0]["is_renewal"] is False
+    assert all(r["is_renewal"] is True for r in m12_rows[1:])
+
+    # Annual subscription: 1st annual renewal (+12m + 1h) accepted, 2nd (+24m) ignored.
+    assert post_webhook(secret, {
+        **ORDER, "order_id": "Y12-0", "subscription_id": "sub_yr12", "ref": link["code"],
+    }).status_code == 200
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE affiliate_subscriptions SET started_at = ? WHERE subscription_id = ?",
+            (start, "sub_yr12"),
+        )
+    first_annual = post_webhook(secret, {
+        **ORDER, "order_id": "Y12-1", "subscription_id": "sub_yr12",
+        "occurred_at": _iso_utc(affiliate._add_months(start, 12) + timedelta(hours=1)),
+    })
+    assert first_annual.status_code == 200
+    assert first_annual.get_json()["status"] == "pending"
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE affiliate_subscriptions SET started_at = ? WHERE subscription_id = ?",
+            (affiliate._add_months(now - timedelta(days=2), -24), "sub_yr12"),
+        )
+    second_annual = post_webhook(secret, {
+        **ORDER, "order_id": "Y12-2", "subscription_id": "sub_yr12",
+        "occurred_at": _iso_utc(now - timedelta(minutes=1)),
+    })
+    assert second_annual.status_code == 200
+    assert second_annual.get_json() == {"status": "ignored"}
+
+    y12_rows = [r for r in conversions() if r["order_id"].startswith("Y12-")]
+    assert [(r["order_id"], r["is_renewal"]) for r in y12_rows] == [
+        ("Y12-0", False), ("Y12-1", True),
+    ]
+
+
+def test_free_trial_records_subscription_without_zero_conversion_and_credits_first_paid(
+        secret, partner_user):
+    link = link_for(partner_user)
+    trial = post_webhook(secret, {
+        **ORDER, "order_id": "TRIAL-1", "amount": "0.00",
+        "subscription_id": "sub_trial", "ref": link["code"],
+    })
+    assert trial.status_code == 200
+    assert trial.get_json() == {"status": "subscription_recorded"}
+    assert conversions() == []
+    [sub] = _subscriptions()
+    assert sub["partner_id"] == partner_user["id"]
+
+    # Repeating the zero-amount trial event stays a no-op.
+    retry_trial = post_webhook(secret, {
+        **ORDER, "order_id": "TRIAL-1", "amount": "0.00",
+        "subscription_id": "sub_trial", "ref": link["code"],
+    })
+    assert retry_trial.status_code == 200
+    assert retry_trial.get_json() == {"status": "ignored"}
+    assert conversions() == []
+
+    # First paid order after a trial is not a renewal and counts even at recurring_months=0.
+    first_paid = post_webhook(secret, {
+        **ORDER, "order_id": "TRIAL-PAID-1", "amount": "150.00",
+        "subscription_id": "sub_trial",
+    })
+    assert first_paid.status_code == 200
+    assert first_paid.get_json()["status"] == "pending"
+    [row] = conversions()
+    assert (row["order_id"], row["partner_id"], row["subscription_id"], row["is_renewal"]) == (
+        "TRIAL-PAID-1", partner_user["id"], sub["id"], False)
+
+    # The next paid order is a renewal and is ignored while recurring_months=0.
+    second_paid = post_webhook(secret, {
+        **ORDER, "order_id": "TRIAL-PAID-2", "amount": "150.00",
+        "subscription_id": "sub_trial",
+    })
+    assert second_paid.status_code == 200
+    assert second_paid.get_json() == {"status": "ignored"}
+    assert len(conversions()) == 1
+
+
+def test_zero_amount_renewal_and_unattributed_zero_trial_are_ignored(secret, partner_user):
+    set_affiliate_settings(recurring_months="12")
+    unattributed_trial = post_webhook(secret, {
+        **ORDER, "order_id": "NO-REF-0", "amount": "0.00", "subscription_id": "sub_anon",
+    })
+    assert unattributed_trial.status_code == 200
+    assert unattributed_trial.get_json() == {"status": "ignored"}
+    assert _subscriptions() == []
+    assert conversions() == []
+
+    link = link_for(partner_user)
+    assert post_webhook(secret, {
+        **ORDER, "order_id": "ZERO-1", "subscription_id": "sub_zero", "ref": link["code"],
+    }).status_code == 200
+    zero_renewal = post_webhook(secret, {
+        **ORDER, "order_id": "ZERO-2", "amount": "0.00", "subscription_id": "sub_zero",
+    })
+    assert zero_renewal.status_code == 200
+    assert zero_renewal.get_json() == {"status": "ignored"}
+    assert len(conversions()) == 1
+
+
+def test_inactive_role_changed_or_deleted_partner_stops_new_renewals(secret, partner_user):
+    set_affiliate_settings(recurring_months="12")
+    link = link_for(partner_user)
+    assert post_webhook(secret, {
+        **ORDER, "order_id": "ACT-1", "subscription_id": "sub_act", "ref": link["code"],
+    }).status_code == 200
+
+    with get_conn() as conn:
+        conn.execute("UPDATE users SET active = 0 WHERE id = ?", (partner_user["id"],))
+    res = post_webhook(secret, {**ORDER, "order_id": "ACT-2", "subscription_id": "sub_act"})
+    assert res.status_code == 200 and res.get_json() == {"status": "ignored"}
+
+    with get_conn() as conn:
+        conn.execute("UPDATE users SET active = 1, role = 'manager' WHERE id = ?",
+                     (partner_user["id"],))
+    res = post_webhook(secret, {**ORDER, "order_id": "ACT-3", "subscription_id": "sub_act"})
+    assert res.status_code == 200 and res.get_json() == {"status": "ignored"}
+
+    with get_conn() as conn:
+        conn.execute("UPDATE users SET role = 'partner' WHERE id = ?", (partner_user["id"],))
+        conn.execute("UPDATE affiliate_subscriptions SET partner_id = NULL "
+                     "WHERE subscription_id = 'sub_act'")
+    res = post_webhook(secret, {**ORDER, "order_id": "ACT-4", "subscription_id": "sub_act"})
+    assert res.status_code == 200 and res.get_json() == {"status": "ignored"}
+    assert len(conversions()) == 1
+
+
+def test_retry_of_recorded_renewal_is_idempotent_after_toggle_off_and_window_expiry(
+        secret, partner_user):
+    set_affiliate_settings(recurring_months="1")
+    link = link_for(partner_user)
+    assert post_webhook(secret, {
+        **ORDER, "order_id": "IDEM-1", "subscription_id": "sub_idem", "ref": link["code"],
+    }).status_code == 200
+    first_renewal = post_webhook(secret, {
+        **ORDER, "order_id": "IDEM-2", "amount": "100.00", "subscription_id": "sub_idem",
+    })
+    assert first_renewal.status_code == 200
+    expected = first_renewal.get_json()
+    assert expected["status"] == "pending"
+
+    set_affiliate_settings(recurring_months="0")
+    with get_conn() as conn:
+        conn.execute("UPDATE affiliate_subscriptions SET started_at = now() - interval '180 days' "
+                     "WHERE subscription_id = 'sub_idem'")
+
+    retry = post_webhook(secret, {
+        **ORDER, "order_id": "IDEM-2", "amount": "100.00", "subscription_id": "sub_idem",
+    })
+    assert retry.status_code == 200
+    assert retry.get_json() == expected
+    assert len(conversions()) == 2
+
+    conflict = post_webhook(secret, {
+        **ORDER, "order_id": "IDEM-2", "amount": "99.00", "subscription_id": "sub_idem",
+    })
+    assert conflict.status_code == 409
+    assert conflict.get_json()["code"] == "order_conflict"
+    assert conversions()[1]["amount"] == 100
+
+
+def test_early_refund_before_renewal_is_applied_immediately(secret, partner_user):
+    set_affiliate_settings(recurring_months="12")
+    link = link_for(partner_user)
+    assert post_webhook(secret, {
+        **ORDER, "order_id": "EARLY-1", "subscription_id": "sub_early", "ref": link["code"],
+    }).status_code == 200
+
+    early = post_webhook(secret, {"event": "order.refunded", "order_id": "EARLY-2"})
+    assert early.status_code == 200
+    assert early.get_json() == {"status": "refund_before_order", "conversion_id": None}
+
+    renewal = post_webhook(secret, {
+        **ORDER, "order_id": "EARLY-2", "subscription_id": "sub_early",
+    })
+    assert renewal.status_code == 200
+    assert renewal.get_json()["status"] == "refunded"
+    rows = conversions()
+    assert len(rows) == 2
+    assert (rows[1]["status"], rows[1]["is_renewal"], rows[1]["partner_id"]) == (
+        "refunded", True, partner_user["id"])
+    assert rows[1]["refunded_amount"] == 1000
+
+
+@pytest.mark.parametrize("bad_sub", [
+    "sub with spaces",
+    "sub\n1",
+    "sub\t1",
+    "x" * 129,
+    "sub-\u00fc",
+    123,
+    True,
+    {"id": "sub_1"},
+])
+def test_invalid_subscription_id_is_refused(secret, bad_sub):
+    response = post_webhook(secret, {**ORDER, "subscription_id": bad_sub})
+    assert response.status_code == 400
+    assert response.get_json()["code"] == "invalid_body"
+    assert conversions() == []
+    assert _subscriptions() == []
+
+
+def test_empty_subscription_id_and_unknown_subscription_without_ref(secret, partner_user):
+    link = link_for(partner_user)
+    empty_res = post_webhook(secret, {
+        **ORDER, "order_id": "EMP-1", "subscription_id": "", "ref": link["code"],
+    })
+    assert empty_res.status_code == 200
+    assert empty_res.get_json()["status"] == "pending"
+
+    unknown_res = post_webhook(secret, {
+        **ORDER, "order_id": "UNK-1", "subscription_id": "sub_unknown",
+    })
+    assert unknown_res.status_code == 200
+    assert unknown_res.get_json()["status"] == "unattributed"
+
+    assert _subscriptions() == []
+    rows = conversions()
+    assert len(rows) == 2
+    assert (rows[0]["partner_id"], rows[0]["subscription_id"], rows[0]["is_renewal"]) == (
+        partner_user["id"], None, False)
+    assert (rows[1]["partner_id"], rows[1]["subscription_id"], rows[1]["is_renewal"]) == (
+        None, None, False)
+
+
+def test_hostile_ascii_subscription_id_is_parameterized_safely(secret, partner_user):
+    set_affiliate_settings(recurring_months="12")
+    link = link_for(partner_user)
+    hostile = "sub';DROP/**/TABLE/**/users;--"
+    assert post_webhook(secret, {
+        **ORDER, "order_id": "SQL-1", "subscription_id": hostile, "ref": link["code"],
+    }).status_code == 200
+    renewal = post_webhook(secret, {
+        **ORDER, "order_id": "SQL-2", "subscription_id": hostile,
+    })
+    assert renewal.status_code == 200
+    assert renewal.get_json()["status"] == "pending"
+    [sub] = _subscriptions()
+    assert sub["subscription_id"] == hostile
+    with get_conn() as conn:
+        assert conn.execute("SELECT count(*) FROM users").fetchone()[0] >= 1
+
+
+def test_unsigned_and_disabled_renewal_requests_are_refused(secret, partner_user):
+    set_affiliate_settings(recurring_months="12")
+    link = link_for(partner_user)
+    assert post_webhook(secret, {
+        **ORDER, "order_id": "AUTH-1", "subscription_id": "sub_auth", "ref": link["code"],
+    }).status_code == 200
+
+    unsigned = post_webhook(secret, {
+        **ORDER, "order_id": "AUTH-2", "subscription_id": "sub_auth",
+    }, signature=False)
+    assert unsigned.status_code == 401
+
+    set_affiliate_settings(enabled="0")
+    disabled = post_webhook(secret, {
+        **ORDER, "order_id": "AUTH-3", "subscription_id": "sub_auth",
+    })
+    assert disabled.status_code == 404
+    assert disabled.get_json()["code"] == "affiliate_disabled"
+    assert len(conversions()) == 1
+
+
+def test_same_subscription_id_across_webhook_and_stripe_do_not_collide(
+        secret, partner_user, partner_user_bronze):
+    set_affiliate_settings(recurring_months="12")
+    link_a = link_for(partner_user)
+    link_b = link_for(partner_user_bronze)
+
+    assert post_webhook(secret, {
+        **ORDER, "order_id": "SRC-1", "subscription_id": "sub_shared", "ref": link_a["code"],
+    }).status_code == 200
+
+    with get_conn() as conn:
+        conn.execute(
+            """INSERT INTO affiliate_subscriptions
+                      (source, subscription_id, partner_id, link_id, started_at)
+               VALUES ('stripe', 'sub_shared', ?, ?, now())""",
+            (partner_user_bronze["id"], link_b["id"]),
+        )
+
+    renewal = post_webhook(secret, {
+        **ORDER, "order_id": "SRC-2", "subscription_id": "sub_shared",
+    })
+    assert renewal.status_code == 200
+    assert renewal.get_json()["status"] == "pending"
+    subs = _subscriptions()
+    assert [(s["source"], s["subscription_id"], s["partner_id"]) for s in subs] == [
+        ("webhook", "sub_shared", partner_user["id"]),
+        ("stripe", "sub_shared", partner_user_bronze["id"]),
+    ]
+    rows = conversions()
+    assert rows[1]["partner_id"] == partner_user["id"]
+    assert rows[1]["is_renewal"] is True
+
+
+@pytest.mark.parametrize("cancel_mode", [
+    "refunded", "rejected", "reversed", "refund_after_approval",
+])
+def test_cancelled_initial_payment_stops_subsequent_webhook_renewals(
+        secret, admin_user, partner_user, cancel_mode):
+    set_affiliate_settings(recurring_months="12")
+    link = link_for(partner_user)
+    first = post_webhook(secret, {
+        **ORDER, "order_id": f"CAN-{cancel_mode}-1",
+        "subscription_id": f"sub_can_{cancel_mode}", "ref": link["code"],
+    })
+    assert first.status_code == 200
+    first_id = first.get_json()["conversion_id"]
+
+    if cancel_mode == "refunded":
+        assert post_webhook(secret, {
+            "event": "order.refunded", "order_id": f"CAN-{cancel_mode}-1",
+        }).status_code == 200
+    elif cancel_mode == "rejected":
+        affiliate.reject(admin_user, [first_id])
+    elif cancel_mode == "reversed":
+        affiliate.approve(admin_user, [first_id])
+        assert post_webhook(secret, {
+            "event": "order.refunded", "order_id": f"CAN-{cancel_mode}-1",
+        }).status_code == 200
+        affiliate.reverse(admin_user, first_id)
+    elif cancel_mode == "refund_after_approval":
+        affiliate.approve(admin_user, [first_id])
+        assert post_webhook(secret, {
+            "event": "order.refunded", "order_id": f"CAN-{cancel_mode}-1",
+        }).status_code == 200
+
+    renewal = post_webhook(secret, {
+        **ORDER, "order_id": f"CAN-{cancel_mode}-2",
+        "subscription_id": f"sub_can_{cancel_mode}",
+    })
+    assert renewal.status_code == 200
+    assert renewal.get_json() == {"status": "ignored"}
+    assert len(conversions()) == 1
+
+
+def test_partial_refund_on_initial_payment_does_not_stop_webhook_renewals(
+        secret, admin_user, partner_user):
+    set_affiliate_settings(recurring_months="12")
+    link = link_for(partner_user)
+
+    # 1. Partial refund while pending, then approved after partial refund.
+    first_a = post_webhook(secret, {
+        **ORDER, "order_id": "PART-A1", "amount": "1000.00",
+        "subscription_id": "sub_part_a", "ref": link["code"],
+    })
+    assert first_a.status_code == 200
+    first_a_id = first_a.get_json()["conversion_id"]
+    assert post_webhook(secret, {
+        "event": "order.refunded", "order_id": "PART-A1", "amount": "400.00",
+    }).status_code == 200
+
+    ren_pending = post_webhook(secret, {
+        **ORDER, "order_id": "PART-A2", "subscription_id": "sub_part_a",
+    })
+    assert ren_pending.status_code == 200
+    assert ren_pending.get_json()["status"] == "pending"
+
+    affiliate.approve(admin_user, [first_a_id])
+    ren_after_approved = post_webhook(secret, {
+        **ORDER, "order_id": "PART-A3", "subscription_id": "sub_part_a",
+    })
+    assert ren_after_approved.status_code == 200
+    assert ren_after_approved.get_json()["status"] == "pending"
+
+    # 2. Partial refund_after_approval.
+    first_b = post_webhook(secret, {
+        **ORDER, "order_id": "PART-B1", "amount": "1000.00",
+        "subscription_id": "sub_part_b", "ref": link["code"],
+    })
+    assert first_b.status_code == 200
+    first_b_id = first_b.get_json()["conversion_id"]
+    affiliate.approve(admin_user, [first_b_id])
+    assert post_webhook(secret, {
+        "event": "order.refunded", "order_id": "PART-B1", "amount": "400.00",
+    }).status_code == 200
+
+    ren_partial_raa = post_webhook(secret, {
+        **ORDER, "order_id": "PART-B2", "subscription_id": "sub_part_b",
+    })
+    assert ren_partial_raa.status_code == 200
+    assert ren_partial_raa.get_json()["status"] == "pending"
+    by_order = {r["order_id"]: r for r in conversions()}
+    assert by_order["PART-A2"]["is_renewal"] is True
+    assert by_order["PART-A3"]["is_renewal"] is True
+    assert by_order["PART-B2"]["is_renewal"] is True
+
+
+def test_free_trial_first_paid_cancellation_stops_later_webhook_renewals(
+        secret, admin_user, partner_user):
+    set_affiliate_settings(recurring_months="12")
+    link = link_for(partner_user)
+
+    trial = post_webhook(secret, {
+        **ORDER, "order_id": "FT-CAN-0", "amount": "0.00",
+        "subscription_id": "sub_ft_can", "ref": link["code"],
+    })
+    assert trial.status_code == 200
+    assert trial.get_json() == {"status": "subscription_recorded"}
+
+    first_paid = post_webhook(secret, {
+        **ORDER, "order_id": "FT-CAN-1", "amount": "200.00",
+        "subscription_id": "sub_ft_can",
+    })
+    assert first_paid.status_code == 200
+    assert first_paid.get_json()["status"] == "pending"
+    assert conversions()[0]["is_renewal"] is False
+
+    # Refunding the first paid order after a free trial stops later renewals.
+    assert post_webhook(secret, {
+        "event": "order.refunded", "order_id": "FT-CAN-1",
+    }).status_code == 200
+    later = post_webhook(secret, {
+        **ORDER, "order_id": "FT-CAN-2", "amount": "200.00",
+        "subscription_id": "sub_ft_can",
+    })
+    assert later.status_code == 200
+    assert later.get_json() == {"status": "ignored"}
+    assert len(conversions()) == 1
+
+
+def test_assigning_unattributed_first_subscription_order_records_subscription_for_renewals(
+        secret, admin_user, partner_user):
+    set_affiliate_settings(recurring_months="12")
+    link = link_for(partner_user)
+
+    first = post_webhook(secret, {
+        **ORDER, "order_id": "UNATTR-SUB-1", "subscription_id": "sub_assign_wh",
+    })
+    assert first.status_code == 200
+    first_body = first.get_json()
+    assert first_body["status"] == "unattributed"
+    conv_id = first_body["conversion_id"]
+    assert _subscriptions() == []
+    initial_occurred_at = conversions()[0]["occurred_at"]
+
+    assigned = affiliate.assign(admin_user, conv_id, partner_user["id"])
+    assert assigned == {"id": conv_id, "status": "pending", "partner_id": partner_user["id"]}
+
+    [sub] = _subscriptions()
+    assert (sub["source"], sub["subscription_id"], sub["partner_id"], sub["link_id"]) == (
+        "webhook", "sub_assign_wh", partner_user["id"], link["id"])
+    assert sub["started_at"] == initial_occurred_at
+
+    [conv_after] = conversions()
+    assert conv_after["subscription_id"] == sub["id"]
+    assert conv_after["is_renewal"] is False
+
+    renewal = post_webhook(secret, {
+        **ORDER, "order_id": "UNATTR-SUB-2", "subscription_id": "sub_assign_wh",
+    })
+    assert renewal.status_code == 200
+    assert renewal.get_json()["status"] == "pending"
+
+    rows = conversions()
+    assert len(rows) == 2
+    assert (rows[1]["order_id"], rows[1]["partner_id"], rows[1]["is_renewal"],
+            rows[1]["subscription_id"]) == (
+        "UNATTR-SUB-2", partner_user["id"], True, sub["id"])

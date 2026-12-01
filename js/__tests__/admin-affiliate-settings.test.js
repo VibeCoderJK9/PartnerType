@@ -7,7 +7,7 @@
    replacing it asks first, and every value (the shop address, the snippet) is
    a form value or text, never markup.
    ============================================================ */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadScript } from "./helpers/load-script.js";
 import { appStub, dictionary } from "./helpers/copy.js";
 
@@ -16,6 +16,9 @@ globalThis.showToast = vi.fn();
 globalThis.ApiClient = { get: vi.fn(), patch: vi.fn(), post: vi.fn(), put: vi.fn() };
 
 loadScript("js/admin-affiliate-settings.js");
+loadScript("js/admin-affiliate.js");
+const realAffiliateSales = globalThis.AffiliateSales;
+delete globalThis.AffiliateSales;
 
 const pl = dictionary("pl");
 
@@ -23,6 +26,7 @@ const SETTINGS = {
   enabled: false,
   shop_url: "",
   cookie_days: 30,
+  recurring_months: 0,
   auto_approve: false,
   auto_approve_days: 14,
   currency: "PLN",
@@ -50,6 +54,13 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 describe("affiliate settings", () => {
   beforeEach(() => {
     delete window.navigator.clipboard;
+    delete globalThis.AffiliateSales;
+    sessionStorage.clear();
+  });
+
+  afterEach(() => {
+    delete globalThis.AffiliateSales;
+    sessionStorage.clear();
   });
 
   it("draws nothing when the API refuses (not the administrator)", async () => {
@@ -86,14 +97,34 @@ describe("affiliate settings", () => {
     ApiClient.patch.mockResolvedValue(SETTINGS);
     document.getElementById("aff-shop-url").value = "https://shop.example.com/";
     document.getElementById("aff-cookie-days").value = "45";
+    document.getElementById("aff-recurring-months").value = "12";
     document.getElementById("aff-auto").checked = true;
     document.getElementById("aff-auto-days").value = "21";
     document.getElementById("aff-save").click();
     await flush();
     expect(ApiClient.patch).toHaveBeenCalledWith("/api/affiliate/settings", {
-      shop_url: "https://shop.example.com/", cookie_days: 45, auto_approve: true,
-      auto_approve_days: 21,
+      shop_url: "https://shop.example.com/", cookie_days: 45, recurring_months: 12,
+      auto_approve: true, auto_approve_days: 21,
     });
+  });
+
+  it("renders recurring months bounds and lists invoice.paid in the Stripe hint", async () => {
+    const host = await mount({ ...SETTINGS, recurring_months: 12 });
+    const input = document.getElementById("aff-recurring-months");
+    expect(input.type).toBe("number");
+    expect(input.min).toBe("0");
+    expect(input.max).toBe("60");
+    expect(input.value).toBe("12");
+    expect(host.textContent).toContain(pl.aff_recurring_months);
+    expect(host.textContent).toContain(pl.aff_recurring_months_hint);
+    expect(host.textContent).toContain("invoice.paid");
+  });
+
+  it("defaults recurring months input to 0 when omitted from settings", async () => {
+    const withoutMonths = { ...SETTINGS };
+    delete withoutMonths.recurring_months;
+    await mount(withoutMonths);
+    expect(document.getElementById("aff-recurring-months").value).toBe("0");
   });
 
   it("reports a refused save", async () => {
@@ -192,5 +223,113 @@ describe("affiliate settings", () => {
     document.getElementById("aff-stripe-save").click();
     await flush();
     expect(showToast).toHaveBeenCalledWith("error", pl.int_save_failed, "Paste the Stripe secret");
+  });
+
+  it("reloads AffiliateSales once after a successful settings save", async () => {
+    const reload = vi.fn().mockResolvedValue(undefined);
+    globalThis.AffiliateSales = { reload };
+    await mount({ ...SETTINGS, recurring_months: 12 });
+    ApiClient.patch.mockResolvedValue({ ...SETTINGS, recurring_months: 0 });
+    document.getElementById("aff-recurring-months").value = "0";
+    document.getElementById("aff-save").click();
+    await flush();
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(showToast).toHaveBeenCalledWith("success", pl.int_saved, pl.aff_title);
+  });
+
+  it("does not reload AffiliateSales when saving settings fails", async () => {
+    const reload = vi.fn().mockResolvedValue(undefined);
+    globalThis.AffiliateSales = { reload };
+    await mount();
+    ApiClient.patch.mockRejectedValue(new Error("Invalid value"));
+    document.getElementById("aff-save").click();
+    await flush();
+    expect(reload).not.toHaveBeenCalled();
+    expect(showToast).toHaveBeenCalledWith("error", pl.int_save_failed, "Invalid value");
+  });
+
+  it("saves cleanly when AffiliateSales is undefined", async () => {
+    delete globalThis.AffiliateSales;
+    await mount();
+    ApiClient.patch.mockResolvedValue({ ...SETTINGS, recurring_months: 6 });
+    document.getElementById("aff-recurring-months").value = "6";
+    document.getElementById("aff-save").click();
+    await flush();
+    expect(showToast).toHaveBeenCalledWith("success", pl.int_saved, pl.aff_title);
+    expect(showToast).not.toHaveBeenCalledWith("error", expect.anything(), expect.anything());
+  });
+
+  it("keeps the saved confirmation when AffiliateSales.reload rejects", async () => {
+    const reload = vi.fn().mockRejectedValue(new Error("Network down"));
+    globalThis.AffiliateSales = { reload };
+    await mount();
+    ApiClient.patch.mockResolvedValue({ ...SETTINGS, recurring_months: 0 });
+    document.getElementById("aff-save").click();
+    await flush();
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(showToast).toHaveBeenCalledWith("success", pl.int_saved, pl.aff_title);
+    expect(showToast).not.toHaveBeenCalledWith("error", expect.anything(), expect.anything());
+  });
+
+  it("updates the mounted sales table immediately when recurring_months changes 12 to 0 and 0 to 12", async () => {
+    globalThis.AffiliateSales = realAffiliateSales;
+    sessionStorage.setItem("ph_session", JSON.stringify({ role: "admin" }));
+    document.body.innerHTML = '<div id="int-affiliate"></div><div id="affiliate-sales"></div>';
+
+    let currentMonths = 12;
+    const renewalItem = {
+      id: 2, order_id: "SUB-2002", source: "stripe", status: "pending", amount: "100.00",
+      refunded_amount: null, currency: "PLN", occurred_at: "2026-11-01T10:00:00+00:00",
+      partner_id: 5, partner_name: "Anna Partner", lead_id: null, commission: "10.00",
+      commission_paid: false, is_renewal: true,
+    };
+
+    ApiClient.get.mockReset().mockImplementation((url) => {
+      if (url === "/api/affiliate/settings") {
+        return Promise.resolve({ ...SETTINGS, recurring_months: currentMonths });
+      }
+      if (url === "/api/partners") {
+        return Promise.resolve({ partners: [{ id: 5, name: "Anna Partner" }] });
+      }
+      return Promise.resolve({
+        items: [renewalItem], page: 1, per_page: 50, total: 1, recurring_months: currentMonths,
+      });
+    });
+    ApiClient.patch.mockReset().mockImplementation((_url, body) => {
+      currentMonths = body.recurring_months;
+      return Promise.resolve({ ...SETTINGS, recurring_months: currentMonths });
+    });
+    showToast.mockReset();
+
+    await AffiliateSettings.load();
+    await AffiliateSales.load();
+
+    const salesHost = document.getElementById("affiliate-sales");
+    const initialBox = salesHost.querySelector('tr[data-id="2"] input[type="checkbox"]');
+    expect(initialBox).not.toBeNull();
+    initialBox.checked = true;
+    initialBox.dispatchEvent(new Event("change"));
+    expect(document.getElementById("aff-approve-selected")).not.toBeNull();
+
+    document.getElementById("aff-recurring-months").value = "0";
+    document.getElementById("aff-save").click();
+    await flush();
+
+    const rowAfterDisable = salesHost.querySelector('tr[data-id="2"]');
+    expect([...rowAfterDisable.querySelectorAll("button")].map((b) => b.textContent)).toEqual([pl.aff_reject]);
+    expect(rowAfterDisable.querySelector('input[type="checkbox"]')).toBeNull();
+    expect(rowAfterDisable.textContent).toContain(pl.aff_recurring_disabled_info);
+    expect(document.getElementById("aff-approve-selected")).toBeNull();
+
+    document.getElementById("aff-recurring-months").value = "12";
+    document.getElementById("aff-save").click();
+    await flush();
+
+    const rowAfterEnable = salesHost.querySelector('tr[data-id="2"]');
+    expect([...rowAfterEnable.querySelectorAll("button")].map((b) => b.textContent)).toEqual([
+      pl.aff_approve, pl.aff_reject,
+    ]);
+    expect(rowAfterEnable.querySelector('input[type="checkbox"]')).not.toBeNull();
+    expect(rowAfterEnable.textContent).not.toContain(pl.aff_recurring_disabled_info);
   });
 });

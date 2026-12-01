@@ -117,6 +117,13 @@
       const data = await ApiClient.patch(SETTINGS_URL, body);
       if (data && typeof data === 'object') settings = data;
       showToast('success', App.t('int_saved'), App.t('aff_title'));
+      if (global.AffiliateSales && typeof global.AffiliateSales.reload === 'function') {
+        try {
+          await global.AffiliateSales.reload();
+        } catch {
+          // Keep the saved settings confirmation even if the sales list refresh fails.
+        }
+      }
       return true;
     } catch (error) {
       showToast('error', App.t('int_save_failed'), error?.message || '');
@@ -258,6 +265,12 @@
     body.appendChild(field('aff-cookie-days', App.t('aff_cookie_days'), cookieDays,
       App.t('aff_cookie_days_hint')));
 
+    const recurringMonths = textInput(String(settings.recurring_months ?? 0), 'number');
+    recurringMonths.min = '0';
+    recurringMonths.max = '60';
+    body.appendChild(field('aff-recurring-months', App.t('aff_recurring_months'), recurringMonths,
+      App.t('aff_recurring_months_hint')));
+
     const auto = toggle('aff-auto', App.t('aff_auto_switch'), settings.auto_approve,
       App.t('aff_auto_hint'));
     body.appendChild(auto.row);
@@ -273,6 +286,7 @@
       await save({
         shop_url: shop.value,
         cookie_days: Number.parseInt(cookieDays.value, 10),
+        recurring_months: Number.parseInt(recurringMonths.value, 10),
         auto_approve: auto.input.checked,
         auto_approve_days: Number.parseInt(autoDays.value, 10),
       });
