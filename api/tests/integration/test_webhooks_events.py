@@ -1,5 +1,7 @@
 """Outgoing webhooks: the outbox, its database guarantees and the events the domain writes."""
+import json
 import logging
+import re
 
 import pytest
 from psycopg import errors
@@ -7,7 +9,46 @@ from psycopg import errors
 from api import leads, webhooks
 from api.db import get_conn
 from api.postgres import IntegrityError, user_context
-from api.tests.integration.webhook_helpers import endpoint_for, outbox
+from api.tests.integration.affiliate_helpers import login
+from api.tests.integration.webhook_helpers import endpoint_for, outbox, recording_sender
+
+
+ENVELOPE_KEYS = {"api_version", "created", "data", "id", "type"}
+
+EXPECTED_KEYS = {
+    "lead.created": {
+        "lead_id", "partner_id", "stage", "registration_status",
+        "source", "value", "currency", "product_id",
+    },
+    "lead.stage_changed": {
+        "lead_id", "partner_id", "from_stage", "to_stage", "kind", "source",
+    },
+    "lead.won": {
+        "lead_id", "partner_id", "stage", "value", "commission", "currency", "source",
+    },
+    "lead.lost": {
+        "lead_id", "partner_id", "stage", "value", "currency", "source",
+    },
+    "affiliate.conversion_created": {
+        "conversion_id", "status", "partner_id", "amount", "currency",
+        "is_renewal", "source", "attribution", "order_id",
+    },
+    "affiliate.conversion_approved": {
+        "conversion_id", "partner_id", "lead_id", "amount", "currency",
+        "commission", "is_renewal", "order_id", "automatic",
+    },
+    "affiliate.conversion_reversed": {
+        "conversion_id", "partner_id", "lead_id", "amount", "currency",
+        "commission", "order_id",
+    },
+    "payout.paid": {
+        "payout_id", "partner_id", "period_type", "period_key",
+        "amount", "currency", "lead_count",
+    },
+    "partner.activated": {
+        "partner_id",
+    },
+}
 
 
 def _insert_event(conn, event_id=None, event_type="lead.created", body="{}"):
@@ -308,3 +349,165 @@ def test_a_partners_write_appends_to_the_outbox(partner_user):
     assert len(events) == 1
     assert events[0]["type"] == "lead.created"
     assert lead["id"] in events[0]["body"]
+
+
+# ─── DOMAIN EVENTS ───────────────────────────────────────────────────────────
+
+_MONEY_RE = re.compile(r"^-?\d+\.\d{2}$")
+
+
+def _stage_key(kind):
+    with get_conn() as conn:
+        row = conn.execute(
+            """SELECT key FROM lead_stages
+                WHERE kind = ? AND active = 1
+                ORDER BY sort_order ASC, id ASC LIMIT 1""",
+            (kind,),
+        ).fetchone()
+    assert row is not None, f"no active stage of kind {kind}"
+    return row["key"]
+
+
+def _lead_revision(lead_id):
+    with get_conn() as conn:
+        return conn.execute(
+            "SELECT revision FROM leads WHERE id = ?", (lead_id,),
+        ).fetchone()["revision"]
+
+
+def _accept_lead(call_api, admin_token, lead_id, operation_id=None):
+    return call_api(
+        "POST",
+        f"/api/leads/{lead_id}/registration",
+        token=admin_token,
+        body={
+            "action": "accept",
+            "expected_revision": _lead_revision(lead_id),
+            "operation_id": operation_id or f"op-accept-{lead_id}",
+        },
+    )
+
+
+def _assert_event(event_row):
+    parsed = json.loads(event_row["body"])
+    assert set(parsed.keys()) == ENVELOPE_KEYS
+    assert parsed["id"] == event_row["id"]
+    assert parsed["type"] == event_row["type"]
+    assert parsed["api_version"] == 1
+    assert set(parsed["data"].keys()) == EXPECTED_KEYS[event_row["type"]]
+    return parsed["data"]
+
+
+def test_accepting_and_winning_a_lead_delivers_stage_changed_and_won(
+    call_api, admin_user, sample_lead,
+):
+    endpoint_for(
+        events=("lead.stage_changed", "lead.won", "lead.lost"),
+        enabled=True,
+    )
+    admin_token = login(call_api, admin_user)
+    first_progress = _stage_key("progress")
+    first_win = _stage_key("win")
+
+    status, body = _accept_lead(call_api, admin_token, sample_lead["id"])
+    assert status == 200, body
+
+    after_accept = outbox()
+    assert [e["type"] for e in after_accept] == ["lead.stage_changed"]
+    accept_data = _assert_event(after_accept[0])
+    assert accept_data == {
+        "lead_id": sample_lead["id"],
+        "partner_id": sample_lead["partner_id"],
+        "from_stage": None,
+        "to_stage": first_progress,
+        "kind": "progress",
+        "source": "partner",
+    }
+
+    status, body = call_api(
+        "PATCH",
+        f"/api/leads/{sample_lead['id']}",
+        token=admin_token,
+        body={"status": first_win},
+    )
+    assert status == 200, body
+
+    stored = outbox()
+    assert [e["type"] for e in stored] == [
+        "lead.stage_changed",
+        "lead.stage_changed",
+        "lead.won",
+    ]
+    win_stage_data = _assert_event(stored[1])
+    assert win_stage_data == {
+        "lead_id": sample_lead["id"],
+        "partner_id": sample_lead["partner_id"],
+        "from_stage": first_progress,
+        "to_stage": first_win,
+        "kind": "win",
+        "source": "partner",
+    }
+    won_data = _assert_event(stored[2])
+    assert won_data["lead_id"] == sample_lead["id"]
+    assert won_data["partner_id"] == sample_lead["partner_id"]
+    assert won_data["stage"] == first_win
+    assert _MONEY_RE.match(won_data["value"])
+    assert won_data["commission"] is None or _MONEY_RE.match(won_data["commission"])
+    assert won_data["currency"] == "PLN"
+    assert won_data["source"] == "partner"
+
+    send_fn, calls = recording_sender()
+    summary = webhooks.tick(send=send_fn)
+    assert summary["delivered"] == 3
+    assert summary["failed"] == 0
+    assert len(calls) == 3
+    assert {c["body"].decode("utf-8") for c in calls} == {e["body"] for e in stored}
+
+
+def test_moving_an_accepted_lead_to_a_lose_stage_emits_stage_changed_and_lost(
+    call_api, admin_user, partner_user,
+):
+    lead = leads.create_lead(partner_user, _lead_payload("lose"))
+    endpoint_for(
+        events=("lead.stage_changed", "lead.won", "lead.lost"),
+        enabled=True,
+    )
+    admin_token = login(call_api, admin_user)
+    first_progress = _stage_key("progress")
+    first_lose = _stage_key("lose")
+
+    status, body = _accept_lead(call_api, admin_token, lead["id"])
+    assert status == 200, body
+
+    status, body = call_api(
+        "PATCH",
+        f"/api/leads/{lead['id']}",
+        token=admin_token,
+        body={"status": first_lose},
+    )
+    assert status == 200, body
+
+    stored = outbox()
+    assert [e["type"] for e in stored] == [
+        "lead.stage_changed",
+        "lead.stage_changed",
+        "lead.lost",
+    ]
+    lose_stage_data = _assert_event(stored[1])
+    assert lose_stage_data == {
+        "lead_id": lead["id"],
+        "partner_id": partner_user["id"],
+        "from_stage": first_progress,
+        "to_stage": first_lose,
+        "kind": "lose",
+        "source": "partner",
+    }
+    lost_data = _assert_event(stored[2])
+    assert lost_data == {
+        "lead_id": lead["id"],
+        "partner_id": partner_user["id"],
+        "stage": first_lose,
+        "value": "5000.00",
+        "currency": "PLN",
+        "source": "partner",
+    }

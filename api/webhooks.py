@@ -182,6 +182,61 @@ def on_lead_created(conn, lead_id):
     emit(conn, ("lead.created",), _build)
 
 
+def on_lead_stage(conn, lead_id, from_stage):
+    """Append lead.stage_changed (plus lead.won or lead.lost) inside the caller's transaction."""
+    previous = from_stage or None
+
+    def _build(c):
+        row = c.execute(
+            """SELECT l.id, l.partner_id, l.status, l.value, l.commission, l.source, s.kind
+                 FROM leads l
+                 LEFT JOIN lead_stages s ON s.key = l.status
+                WHERE l.id = ?""",
+            (lead_id,),
+        ).fetchone()
+        if row is None or not row["status"] or row["status"] == previous:
+            return []
+        events = [(
+            "lead.stage_changed",
+            {
+                "lead_id": row["id"],
+                "partner_id": row["partner_id"],
+                "from_stage": previous,
+                "to_stage": row["status"],
+                "kind": row["kind"],
+                "source": row["source"],
+            },
+        )]
+        if row["kind"] == "win":
+            events.append((
+                "lead.won",
+                {
+                    "lead_id": row["id"],
+                    "partner_id": row["partner_id"],
+                    "stage": row["status"],
+                    "value": _money(row["value"]),
+                    "commission": _money(row["commission"]),
+                    "currency": _instance_currency(c),
+                    "source": row["source"],
+                },
+            ))
+        elif row["kind"] == "lose":
+            events.append((
+                "lead.lost",
+                {
+                    "lead_id": row["id"],
+                    "partner_id": row["partner_id"],
+                    "stage": row["status"],
+                    "value": _money(row["value"]),
+                    "currency": _instance_currency(c),
+                    "source": row["source"],
+                },
+            ))
+        return events
+
+    emit(conn, ("lead.stage_changed", "lead.won", "lead.lost"), _build)
+
+
 # ─── DELIVERY LOOP ───────────────────────────────────────────────────────────
 
 def _now(moment):

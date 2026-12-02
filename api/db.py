@@ -184,6 +184,9 @@ def lead_workflow_transaction(conn, lead_id, actor_id, expected_revision,
                 "UPDATE leads SET revision = revision + 1 WHERE id = ? AND revision = ?",
                 (lead_id, current),
             )
+            # Stage events join the write's transaction; replays never reach this block.
+            from api import webhooks
+            webhooks.on_lead_stage(conn, lead_id, ctx.row["status"])
             # Build the exact HTTP outcome while failure can still roll back.
             # Its revision is already the committed revision, not the snapshot.
             if ctx.result_builder is not None:
