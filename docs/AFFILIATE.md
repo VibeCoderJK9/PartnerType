@@ -278,6 +278,9 @@ revokes; managers see the list. Codes can be prepared while the programme is sti
   a new code (and, for Stripe, a new promotion code) instead of assigning the old one again.
 - Renewals of a subscription started with a code stay with that partner after the code is revoked
   and stop when the partner is deactivated.
+- The paid orders of a subscription that starts with a free trial show the partner, the **Code** or
+  **Link** badge and the code that matched. When the code at the trial start overrode another partner's link,
+  the paid orders show neither that link's partner nor the text the shop sent.
 - An order that a discount makes free (`"0.00"` and no `subscription_id` on the generic webhook) is
   stored as a 0.00 order and waits for approval like any other.
 
