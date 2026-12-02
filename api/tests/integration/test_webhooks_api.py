@@ -6,7 +6,7 @@ import uuid
 
 import pytest
 
-from api import affiliate, webhook_http, webhooks
+from api import affiliate, audit, webhook_http, webhooks
 from api.db import get_conn
 from api.leads import create_lead
 from api.tests.integration.affiliate_helpers import login
@@ -856,3 +856,182 @@ def test_non_admin_roles_forbidden_and_unknown_ids_not_found(
         st, resp = call_api(method, path, token=admin_token, body=body)
         assert st == 404, (method, path, resp)
         assert resp["code"] == "not_found"
+
+
+def test_audit_logs_every_admin_action_with_host_fingerprint_or_delivery_id_only(
+    admin_user, admin_token, call_api, monkeypatch
+):
+    secret_url = "https://hooks.example.test/s3cr3t-path?k=v"
+    send_fn, _ = recording_sender(200)
+    monkeypatch.setattr(webhook_http, "send", send_fn)
+
+    recorded_calls = []
+
+    audit.log.reset_mock()
+    status, created = call_api(
+        "POST",
+        WEBHOOKS,
+        token=admin_token,
+        body={"url": secret_url, "events": ["lead.created"], "description": "Audit"},
+    )
+    assert status == 201
+    ep_id = created["endpoint"]["id"]
+    first_secret = created["secret"]
+    assert audit.log.call_count == 1
+    recorded_calls.append(audit.log.call_args)
+    actor, action, entity, entity_id, detail = audit.log.call_args.args
+    assert actor["id"] == admin_user["id"]
+    assert (action, entity, entity_id, detail) == (
+        "webhook.create",
+        "webhook_endpoint",
+        str(ep_id),
+        "hooks.example.test",
+    )
+
+    audit.log.reset_mock()
+    status, _ = call_api(
+        "PATCH",
+        f"{WEBHOOKS}/{ep_id}",
+        token=admin_token,
+        body={"description": "Audit changed", "enabled": True},
+    )
+    assert status == 200
+    assert audit.log.call_count == 1
+    recorded_calls.append(audit.log.call_args)
+    actor, action, entity, entity_id, detail = audit.log.call_args.args
+    assert actor["id"] == admin_user["id"]
+    assert (action, entity, entity_id, detail) == (
+        "webhook.update",
+        "webhook_endpoint",
+        str(ep_id),
+        "hooks.example.test",
+    )
+
+    audit.log.reset_mock()
+    status, _ = call_api("POST", f"{WEBHOOKS}/{ep_id}/test", token=admin_token, body={})
+    assert status == 200
+    assert audit.log.call_count == 1
+    recorded_calls.append(audit.log.call_args)
+    actor, action, entity, entity_id, detail = audit.log.call_args.args
+    assert actor["id"] == admin_user["id"]
+    assert (action, entity, entity_id, detail) == (
+        "webhook.test",
+        "webhook_endpoint",
+        str(ep_id),
+        "hooks.example.test",
+    )
+
+    audit.log.reset_mock()
+    status, rotated = call_api(
+        "POST", f"{WEBHOOKS}/{ep_id}/secret", token=admin_token, body={}
+    )
+    assert status == 200
+    second_secret = rotated["secret"]
+    assert audit.log.call_count == 1
+    recorded_calls.append(audit.log.call_args)
+    actor, action, entity, entity_id, detail = audit.log.call_args.args
+    assert actor["id"] == admin_user["id"]
+    assert (action, entity, entity_id, detail) == (
+        "webhook.secret",
+        "webhook_endpoint",
+        str(ep_id),
+        rotated["secret_fingerprint"],
+    )
+
+    delivery_id, _, _ = _seed_delivery(ep_id, status="failed")
+    audit.log.reset_mock()
+    status, _ = call_api(
+        "POST", f"{WEBHOOKS}/deliveries/{delivery_id}/resend", token=admin_token, body={}
+    )
+    assert status == 200
+    assert audit.log.call_count == 1
+    recorded_calls.append(audit.log.call_args)
+    actor, action, entity, entity_id, detail = audit.log.call_args.args
+    assert actor["id"] == admin_user["id"]
+    assert (action, entity, entity_id, detail) == (
+        "webhook.resend",
+        "webhook_delivery",
+        str(delivery_id),
+        str(delivery_id),
+    )
+
+    audit.log.reset_mock()
+    status, _ = call_api("DELETE", f"{WEBHOOKS}/{ep_id}", token=admin_token)
+    assert status == 200
+    assert audit.log.call_count == 1
+    recorded_calls.append(audit.log.call_args)
+    actor, action, entity, entity_id, detail = audit.log.call_args.args
+    assert actor["id"] == admin_user["id"]
+    assert (action, entity, entity_id, detail) == (
+        "webhook.delete",
+        "webhook_endpoint",
+        str(ep_id),
+        "hooks.example.test",
+    )
+
+    forbidden_substrings = ("s3cr3t-path", "k=v", first_secret, second_secret)
+    for call in recorded_calls:
+        serialised = repr(call.args) + repr(call.kwargs)
+        for forbidden in forbidden_substrings:
+            assert forbidden not in serialised
+
+
+def test_audit_writes_nothing_on_refused_requests(
+    admin_token, partner_user, call_api, monkeypatch
+):
+    created = _create_endpoint(call_api, admin_token)
+    ep_id = created["endpoint"]["id"]
+    failed_id, _, _ = _seed_delivery(ep_id, status="failed")
+    test_id, _, _ = _seed_delivery(ep_id, status="delivered", is_test=True)
+    partner_tok = login(call_api, partner_user)
+
+    send_fn, _ = recording_sender(200)
+    monkeypatch.setattr(webhook_http, "send", send_fn)
+    for _ in range(5):
+        st, _ = call_api("POST", f"{WEBHOOKS}/{ep_id}/test", token=admin_token, body={})
+        assert st == 200
+
+    audit.log.reset_mock()
+
+    # 400 invalid_url and invalid_field
+    st, _ = call_api(
+        "POST",
+        WEBHOOKS,
+        token=admin_token,
+        body={"url": "http://hooks.example.test/in", "events": ["lead.created"]},
+    )
+    assert st == 400
+    st, _ = call_api(
+        "PATCH", f"{WEBHOOKS}/{ep_id}", token=admin_token, body={"colour": "red"}
+    )
+    assert st == 400
+
+    # 403 non-admin
+    st, _ = call_api("DELETE", f"{WEBHOOKS}/{ep_id}", token=partner_tok)
+    assert st == 403
+
+    # 404 unknown id
+    st, _ = call_api("DELETE", f"{WEBHOOKS}/999999", token=admin_token)
+    assert st == 404
+    st, _ = call_api("POST", f"{WEBHOOKS}/999999/secret", token=admin_token, body={})
+    assert st == 404
+    st, _ = call_api("POST", f"{WEBHOOKS}/999999/test", token=admin_token, body={})
+    assert st == 404
+    st, _ = call_api("POST", f"{WEBHOOKS}/deliveries/999999/resend", token=admin_token, body={})
+    assert st == 404
+
+    # 409 conflicts (endpoint_off, test_delivery)
+    st, _ = call_api(
+        "POST", f"{WEBHOOKS}/deliveries/{failed_id}/resend", token=admin_token, body={}
+    )
+    assert st == 409
+    st, _ = call_api(
+        "POST", f"{WEBHOOKS}/deliveries/{test_id}/resend", token=admin_token, body={}
+    )
+    assert st == 409
+
+    # 429 rate_limited
+    st, _ = call_api("POST", f"{WEBHOOKS}/{ep_id}/test", token=admin_token, body={})
+    assert st == 429
+
+    assert audit.log.call_count == 0

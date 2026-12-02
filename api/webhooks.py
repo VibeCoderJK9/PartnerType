@@ -956,6 +956,7 @@ def _create(user, groups, qs, body):
                          last_success_at, created_at""",
             (url, description, events, ciphertext, fingerprint, user.get("id")),
         ).fetchone()
+    audit.log(user, "webhook.create", "webhook_endpoint", str(row["id"]), _host_of(row["url"]))
     return 201, {"endpoint": _endpoint_view(row, 0), "secret": raw_secret}
 
 
@@ -1062,6 +1063,7 @@ def _test(user, groups, qs, body):
                 (result.status, result.error, delivery_id),
             )
 
+    audit.log(user, "webhook.test", "webhook_endpoint", str(endpoint_id), _host_of(endpoint["url"]))
     return 200, {
         "delivered": bool(result.ok),
         "status": result.status,
@@ -1158,6 +1160,7 @@ def _update(user, groups, qs, body):
             (endpoint_id,),
         ).fetchone()["count"]
 
+    audit.log(user, "webhook.update", "webhook_endpoint", str(updated["id"]), _host_of(updated["url"]))
     return 200, {"endpoint": _endpoint_view(updated, pending)}
 
 
@@ -1172,6 +1175,7 @@ def _delete(user, groups, qs, body):
         ).fetchone()
     if row is None:
         raise WebhookError(404, "not_found", t("Webhook address not found."))
+    audit.log(user, "webhook.delete", "webhook_endpoint", str(row["id"]), _host_of(row["url"]))
     return 200, {"deleted": True}
 
 
@@ -1192,6 +1196,7 @@ def _rotate(user, groups, qs, body):
         ).fetchone()
     if row is None:
         raise WebhookError(404, "not_found", t("Webhook address not found."))
+    audit.log(user, "webhook.secret", "webhook_endpoint", str(endpoint_id), fingerprint)
     return 200, {"secret": raw_secret, "secret_fingerprint": fingerprint}
 
 
@@ -1297,6 +1302,7 @@ def _resend(user, groups, qs, body):
             (now, delivery_id),
         ).fetchone()
 
+    audit.log(user, "webhook.resend", "webhook_delivery", str(delivery_id), str(delivery_id))
     view_row = {**dict(updated), "type": row["type"]}
     return 200, {"delivery": _delivery_view(view_row)}
 
