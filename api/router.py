@@ -588,8 +588,14 @@ ROUTES = [
     ("POST",   r"^/api/affiliate/coupons/(?P<id>\d+)/revoke$",     "can_pay_commission", "affiliate_coupon_revoke"),
 
     # Outgoing webhooks: the administrator's endpoints, tests and delivery history.
+    ("GET",    r"^/api/webhooks$",                                 "can_manage_integrations", "webhooks_list"),
     ("POST",   r"^/api/webhooks$",                                 "can_manage_integrations", "webhooks_create"),
+    ("PATCH",  r"^/api/webhooks/(?P<id>\d+)$",                     "can_manage_integrations", "webhooks_update"),
+    ("DELETE", r"^/api/webhooks/(?P<id>\d+)$",                     "can_manage_integrations", "webhooks_delete"),
+    ("POST",   r"^/api/webhooks/(?P<id>\d+)/secret$",              "can_manage_integrations", "webhooks_secret"),
     ("POST",   r"^/api/webhooks/(?P<id>\d+)/test$",                "can_manage_integrations", "webhooks_test"),
+    ("GET",    r"^/api/webhooks/(?P<id>\d+)/deliveries$",          "can_manage_integrations", "webhooks_deliveries"),
+    ("POST",   r"^/api/webhooks/deliveries/(?P<id>\d+)/resend$",   "can_manage_integrations", "webhooks_resend"),
 ]
 
 

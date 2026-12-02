@@ -59,6 +59,8 @@ DISABLE_AFTER_SECONDS = 24 * 3600
 MAX_ENDPOINTS = 10
 MIN_URL = 12
 MAX_DESCRIPTION = 100
+DEFAULT_DELIVERIES_LIMIT = 50
+MAX_DELIVERIES_LIMIT = 100
 TEST_RATE_LIMIT = 5
 TEST_RATE_WINDOW = 60
 POLL_SECONDS = 3.0
@@ -861,6 +863,66 @@ def _endpoint_view(row, pending=0):
     }
 
 
+def _delivery_view(row):
+    return {
+        "id": row["id"],
+        "event_id": row["event_id"],
+        "type": row["type"],
+        "status": row["status"],
+        "attempts": int(row["attempts"]),
+        "last_status": row["last_status"],
+        "last_error": row["last_error"],
+        "last_attempt_at": _iso(row["last_attempt_at"]),
+        "next_attempt_at": _iso(row["next_attempt_at"]),
+        "delivered_at": _iso(row["delivered_at"]),
+        "is_test": bool(row["is_test"]),
+        "created_at": _iso(row["created_at"]),
+    }
+
+
+def _qs_int(qs, name, *, default=None, minimum=1, maximum=None):
+    values = qs.get(name) if isinstance(qs, dict) else None
+    if not values or values[0] == "":
+        return default
+    try:
+        value = int(values[0])
+    except (TypeError, ValueError):
+        raise WebhookError(
+            400,
+            "invalid_field",
+            t("Field '{field}' has an invalid value.", field=name),
+        )
+    if value < minimum or (maximum is not None and value > maximum):
+        raise WebhookError(
+            400,
+            "invalid_field",
+            t("Field '{field}' has an invalid value.", field=name),
+        )
+    return value
+
+
+def _list(user, groups, qs, body):
+    _require_admin(user)
+    with get_conn() as conn:
+        rows = conn.execute(
+            """SELECT e.id, e.url, e.description, e.events, e.enabled,
+                      e.secret_fingerprint, e.disabled_reason, e.disabled_at,
+                      e.consecutive_failures, e.last_success_at, e.created_at,
+                      (SELECT COUNT(*)
+                         FROM webhook_deliveries wd
+                        WHERE wd.endpoint_id = e.id
+                          AND wd.status = 'pending'
+                          AND NOT wd.is_test) AS pending
+                 FROM webhook_endpoints e
+                ORDER BY e.created_at DESC, e.id DESC"""
+        ).fetchall()
+    return 200, {
+        "endpoints": [_endpoint_view(row, row["pending"]) for row in rows],
+        "events": list(EVENTS),
+        "max_endpoints": MAX_ENDPOINTS,
+    }
+
+
 def _create(user, groups, qs, body):
     _require_admin(user)
     payload = _require_body(body, {"url", "events", "description"})
@@ -1009,9 +1071,245 @@ def _test(user, groups, qs, body):
     }
 
 
+def _update(user, groups, qs, body):
+    _require_admin(user)
+    endpoint_id = _parse_id(groups["id"])
+    payload = _require_body(body, {"url", "description", "events", "enabled"})
+
+    new_url = _clean_url(payload["url"]) if "url" in payload else None
+    new_description = _clean_description(payload["description"]) if "description" in payload else None
+    new_events = _clean_events(payload["events"]) if "events" in payload else None
+    if "enabled" in payload and not isinstance(payload["enabled"], bool):
+        raise WebhookError(
+            400,
+            "invalid_field",
+            t("Field '{field}' must be true or false.", field="enabled"),
+        )
+
+    with get_conn() as conn:
+        conn.begin()
+        existing = conn.execute(
+            """SELECT id, url, description, events, enabled
+                 FROM webhook_endpoints
+                WHERE id = ?
+                  FOR UPDATE""",
+            (endpoint_id,),
+        ).fetchone()
+        if existing is None:
+            raise WebhookError(404, "not_found", t("Webhook address not found."))
+
+        url = new_url if "url" in payload else existing["url"]
+        description = new_description if "description" in payload else existing["description"]
+        events = new_events if "events" in payload else list(existing["events"])
+        enabled = payload["enabled"] if "enabled" in payload else bool(existing["enabled"])
+
+        turning_on = (not existing["enabled"]) and enabled
+        turning_off = "enabled" in payload and not enabled
+
+        if turning_on:
+            updated = conn.execute(
+                """UPDATE webhook_endpoints
+                      SET url = ?,
+                          description = ?,
+                          events = ?,
+                          enabled = TRUE,
+                          consecutive_failures = 0,
+                          failing_since = NULL,
+                          disabled_reason = NULL,
+                          disabled_at = NULL
+                    WHERE id = ?
+                   RETURNING id, url, description, events, enabled, secret_fingerprint,
+                             disabled_reason, disabled_at, consecutive_failures,
+                             last_success_at, created_at""",
+                (url, description, events, endpoint_id),
+            ).fetchone()
+        else:
+            updated = conn.execute(
+                """UPDATE webhook_endpoints
+                      SET url = ?,
+                          description = ?,
+                          events = ?,
+                          enabled = ?
+                    WHERE id = ?
+                   RETURNING id, url, description, events, enabled, secret_fingerprint,
+                             disabled_reason, disabled_at, consecutive_failures,
+                             last_success_at, created_at""",
+                (url, description, events, enabled, endpoint_id),
+            ).fetchone()
+
+        if turning_off:
+            conn.execute(
+                """UPDATE webhook_deliveries
+                      SET status = 'failed',
+                          last_error = 'endpoint_disabled',
+                          locked_until = NULL
+                    WHERE endpoint_id = ?
+                      AND status = 'pending'
+                      AND NOT is_test""",
+                (endpoint_id,),
+            )
+
+        pending = conn.execute(
+            """SELECT COUNT(*) AS count
+                 FROM webhook_deliveries
+                WHERE endpoint_id = ?
+                  AND status = 'pending'
+                  AND NOT is_test""",
+            (endpoint_id,),
+        ).fetchone()["count"]
+
+    return 200, {"endpoint": _endpoint_view(updated, pending)}
+
+
+def _delete(user, groups, qs, body):
+    _require_admin(user)
+    endpoint_id = _parse_id(groups["id"])
+    with get_conn() as conn:
+        conn.begin()
+        row = conn.execute(
+            "DELETE FROM webhook_endpoints WHERE id = ? RETURNING id, url",
+            (endpoint_id,),
+        ).fetchone()
+    if row is None:
+        raise WebhookError(404, "not_found", t("Webhook address not found."))
+    return 200, {"deleted": True}
+
+
+def _rotate(user, groups, qs, body):
+    _require_admin(user)
+    endpoint_id = _parse_id(groups["id"])
+    raw_secret = new_secret()
+    ciphertext = _cipher().encrypt(raw_secret.encode()).decode()
+    fingerprint = _fingerprint(raw_secret)
+    with get_conn() as conn:
+        conn.begin()
+        row = conn.execute(
+            """UPDATE webhook_endpoints
+                  SET secret_ciphertext = ?, secret_fingerprint = ?
+                WHERE id = ?
+               RETURNING id""",
+            (ciphertext, fingerprint, endpoint_id),
+        ).fetchone()
+    if row is None:
+        raise WebhookError(404, "not_found", t("Webhook address not found."))
+    return 200, {"secret": raw_secret, "secret_fingerprint": fingerprint}
+
+
+def _deliveries(user, groups, qs, body):
+    _require_admin(user)
+    endpoint_id = _parse_id(groups["id"])
+    limit = _qs_int(
+        qs,
+        "limit",
+        default=DEFAULT_DELIVERIES_LIMIT,
+        minimum=1,
+        maximum=MAX_DELIVERIES_LIMIT,
+    )
+    before = _qs_int(qs, "before", default=None, minimum=1)
+
+    with get_conn() as conn:
+        exists = conn.execute(
+            "SELECT 1 FROM webhook_endpoints WHERE id = ?",
+            (endpoint_id,),
+        ).fetchone()
+        if exists is None:
+            raise WebhookError(404, "not_found", t("Webhook address not found."))
+        if before is None:
+            rows = conn.execute(
+                """SELECT d.id, d.event_id, e.type, d.status, d.attempts,
+                          d.last_status, d.last_error, d.last_attempt_at,
+                          d.next_attempt_at, d.delivered_at, d.is_test, d.created_at
+                     FROM webhook_deliveries d
+                     JOIN webhook_events e ON e.id = d.event_id
+                    WHERE d.endpoint_id = ?
+                    ORDER BY d.id DESC
+                    LIMIT ?""",
+                (endpoint_id, limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """SELECT d.id, d.event_id, e.type, d.status, d.attempts,
+                          d.last_status, d.last_error, d.last_attempt_at,
+                          d.next_attempt_at, d.delivered_at, d.is_test, d.created_at
+                     FROM webhook_deliveries d
+                     JOIN webhook_events e ON e.id = d.event_id
+                    WHERE d.endpoint_id = ?
+                      AND d.id < ?
+                    ORDER BY d.id DESC
+                    LIMIT ?""",
+                (endpoint_id, before, limit),
+            ).fetchall()
+
+    return 200, {"deliveries": [_delivery_view(row) for row in rows]}
+
+
+def _resend(user, groups, qs, body):
+    _require_admin(user)
+    not_found = t("Webhook delivery not found.")
+    delivery_id = _parse_id(groups["id"], not_found_message=not_found)
+    now = datetime.now(timezone.utc)
+
+    with get_conn() as conn:
+        conn.begin()
+        row = conn.execute(
+            """SELECT d.id, d.event_id, d.endpoint_id, d.status, d.is_test,
+                      e.type, ep.enabled AS endpoint_enabled
+                 FROM webhook_deliveries d
+                 JOIN webhook_events e ON e.id = d.event_id
+                 JOIN webhook_endpoints ep ON ep.id = d.endpoint_id
+                WHERE d.id = ?
+                  FOR UPDATE OF d""",
+            (delivery_id,),
+        ).fetchone()
+        if row is None:
+            raise WebhookError(404, "not_found", not_found)
+        if row["is_test"]:
+            raise WebhookError(
+                409,
+                "test_delivery",
+                t("Send a new test from the endpoint instead."),
+            )
+        if not row["endpoint_enabled"]:
+            raise WebhookError(
+                409,
+                "endpoint_off",
+                t("Switch the webhook address on before sending again."),
+            )
+        if row["status"] == "pending":
+            raise WebhookError(
+                409,
+                "already_pending",
+                t("This delivery is already queued to be sent."),
+            )
+        updated = conn.execute(
+            """UPDATE webhook_deliveries
+                  SET status = 'pending',
+                      attempts = 0,
+                      next_attempt_at = ?,
+                      locked_until = NULL,
+                      last_status = NULL,
+                      last_error = NULL,
+                      delivered_at = NULL
+                WHERE id = ?
+               RETURNING id, event_id, status, attempts, last_status, last_error,
+                         last_attempt_at, next_attempt_at, delivered_at,
+                         is_test, created_at""",
+            (now, delivery_id),
+        ).fetchone()
+
+    view_row = {**dict(updated), "type": row["type"]}
+    return 200, {"delivery": _delivery_view(view_row)}
+
+
 _ROUTES = {
+    "webhooks_list": _list,
     "webhooks_create": _create,
+    "webhooks_update": _update,
+    "webhooks_delete": _delete,
+    "webhooks_secret": _rotate,
     "webhooks_test": _test,
+    "webhooks_deliveries": _deliveries,
+    "webhooks_resend": _resend,
 }
 
 
