@@ -488,3 +488,63 @@ def test_a_partner_sees_only_his_own_live_codes(
 def test_a_partner_without_codes_sees_an_empty_list(partner_user, call_api):
     status, body = call_api("GET", "/api/affiliate/me", token=login(call_api, partner_user))
     assert (status, body["coupons"]) == (200, [])
+
+
+# ─── Personal data requests ──────────────────────────────────────────────────
+
+def test_the_export_lists_the_partners_own_discount_codes(
+        admin_user, partner_user, partner_user_bronze):
+    from api import gdpr
+    live = coupon_for(partner_user, discount_code="MINE10", promotion_id="promo_mine")
+    gone = coupon_for(partner_user, discount_code="GONE10")
+    coupon_for(partner_user_bronze, discount_code="THEIRS10")
+    with get_conn() as conn:
+        conn.execute("UPDATE affiliate_coupons SET revoked_at = now() WHERE id = ?",
+                     (gone["id"],))
+    document = gdpr.export_person(partner_user["email"], admin_user)
+    codes = document["affiliate_coupons"]
+    assert [c["id"] for c in codes] == [live["id"], gone["id"]]
+    assert all(set(c) == {"id", "code", "stripe_promotion_code_id", "created_at", "revoked_at"}
+               for c in codes)
+    assert [c["code"] for c in codes] == ["MINE10", "GONE10"]
+    assert codes[0]["stripe_promotion_code_id"] == "promo_mine"
+    assert codes[0]["revoked_at"] is None
+    assert codes[1]["revoked_at"] is not None
+    assert gdpr.export_person(partner_user_bronze["email"], admin_user)[
+        "affiliate_coupons"][0]["code"] == "THEIRS10"
+
+
+def test_erasing_a_partner_stops_his_codes_but_keeps_their_text_and_his_orders(
+        admin_user, partner_user, partner_user_bronze, call_api):
+    from api import gdpr
+    secret = enable(admin_user)
+    coupon = coupon_for(partner_user, discount_code="SUMMER10")
+    other = coupon_for(partner_user_bronze, discount_code="OTHER10")
+    assert post_webhook(secret, {**ORDER, "coupon": "SUMMER10"}).get_json()["status"] == "pending"
+    with get_conn() as conn:
+        conn.execute(
+            """INSERT INTO affiliate_subscriptions
+                      (source, subscription_id, partner_id, started_at, attribution, coupon_id)
+               VALUES ('webhook', 'sub-gdpr-code', ?, now(), 'code', ?)""",
+            (partner_user["id"], coupon["id"]))
+    gdpr.erase_person(partner_user["email"], admin_user, confirm=True)
+    with get_conn() as conn:
+        rows = {r["id"]: r["revoked_at"] for r in conn.execute(
+            "SELECT id, revoked_at FROM affiliate_coupons").fetchall()}
+        sub = conn.execute(
+            "SELECT partner_id, coupon_id FROM affiliate_subscriptions").fetchone()
+    assert rows[coupon["id"]] is not None
+    assert rows[other["id"]] is None
+    assert (sub["partner_id"], sub["coupon_id"]) == (None, None)
+    [kept] = conversions()
+    assert kept["partner_id"] == partner_user["id"]
+    assert kept["coupon_id"] == coupon["id"]
+
+    # The code no longer pays anybody, and nobody can take its text.
+    again = post_webhook(secret, {**ORDER, "order_id": "A-1002", "coupon": "summer10"})
+    assert again.get_json()["status"] == "unattributed"
+    assert conversions()[1]["coupon_ref"] == "summer10"
+    token = login(call_api, admin_user)
+    status, body = _create(call_api, token, partner_id=partner_user_bronze["id"],
+                           code="Summer10")
+    assert (status, body["code"]) == (409, "code_taken")

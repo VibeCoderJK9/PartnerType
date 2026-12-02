@@ -1904,6 +1904,8 @@
     "aff_stripe_secret": "Stripe signing secret",
     "aff_stripe_save": "Save Stripe secret",
     "audit_action_affiliate_stripe_secret": "Stripe signing secret saved",
+    "audit_action_affiliate_coupon_create": "Discount code assigned to a partner",
+    "audit_action_affiliate_coupon_revoke": "Discount code revoked",
     "aff_partial_info": "Partly refunded: correct the lead's commission by hand if needed",
     "aff_partner_inactive_info": "The partner is inactive, so this order cannot be approved. Reactivate the partner or reject the order.",
     "unit_order": {

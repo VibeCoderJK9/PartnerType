@@ -1940,6 +1940,8 @@
     "aff_stripe_secret": "Sekret do podpisu Stripe",
     "aff_stripe_save": "Zapisz sekret Stripe",
     "audit_action_affiliate_stripe_secret": "Zapisano sekret do podpisu Stripe",
+    "audit_action_affiliate_coupon_create": "Przypisano kod rabatowy partnerowi",
+    "audit_action_affiliate_coupon_revoke": "Unieważniono kod rabatowy",
     "aff_partial_info": "Zwrot części zamówienia: w razie potrzeby popraw prowizję leada ręcznie",
     "aff_partner_inactive_info": "Partner jest nieaktywny, więc tego zamówienia nie można zatwierdzić. Aktywuj partnera albo odrzuć zamówienie.",
     "unit_order": {
