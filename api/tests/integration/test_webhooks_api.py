@@ -772,7 +772,7 @@ def test_resend_requeues_same_event_and_enforces_conflicts(
 
 
 def test_test_button_rate_limit_blocks_sixth_within_minute(
-    admin_token, call_api, monkeypatch
+    admin_token, call_api, call_api_details, monkeypatch
 ):
     created = _create_endpoint(call_api, admin_token)
     ep_id = created["endpoint"]["id"]
@@ -786,13 +786,14 @@ def test_test_button_rate_limit_blocks_sixth_within_minute(
         assert status == 200
         assert body["delivered"] is True
 
-    limited_status, limited_body = call_api(
+    limited_status, limited_body, limited_headers, _ = call_api_details(
         "POST", f"{WEBHOOKS}/{ep_id}/test", token=admin_token, body={}
     )
     assert limited_status == 429
     assert limited_body["code"] == "rate_limited"
     assert isinstance(limited_body["retry_after"], int)
     assert limited_body["retry_after"] >= 1
+    assert limited_headers.get("Retry-After") == str(limited_body["retry_after"])
     assert len(calls) == 5
 
 

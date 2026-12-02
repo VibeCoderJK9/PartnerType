@@ -1048,6 +1048,10 @@ def _dispatch(handler, method: str, path: str):
 
                 elif action.startswith("webhooks_"):
                     status, data = webhooks_route(action, user, groups, qs, body)
+                    if status == 429 and isinstance(data, dict) and "retry_after" in data:
+                        handler.__dict__.setdefault("_response_headers", []).append(
+                            ("Retry-After", str(data["retry_after"]))
+                        )
 
                 else:
                     status, data = 404, {"error": t("Not found")}
