@@ -283,7 +283,9 @@ revokes; managers see the list. Codes can be prepared while the programme is sti
 
 **What the partner sees.** His live codes with a copy button on his **Affiliate** page, and a
 **Link** or **Code** badge on each of his recent orders. In **Sales from referrals** you see the
-same badge, the code that matched, the text the shop sent and the overridden link's partner.
+same badge, the code that matched and the partner whose link the code overrode. When no code
+matched, you see the text the shop sent instead (on Stripe: `metadata.pt_coupon`, or else the first
+promotion code id of the session).
 
 **Administration API** (session cookie, like the rest of the admin screens):
 
