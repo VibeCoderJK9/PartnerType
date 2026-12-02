@@ -3,8 +3,9 @@
    Affiliate › Discount codes: the codes assigned to partners, with
    the form that assigns a new one. A sale made with a partner's
    discount code counts for that partner.
-   Staff read the list; only the administrator assigns codes, and the
-   server refuses anyone else anyway.
+   Staff read the list; only the administrator assigns and revokes codes,
+   and the server refuses anyone else anyway. A revoked code keeps its
+   text reserved, so a row offers no edit, delete or undo.
    Codes, partner names and Stripe ids are drawn with textContent or
    as form values only.
    ============================================================ */
@@ -122,6 +123,24 @@
     }
   }
 
+  async function revoke(item) {
+    // Withdrawing a partner's code is worth one question that names the effect.
+    if (!window.confirm(App.t('aff_code_revoke_q', { code: item.code }))) return;
+    if (busy) return;
+    busy = true;
+    let shouldRender = true;
+    try {
+      await ApiClient.post(`${CODES_URL}/${item.id}/revoke`, {});
+      showToast('success', App.t('aff_code_revoked'), '');
+      shouldRender = await refresh();
+    } catch (error) {
+      showToast('error', App.t('aff_action_failed'), error?.message || '');
+    } finally {
+      busy = false;
+      if (shouldRender) render();
+    }
+  }
+
   function form() {
     const wrap = el('div');
     wrap.style.marginBottom = '16px';
@@ -148,15 +167,37 @@
     return wrap;
   }
 
+  function partnerCell(item) {
+    const name = item.partner_name || App.t('aff_no_partner');
+    if (item.status !== 'live' || item.partner_active !== false) return name;
+    // Orders with this code cannot be approved for an inactive partner.
+    const wrap = el('div');
+    wrap.append(
+      el('div', '', name),
+      el('div', 'text-xs text-tertiary', App.t('aff_code_partner_inactive')),
+    );
+    return wrap;
+  }
+
+  function actions(item) {
+    const cell = el('div');
+    if (item.status !== 'live') return cell;
+    const undo = button('btn btn-danger btn-sm', App.t('aff_code_revoke'));
+    undo.addEventListener('click', () => revoke(item));
+    cell.appendChild(undo);
+    return cell;
+  }
+
   function table(items) {
+    const admin = isAdmin();
     const wrap = el('div', 'table-scroll');
     const tbl = el('table', 'data-table');
     tbl.id = 'aff-codes-table';
     const head = el('tr');
-    for (const key of ['aff_col_code', 'aff_col_partner', 'aff_col_stripe_id',
-      'aff_col_created', 'aff_col_status']) {
-      head.appendChild(el('th', '', App.t(key)));
-    }
+    const keys = ['aff_col_code', 'aff_col_partner', 'aff_col_stripe_id', 'aff_col_created',
+      'aff_col_status'];
+    for (const key of keys) head.appendChild(el('th', '', App.t(key)));
+    if (admin) head.appendChild(el('th', ''));
     const thead = el('thead');
     thead.appendChild(head);
     const tbody = el('tbody');
@@ -168,11 +209,12 @@
         App.t(live ? 'aff_code_status_live' : 'aff_code_status_revoked'));
       const cells = [
         item.code,
-        item.partner_name || App.t('aff_no_partner'),
+        partnerCell(item),
         item.stripe_promotion_code_id || '—',
         day(item.created_at),
         badge,
       ];
+      if (admin) cells.push(actions(item));
       for (const cell of cells) {
         const td = el('td');
         if (cell instanceof Node) td.appendChild(cell);
@@ -184,6 +226,26 @@
     tbl.append(thead, tbody);
     wrap.appendChild(tbl);
     return wrap;
+  }
+
+  function pager() {
+    const pages = Math.max(1, Math.ceil((data.total || 0) / (data.per_page || 50)));
+    if (pages <= 1) return null;
+    const bar = el('div');
+    bar.style.cssText = 'display:flex;gap:8px;align-items:center;margin-top:12px';
+    const move = (step) => async () => {
+      page += step;
+      if (await refresh()) render();
+    };
+    const prev = button('btn btn-secondary btn-sm', App.t('aff_prev'), 'aff-codes-prev');
+    prev.disabled = page <= 1;
+    prev.addEventListener('click', move(-1));
+    const next = button('btn btn-secondary btn-sm', App.t('aff_next'), 'aff-codes-next');
+    next.disabled = page >= pages;
+    next.addEventListener('click', move(1));
+    bar.append(prev, el('span', 'text-sm text-secondary',
+      App.t('aff_page', { page, pages })), next);
+    return bar;
   }
 
   function render() {
@@ -204,6 +266,8 @@
       body.appendChild(el('p', 'text-sm text-tertiary', App.t('aff_codes_empty')));
     } else {
       body.appendChild(table(data.items));
+      const bar = pager();
+      if (bar) body.appendChild(bar);
     }
     host.appendChild(root);
   }

@@ -1977,6 +1977,10 @@
     "aff_col_stripe_id": "Identyfikator Stripe",
     "aff_col_created": "Utworzono",
     "aff_code_status_live": "Aktywny",
-    "aff_code_status_revoked": "Unieważniony"
+    "aff_code_status_revoked": "Unieważniony",
+    "aff_code_revoke": "Unieważnij",
+    "aff_code_revoke_q": "Unieważnić kod rabatowy {code}? Od tej chwili o nowych zamówieniach z tym kodem decyduje tylko link polecający, a tekst kodu pozostaje zarezerwowany.",
+    "aff_code_revoked": "Unieważniono kod rabatowy",
+    "aff_code_partner_inactive": "Partner jest nieaktywny, więc zamówienia z tym kodem trafiają na listę sprzedaży do przypisania."
   }
 }

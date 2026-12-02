@@ -65,7 +65,7 @@ describe("affiliate discount codes", () => {
     const cells = [...row.querySelectorAll("td")].map((td) => td.textContent);
     expect(cells).toEqual([
       "SUMMER10", "Anna Partner", "promo_1MiM6KLkdIwHu7ixrIaX4wgn", "02.12.2026",
-      pl.aff_code_status_live,
+      pl.aff_code_status_live, pl.aff_code_revoke,
     ]);
     expect(row.querySelector(".badge-success")).not.toBeNull();
   });
@@ -165,5 +165,114 @@ describe("affiliate discount codes", () => {
     finish({});
     await flush();
     expect(ApiClient.post).toHaveBeenCalledTimes(1);
+  });
+
+  describe("revoking", () => {
+    let confirm;
+    beforeEach(() => {
+      confirm = vi.fn(() => true);
+      window.confirm = confirm;
+    });
+
+    it("revokes a live code after a confirmation that names the code and the effect", async () => {
+      const host = await mount([code()]);
+      confirm.mockReturnValue(true);
+      respond([code({ status: "revoked", revoked_at: "2026-12-03T10:00:00+00:00" })]);
+      host.querySelector("tr[data-id='3'] button").click();
+      await flush();
+      expect(confirm).toHaveBeenCalledWith(App.t("aff_code_revoke_q", { code: "SUMMER10" }));
+      expect(ApiClient.post).toHaveBeenCalledWith("/api/affiliate/coupons/3/revoke", {});
+      expect(showToast).toHaveBeenCalledWith("success", pl.aff_code_revoked, "");
+      const row = host.querySelector("tr[data-id='3']");
+      expect(row.textContent).toContain(pl.aff_code_status_revoked);
+      expect(row.querySelector("button")).toBeNull();
+    });
+
+    it("sends nothing when the confirmation is declined", async () => {
+      const host = await mount([code()]);
+      confirm.mockReturnValue(false);
+      host.querySelector("tr[data-id='3'] button").click();
+      await flush();
+      expect(ApiClient.post).not.toHaveBeenCalled();
+      expect(showToast).not.toHaveBeenCalled();
+    });
+
+    it("reports a refused revoke with the server's text", async () => {
+      const host = await mount([code()]);
+      confirm.mockReturnValue(true);
+      ApiClient.post.mockRejectedValue(new Error("Ten kod już unieważniono."));
+      host.querySelector("tr[data-id='3'] button").click();
+      await flush();
+      expect(showToast).toHaveBeenCalledWith("error", pl.aff_action_failed,
+        "Ten kod już unieważniono.");
+    });
+
+    it("gives a revoked row no actions", async () => {
+      const host = await mount([code({ status: "revoked", revoked_at: "2026-12-03T10:00:00+00:00" })]);
+      expect(host.querySelector("tr[data-id='3'] button")).toBeNull();
+    });
+  });
+
+  it("lets a manager read the list without any control", async () => {
+    const host = await mount([code(), code({ id: 4, code: "OLD5", status: "revoked" })], "manager");
+    expect(host.querySelector("#aff-codes-table")).not.toBeNull();
+    expect(host.textContent).toContain("SUMMER10");
+    expect(host.querySelector("#aff-code-add")).toBeNull();
+    expect(host.querySelector("#aff-code-partner")).toBeNull();
+    expect(host.querySelector("#aff-code-text")).toBeNull();
+    expect(host.querySelector("#aff-code-promo")).toBeNull();
+    expect(host.querySelector("tbody button")).toBeNull();
+    expect(host.querySelectorAll("thead th")).toHaveLength(5);
+  });
+
+  it("flags a live code whose partner is inactive", async () => {
+    const host = await mount([
+      code({ partner_active: false }),
+      code({ id: 4, code: "OLD5", partner_active: false, status: "revoked" }),
+      code({ id: 5, code: "FINE5" }),
+    ]);
+    expect(host.querySelector("tr[data-id='3']").textContent).toContain(pl.aff_code_partner_inactive);
+    expect(host.querySelector("tr[data-id='4']").textContent).not.toContain(pl.aff_code_partner_inactive);
+    expect(host.querySelector("tr[data-id='5']").textContent).not.toContain(pl.aff_code_partner_inactive);
+  });
+
+  it("pages through a long list", async () => {
+    const host = await mount([code()], "admin", { total: 120, per_page: 50 });
+    expect(host.textContent).toContain(App.t("aff_page", { page: 1, pages: 3 }));
+    expect(document.getElementById("aff-codes-prev").disabled).toBe(true);
+    document.getElementById("aff-codes-next").click();
+    await flush();
+    expect(ApiClient.get).toHaveBeenCalledWith("/api/affiliate/coupons?page=2");
+  });
+
+  it("shows no pager for a single page", async () => {
+    const host = await mount([code()]);
+    expect(host.querySelector("#aff-codes-next")).toBeNull();
+  });
+
+  it("keeps hostile strings as text", async () => {
+    const host = await mount([code({
+      code: "<img src=x onerror=alert(1)>", partner_name: "<script>alert(1)</script>",
+      stripe_promotion_code_id: "<b>promo</b>", partner_active: false,
+    })]);
+    const row = host.querySelector("tr[data-id='3']");
+    expect(row.textContent).toContain("<img src=x onerror=alert(1)>");
+    expect(row.textContent).toContain("<script>alert(1)</script>");
+    expect(row.textContent).toContain("<b>promo</b>");
+    expect(host.querySelector("img")).toBeNull();
+    expect(host.querySelector("script")).toBeNull();
+    expect(host.querySelector("b")).toBeNull();
+  });
+
+  it("shows hostile partner names in the form as text", async () => {
+    sessionStorage.setItem("ph_session", JSON.stringify({ role: "admin" }));
+    document.body.innerHTML = '<div id="affiliate-codes"></div>';
+    ApiClient.get.mockReset().mockImplementation((url) => Promise.resolve(url === "/api/partners"
+      ? { partners: [{ id: 9, name: "<img src=x onerror=alert(1)>" }] }
+      : { items: [], page: 1, per_page: 50, total: 0 }));
+    await AffiliateCodes.load();
+    const host = document.getElementById("affiliate-codes");
+    expect(host.querySelector("#aff-code-partner").textContent).toContain("<img src=x onerror=alert(1)>");
+    expect(host.querySelector("img")).toBeNull();
   });
 });

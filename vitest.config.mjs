@@ -10,6 +10,7 @@ export default defineConfig({
       provider: "v8",
       reporter: [["text", { maxCols: 200 }], "html"],
       include: [
+        "js/admin-affiliate-codes.js",
         "js/admin-affiliate-settings.js",
         "js/admin-affiliate.js",
         "js/admin-dashboard.js",
