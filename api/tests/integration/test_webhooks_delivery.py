@@ -2,7 +2,11 @@
 from datetime import datetime, timedelta, timezone
 import functools
 import json
+import logging
 import re
+import time
+
+import pytest
 
 from api import affiliate, webhook_http, webhooks
 from api.leads import create_lead
@@ -11,6 +15,7 @@ from api.tests.integration.webhook_helpers import (
     endpoint_for,
     fake_resolver,
     outbox,
+    plain_http_receiver,
     tls_receiver,
     tls_sender,
 )
@@ -243,3 +248,211 @@ def test_each_attempt_connects_only_to_the_address_it_vetted(partner_user, mocke
         assert rows[0]["attempts"] == 2
         assert rows[0]["last_status"] == 200
         assert rows[0]["last_error"] is None
+
+
+def _dummy_sign(body):
+    return affiliate.sign("ptwh_test_secret", body, timestamp=1700000000)
+
+
+@pytest.mark.parametrize(
+    "status,location",
+    [
+        (302, "https://127.0.0.1/"),
+        (307, "https://127.0.0.1/other"),
+    ],
+)
+def test_redirect_is_not_followed_and_records_redirect_error(status, location):
+    with tls_receiver() as receiver:
+        receiver.redirect(status, location)
+        result = tls_sender(receiver)(
+            f"https://hooks.example.test:{receiver.port}/in",
+            b"{}",
+            {},
+            _dummy_sign,
+        )
+        assert result == webhook_http.SendResult(False, status, "redirect")
+        assert result.error in webhook_http.ERRORS
+        assert len(receiver.requests) == 1
+
+
+@pytest.mark.parametrize(
+    "status,expected",
+    [
+        (404, webhook_http.SendResult(False, 404, "http_status")),
+        (500, webhook_http.SendResult(False, 500, "http_status")),
+        (204, webhook_http.SendResult(True, 204, None)),
+    ],
+)
+def test_status_codes_map_non_2xx_to_http_status_and_204_to_ok(status, expected):
+    with tls_receiver() as receiver:
+        receiver.respond(status=status)
+        result = tls_sender(receiver)(
+            f"https://hooks.example.test:{receiver.port}/in",
+            b"{}",
+            {},
+            _dummy_sign,
+        )
+        assert result == expected
+        assert result.error is None or result.error in webhook_http.ERRORS
+        assert len(receiver.requests) == 1
+
+
+def test_timeout_aborts_a_slow_receiver_within_deadline():
+    with tls_receiver() as receiver:
+        receiver.delay(3.0)
+        started = time.monotonic()
+        result = tls_sender(receiver)(
+            f"https://hooks.example.test:{receiver.port}/in",
+            b"{}",
+            {},
+            _dummy_sign,
+            deadline=1.0,
+        )
+        elapsed = time.monotonic() - started
+        assert result == webhook_http.SendResult(False, None, "timeout")
+        assert elapsed < 2.5
+
+
+def test_drip_headers_timeout_within_total_deadline():
+    with tls_receiver() as receiver:
+        receiver.drip_headers(interval=0.3, seconds=5.0)
+        started = time.monotonic()
+        result = tls_sender(receiver)(
+            f"https://hooks.example.test:{receiver.port}/in",
+            b"{}",
+            {},
+            _dummy_sign,
+            deadline=1.0,
+        )
+        elapsed = time.monotonic() - started
+        assert result == webhook_http.SendResult(False, None, "timeout")
+        assert elapsed < 2.5
+
+
+def test_response_cap_stops_reading_a_large_streaming_body():
+    with tls_receiver() as receiver:
+        receiver.large_body(content_length=10_000_000, chunk_interval=0.05)
+        started = time.monotonic()
+        result = tls_sender(receiver)(
+            f"https://hooks.example.test:{receiver.port}/in",
+            b"{}",
+            {},
+            _dummy_sign,
+        )
+        elapsed = time.monotonic() - started
+        assert result == webhook_http.SendResult(True, 200, None)
+        assert elapsed < 2.0
+        assert receiver.bytes_sent < 65536
+
+
+def test_tls_rejects_certificate_for_another_hostname():
+    with tls_receiver(cert_name="other.example.test") as receiver:
+        resolver = fake_resolver({"hooks.example.test": ["127.0.0.1"]})
+        result = tls_sender(receiver, resolver=resolver)(
+            f"https://hooks.example.test:{receiver.port}/in",
+            b"{}",
+            {},
+            _dummy_sign,
+        )
+        assert result == webhook_http.SendResult(False, None, "tls")
+        assert receiver.sni == ["hooks.example.test"]
+        assert receiver.requests == []
+
+
+def test_tls_rejects_self_signed_certificate_under_default_context():
+    with tls_receiver(cert_name="hooks.example.test") as receiver:
+        resolver = fake_resolver({"hooks.example.test": ["127.0.0.1"]})
+        result = webhook_http.send(
+            f"https://hooks.example.test:{receiver.port}/in",
+            b"{}",
+            {},
+            _dummy_sign,
+            resolver=resolver,
+            policy=lambda ip: ip == "127.0.0.1",
+            context=None,
+        )
+        assert result == webhook_http.SendResult(False, None, "tls")
+        assert receiver.requests == []
+
+
+def test_tls_rejects_plain_http_server():
+    with plain_http_receiver() as receiver:
+        resolver = fake_resolver({"hooks.example.test": ["127.0.0.1"]})
+        result = webhook_http.send(
+            f"https://hooks.example.test:{receiver.port}/in",
+            b"{}",
+            {},
+            _dummy_sign,
+            resolver=resolver,
+            policy=lambda ip: ip == "127.0.0.1",
+        )
+        assert result == webhook_http.SendResult(False, None, "tls")
+
+
+def test_proxy_environment_variables_are_ignored(monkeypatch):
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
+    monkeypatch.setenv("https_proxy", "http://127.0.0.1:9")
+    monkeypatch.setenv("ALL_PROXY", "http://127.0.0.1:9")
+
+    with tls_receiver() as receiver:
+        result = tls_sender(receiver)(
+            f"https://hooks.example.test:{receiver.port}/in",
+            b"{}",
+            {},
+            _dummy_sign,
+        )
+        assert result == webhook_http.SendResult(True, 200, None)
+        assert len(receiver.requests) == 1
+
+
+def test_url_path_and_query_never_leak_into_results_or_logs(caplog):
+    with caplog.at_level(logging.DEBUG), tls_receiver() as receiver:
+        url = f"https://hooks.example.test:{receiver.port}/hook/s3cr3t-path?k=v"
+        results = []
+
+        results.append(tls_sender(receiver)(url, b"{}", {}, _dummy_sign))
+
+        receiver.redirect(302, "https://127.0.0.1/")
+        results.append(tls_sender(receiver)(url, b"{}", {}, _dummy_sign))
+
+        receiver.respond(status=500)
+        results.append(tls_sender(receiver)(url, b"{}", {}, _dummy_sign))
+
+        receiver.delay(2.0)
+        results.append(tls_sender(receiver)(url, b"{}", {}, _dummy_sign, deadline=0.5))
+
+        receiver.respond(status=200)
+        results.append(
+            webhook_http.send(
+                url,
+                b"{}",
+                {},
+                _dummy_sign,
+                resolver=fake_resolver({"hooks.example.test": ["127.0.0.1"]}),
+                policy=lambda ip: ip == "127.0.0.1",
+                context=None,
+            )
+        )
+        results.append(
+            webhook_http.send(
+                url,
+                b"{}",
+                {},
+                _dummy_sign,
+                resolver=fake_resolver({"hooks.example.test": ["169.254.169.254"]}),
+            )
+        )
+
+        for result in results:
+            assert result.error is None or result.error in webhook_http.ERRORS
+            text = repr(result)
+            assert "s3cr3t-path" not in text
+            assert "k=v" not in text
+
+        assert "s3cr3t-path" not in caplog.text
+        assert "k=v" not in caplog.text
+        for record in caplog.records:
+            assert "s3cr3t-path" not in record.getMessage()
+            assert "k=v" not in record.getMessage()
+            assert "s3cr3t-path" not in repr(record.args)
+            assert "k=v" not in repr(record.args)

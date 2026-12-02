@@ -253,10 +253,6 @@ def send(
                 sock.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
-            try:
-                sock.close()
-            except OSError:
-                pass
 
     timer = threading.Timer(remaining, _abort)
     timer.daemon = True

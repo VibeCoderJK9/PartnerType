@@ -143,6 +143,11 @@ def _make_self_signed_cert(cert_name):
     return cert_pem, key_pem
 
 
+class _QuietThreadingHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    block_on_close = False
+
+
 class _Receiver:
     def __init__(self, cert_name, cert_pem, server):
         self.cert_name = cert_name
@@ -151,8 +156,11 @@ class _Receiver:
         self.port = server.server_address[1]
         self.requests = []
         self.sni = []
+        self.bytes_sent = 0
+        self._stop = threading.Event()
         self._lock = threading.Lock()
         self._response = {
+            "mode": "normal",
             "status": 200,
             "delay": 0.0,
             "body": b"ok",
@@ -162,10 +170,33 @@ class _Receiver:
     def respond(self, status=200, delay=0.0, body=b"ok", headers=None):
         with self._lock:
             self._response = {
+                "mode": "normal",
                 "status": status,
                 "delay": delay,
                 "body": body,
                 "headers": dict(headers) if headers else None,
+            }
+
+    def redirect(self, status, location):
+        self.respond(status=status, body=b"", headers={"Location": location})
+
+    def delay(self, seconds, status=200):
+        self.respond(status=status, delay=seconds)
+
+    def drip_headers(self, interval, seconds):
+        with self._lock:
+            self._response = {
+                "mode": "drip_headers",
+                "interval": interval,
+                "seconds": seconds,
+            }
+
+    def large_body(self, content_length, chunk_interval=0.05):
+        with self._lock:
+            self._response = {
+                "mode": "large_body",
+                "content_length": content_length,
+                "chunk_interval": chunk_interval,
             }
 
     def _current_response(self):
@@ -179,6 +210,10 @@ class _Receiver:
     def _record_sni(self, server_name):
         with self._lock:
             self.sni.append(server_name)
+
+    def _add_bytes_sent(self, count):
+        with self._lock:
+            self.bytes_sent += count
 
     def client_context(self):
         ctx = ssl.create_default_context(cadata=self._cert_pem)
@@ -212,25 +247,64 @@ def tls_receiver(cert_name="hooks.example.test"):
                 body = self.rfile.read(length) if length > 0 else b""
                 receiver._record(self.command, self.path, dict(self.headers.items()), body)
                 cfg = receiver._current_response()
-                if cfg["delay"] > 0:
-                    time.sleep(cfg["delay"])
-                resp_body = cfg["body"]
+                mode = cfg["mode"]
                 try:
-                    self.send_response(cfg["status"])
-                    self.send_header("Content-Length", str(len(resp_body)))
+                    if mode == "drip_headers":
+                        self.wfile.write(b"HTTP/1.1 200 OK\r\nX-Drip: ")
+                        self.wfile.flush()
+                        end_at = time.monotonic() + cfg["seconds"]
+                        while time.monotonic() < end_at and not receiver._stop.is_set():
+                            if receiver._stop.wait(cfg["interval"]):
+                                break
+                            self.wfile.write(b"a")
+                            self.wfile.flush()
+                        if not receiver._stop.is_set():
+                            self.wfile.write(b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                            self.wfile.flush()
+                        return
+
+                    if mode == "large_body":
+                        total = cfg["content_length"]
+                        interval = cfg["chunk_interval"]
+                        self.send_response(200)
+                        self.send_header("Content-Length", str(total))
+                        self.send_header("Connection", "close")
+                        self.end_headers()
+                        chunk = b"x" * 1024
+                        sent = 0
+                        while sent < total and not receiver._stop.is_set():
+                            piece = chunk[: min(len(chunk), total - sent)]
+                            self.wfile.write(piece)
+                            self.wfile.flush()
+                            sent += len(piece)
+                            receiver._add_bytes_sent(len(piece))
+                            if interval > 0 and sent < total:
+                                if receiver._stop.wait(interval):
+                                    break
+                        return
+
+                    if cfg["delay"] > 0:
+                        if receiver._stop.wait(cfg["delay"]):
+                            return
+                    status = cfg["status"]
+                    resp_body = b"" if status == 204 else cfg["body"]
+                    self.send_response(status)
+                    if status != 204:
+                        self.send_header("Content-Length", str(len(resp_body)))
                     self.send_header("Connection", "close")
                     for key, value in (cfg["headers"] or {}).items():
                         self.send_header(key, value)
                     self.end_headers()
                     if resp_body:
                         self.wfile.write(resp_body)
+                        receiver._add_bytes_sent(len(resp_body))
                 except (BrokenPipeError, ConnectionResetError, OSError, ssl.SSLError):
                     pass
 
             do_POST = _handle
             do_GET = _handle
 
-        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server = _QuietThreadingHTTPServer(("127.0.0.1", 0), Handler)
         server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         server_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         server_ctx.load_cert_chain(certfile=str(cert_file), keyfile=str(key_file))
@@ -255,9 +329,68 @@ def tls_receiver(cert_name="hooks.example.test"):
         try:
             yield receiver
         finally:
+            receiver._stop.set()
             server.shutdown()
             server.server_close()
             thread.join(timeout=2)
+
+
+class _PlainReceiver:
+    def __init__(self, port):
+        self.port = port
+        self.requests = []
+
+
+@contextmanager
+def plain_http_receiver():
+    """Run a plain HTTP (non-TLS) TCP listener on an ephemeral loopback port."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(8)
+    sock.settimeout(0.1)
+    receiver = _PlainReceiver(sock.getsockname()[1])
+    stop = threading.Event()
+
+    def _serve():
+        while not stop.is_set():
+            try:
+                client, _ = sock.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            try:
+                client.settimeout(1.0)
+                data = client.recv(4096)
+                receiver.requests.append(data)
+                if data.startswith((b"GET ", b"POST ")):
+                    client.sendall(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                    )
+                else:
+                    client.sendall(
+                        b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+            except OSError:
+                pass
+            finally:
+                try:
+                    client.close()
+                except OSError:
+                    pass
+
+    thread = threading.Thread(target=_serve, daemon=True)
+    thread.start()
+    try:
+        yield receiver
+    finally:
+        stop.set()
+        try:
+            sock.close()
+        except OSError:
+            pass
+        thread.join(timeout=2)
 
 
 def tls_sender(receiver, resolver=None):
