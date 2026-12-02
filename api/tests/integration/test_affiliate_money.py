@@ -14,7 +14,8 @@ from api import affiliate, payouts
 from api.db import get_conn, run_maintenance
 from api.leads import create_lead, update_lead
 from api.tests.integration.affiliate_helpers import (
-    ORDER, conversions, enable, link_for, login, post_webhook, set_affiliate_settings,
+    ORDER, conversions, coupon_for, enable, link_for, login, post_webhook,
+    set_affiliate_settings,
 )
 
 
@@ -806,6 +807,7 @@ def test_conversions_list_and_read_orders_expose_is_renewal_and_recurring_months
     ]
     assert set(partner_orders[0].keys()) == {
         "id", "order_id", "status", "amount", "currency", "occurred_at", "commission", "is_renewal",
+        "attribution",
     }
 
     set_affiliate_settings(recurring_months="0")
@@ -1044,6 +1046,7 @@ def test_cancelled_initial_payment_blocks_manual_and_auto_approval_of_pending_re
     partner_orders = affiliate.read_orders(partner_user)
     assert set(partner_orders[0].keys()) == {
         "id", "order_id", "status", "amount", "currency", "occurred_at", "commission", "is_renewal",
+        "attribution",
     }
 
 
@@ -1518,3 +1521,112 @@ def test_assign_out_of_order_db_insert_ascending_locks_and_three_order_reverse(
         ).fetchone()["n"]
     assert initial_count == 1
     assert sub_three["started_at"] == _conversion(t_o1)["occurred_at"]
+
+
+def _code_order(secret, order_id="DC-1", amount="1000.00", code="SUMMER10", **extra):
+    response = post_webhook(secret, {
+        **ORDER, "order_id": order_id, "amount": amount, "coupon": code, **extra})
+    assert response.status_code == 200, response.get_json()
+    return response.get_json()["conversion_id"]
+
+
+def test_a_discount_code_order_is_approved_like_a_link_order(
+        secret, admin_user, partner_user, attach_partner_bonus):
+    attach_partner_bonus(partner_user, "percent", 1.5)
+    coupon_for(partner_user, discount_code="SUMMER10")
+    expected = _normal_won_commission(partner_user, admin_user, 1000)
+    conversion_id = _code_order(secret)
+    [result] = affiliate.approve(admin_user, [conversion_id])
+    assert result["result"] == "approved"
+    lead = _lead(result["lead_id"])
+    assert (lead["partner_id"], lead["source"]) == (partner_user["id"], "affiliate")
+    assert expected and lead["commission"] == expected
+    row = _conversion(conversion_id)
+    assert (row["status"], row["attribution"]) == ("approved", "code")
+
+
+def test_a_discount_code_order_is_taken_by_automatic_approval(secret, partner_user):
+    set_affiliate_settings(auto_approve="1", auto_approve_days="14")
+    coupon_for(partner_user, discount_code="SUMMER10")
+    conversion_id = _code_order(secret, occurred_at=_days_ago(15))
+    _backdate(conversion_id, 15)
+    assert run_maintenance()["affiliate_auto_approved"] == 1
+    assert _conversion(conversion_id)["status"] == "approved"
+
+
+def test_an_inactive_partner_cannot_be_paid_for_a_discount_code_order(
+        secret, admin_user, partner_user):
+    coupon_for(partner_user, discount_code="SUMMER10")
+    conversion_id = _code_order(secret)
+    with get_conn() as conn:
+        conn.execute("UPDATE users SET active = 0 WHERE id = ?", (partner_user["id"],))
+    [result] = affiliate.approve(admin_user, [conversion_id])
+    assert result["result"] == "partner_inactive"
+    assert _conversion(conversion_id)["status"] == "pending"
+    with get_conn() as conn:
+        assert conn.execute("SELECT count(*) AS n FROM leads WHERE source = 'affiliate'"
+                            ).fetchone()["n"] == 0
+
+
+def test_a_pending_order_of_a_since_revoked_discount_code_stays_approvable(
+        secret, admin_user, partner_user):
+    coupon = coupon_for(partner_user, discount_code="SUMMER10")
+    conversion_id = _code_order(secret)
+    with get_conn() as conn:
+        conn.execute("UPDATE affiliate_coupons SET revoked_at = now() WHERE id = ?",
+                     (coupon["id"],))
+    [result] = affiliate.approve(admin_user, [conversion_id])
+    assert result["result"] == "approved"
+
+
+ATTRIBUTION_KEYS = ("attribution", "coupon_id", "coupon_code", "coupon_ref", "link_partner_name")
+
+
+def test_staff_see_how_each_order_was_attributed(
+        secret, admin_user, partner_user, partner_user_bronze, call_api):
+    coupon = coupon_for(partner_user, discount_code="SUMMER10")
+    link = link_for(partner_user_bronze)
+    conflict = _code_order(secret, "CF-1", ref=link["code"])
+    by_link = post_webhook(secret, {
+        **ORDER, "order_id": "LK-1", "ref": link["code"]}).get_json()["conversion_id"]
+    dead = _code_order(secret, "DD-1", code="GONE99")
+
+    status, body = call_api("GET", "/api/affiliate/conversions", token=login(call_api, admin_user))
+    assert status == 200
+    items = {item["id"]: item for item in body["items"]}
+    assert {key: items[conflict][key] for key in ATTRIBUTION_KEYS} == {
+        "attribution": "code", "coupon_id": coupon["id"], "coupon_code": "SUMMER10",
+        "coupon_ref": "SUMMER10", "link_partner_name": partner_user_bronze["name"]}
+    assert {key: items[by_link][key] for key in ATTRIBUTION_KEYS} == {
+        "attribution": "link", "coupon_id": None, "coupon_code": None,
+        "coupon_ref": None, "link_partner_name": None}
+    assert {key: items[dead][key] for key in ATTRIBUTION_KEYS} == {
+        "attribution": None, "coupon_id": None, "coupon_code": None,
+        "coupon_ref": "GONE99", "link_partner_name": None}
+
+
+def test_a_partner_sees_only_the_kind_of_attribution_of_his_orders(
+        secret, partner_user, partner_user_bronze, call_api):
+    coupon_for(partner_user, discount_code="SUMMER10")
+    link = link_for(partner_user_bronze)
+    conflict = _code_order(secret, "CF-2", ref=link["code"])
+
+    [item] = affiliate.read_orders(partner_user)
+    assert item["id"] == conflict and item["attribution"] == "code"
+    assert set(item) == {
+        "id", "order_id", "status", "amount", "currency", "occurred_at", "commission",
+        "is_renewal", "attribution"}
+
+    status, body = call_api("GET", "/api/affiliate/me", token=login(call_api, partner_user))
+    assert status == 200
+    [shown] = body["orders"]
+    assert shown["attribution"] == "code"
+    for hidden in ("coupon_ref", "coupon_code", "coupon_id", "link_partner_id",
+                   "link_partner_name"):
+        assert hidden not in shown
+
+    # The partner whose link lost never sees the order.
+    assert affiliate.read_orders(partner_user_bronze) == []
+    status, body = call_api("GET", "/api/affiliate/me",
+                            token=login(call_api, partner_user_bronze))
+    assert status == 200 and body["orders"] == []

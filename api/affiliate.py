@@ -2063,9 +2063,13 @@ def list_conversions(user, filters):
                        u.name AS partner_name, u.email AS partner_email,
                        (u.active = 1 AND u.role = 'partner') AS partner_active,
                        c.lead_id, c.decided_at,
+                       c.attribution, c.coupon_id, c.coupon_ref,
+                       k.code AS coupon_code, lp.name AS link_partner_name,
                        l.commission, l.commission_paid_at
                   FROM affiliate_conversions c
                   LEFT JOIN users u ON u.id = c.partner_id
+                  LEFT JOIN affiliate_coupons k ON k.id = c.coupon_id
+                  LEFT JOIN users lp ON lp.id = c.link_partner_id
                   LEFT JOIN leads l ON l.id = c.lead_id
                   {clause}
                  ORDER BY c.received_at DESC, c.id DESC
@@ -2147,7 +2151,7 @@ def read_orders(user, status=None, limit=20):
     try:
         rows = conn.execute(
             f"""SELECT c.id, c.order_id, c.status, c.amount, c.refunded_amount, c.currency,
-                       c.occurred_at, c.is_renewal, l.commission
+                       c.occurred_at, c.is_renewal, c.attribution, l.commission
                   FROM affiliate_conversions c
                   LEFT JOIN leads l ON l.id = c.lead_id
                   {where}
@@ -2166,6 +2170,7 @@ def read_orders(user, status=None, limit=20):
             "occurred_at": _iso(row["occurred_at"]),
             "commission": None if commission is None else f"{money(commission):.2f}",
             "is_renewal": bool(row["is_renewal"]),
+            "attribution": row["attribution"],
         })
     return items
 
