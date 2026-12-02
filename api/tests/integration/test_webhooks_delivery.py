@@ -1,12 +1,15 @@
 """Outgoing webhooks: the delivery loop and the sender on the wire."""
+from datetime import datetime, timedelta, timezone
+import functools
 import json
 import re
 
-from api import affiliate, webhooks
+from api import affiliate, webhook_http, webhooks
 from api.leads import create_lead
 from api.tests.integration.webhook_helpers import (
     deliveries,
     endpoint_for,
+    fake_resolver,
     outbox,
     tls_receiver,
     tls_sender,
@@ -118,3 +121,125 @@ def test_no_endpoint_means_no_event_is_kept(partner_user):
     )
     assert outbox() == []
     assert deliveries() == []
+
+
+def _create_sample_lead(partner_user):
+    return create_lead(
+        partner_user,
+        {
+            "client_name": "Test Client",
+            "client_email": "client@test.pl",
+            "company": "Test Co",
+            "value": 10000,
+        },
+    )
+
+
+def test_a_name_pointing_at_the_metadata_address_is_never_contacted(partner_user, mocker):
+    endpoint_for(url="https://hooks.example.test/in", events=("lead.created",))
+    _create_sample_lead(partner_user)
+
+    now = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
+    resolver = fake_resolver({"hooks.example.test": ["169.254.169.254"]})
+    connect_spy = mocker.spy(webhook_http.socket, "create_connection")
+
+    summary = webhooks.tick(
+        now=now,
+        send=functools.partial(webhook_http.send, resolver=resolver),
+    )
+    assert summary == {
+        "fanned_out": 1,
+        "claimed": 1,
+        "delivered": 0,
+        "retrying": 1,
+        "failed": 0,
+    }
+    assert connect_spy.call_count == 0
+    assert resolver.calls == 1
+
+    rows = deliveries()
+    assert len(rows) == 1
+    assert rows[0]["status"] == "pending"
+    assert rows[0]["attempts"] == 1
+    assert rows[0]["last_error"] == "blocked_address"
+    assert rows[0]["last_status"] is None
+    assert rows[0]["next_attempt_at"] == now + timedelta(seconds=60)
+
+
+def test_one_private_answer_blocks_the_whole_attempt(partner_user, mocker):
+    endpoint_for(url="https://hooks.example.test/in", events=("lead.created",))
+    _create_sample_lead(partner_user)
+
+    now = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
+    resolver = fake_resolver({"hooks.example.test": ["93.184.216.34", "10.0.0.5"]})
+    connect_spy = mocker.spy(webhook_http.socket, "create_connection")
+
+    summary = webhooks.tick(
+        now=now,
+        send=functools.partial(webhook_http.send, resolver=resolver),
+    )
+    assert summary == {
+        "fanned_out": 1,
+        "claimed": 1,
+        "delivered": 0,
+        "retrying": 1,
+        "failed": 0,
+    }
+    assert connect_spy.call_count == 0
+    assert resolver.calls == 1
+
+    rows = deliveries()
+    assert len(rows) == 1
+    assert rows[0]["status"] == "pending"
+    assert rows[0]["attempts"] == 1
+    assert rows[0]["last_error"] == "blocked_address"
+    assert rows[0]["last_status"] is None
+    assert rows[0]["next_attempt_at"] == now + timedelta(seconds=60)
+
+
+def test_each_attempt_connects_only_to_the_address_it_vetted(partner_user, mocker):
+    with tls_receiver() as receiver:
+        endpoint_for(
+            url=f"https://hooks.example.test:{receiver.port}/in",
+            events=("lead.created",),
+        )
+        _create_sample_lead(partner_user)
+
+        now = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
+        blocked_resolver = fake_resolver({"hooks.example.test": ["169.254.169.254"]})
+        connect_spy = mocker.spy(webhook_http.socket, "create_connection")
+
+        first = webhooks.tick(
+            now=now,
+            send=functools.partial(webhook_http.send, resolver=blocked_resolver),
+        )
+        assert first["retrying"] == 1
+        assert connect_spy.call_count == 0
+        assert blocked_resolver.calls == 1
+        assert receiver.requests == []
+        assert receiver.sni == []
+
+        allowed_resolver = fake_resolver({"hooks.example.test": ["127.0.0.1"]})
+        second = webhooks.tick(
+            now=now + timedelta(seconds=61),
+            send=tls_sender(receiver, resolver=allowed_resolver),
+        )
+        assert second == {
+            "fanned_out": 0,
+            "claimed": 1,
+            "delivered": 1,
+            "retrying": 0,
+            "failed": 0,
+        }
+        assert allowed_resolver.calls == 1
+        assert connect_spy.call_count == 1
+        assert connect_spy.call_args[0][0] == ("127.0.0.1", receiver.port)
+        assert receiver.sni == ["hooks.example.test"]
+        assert len(receiver.requests) == 1
+
+        rows = deliveries()
+        assert len(rows) == 1
+        assert rows[0]["status"] == "delivered"
+        assert rows[0]["attempts"] == 2
+        assert rows[0]["last_status"] == 200
+        assert rows[0]["last_error"] is None

@@ -60,6 +60,36 @@ def deliveries():
     return [dict(row) for row in rows]
 
 
+def fake_resolver(answers):
+    """Return a getaddrinfo-shaped callable backed by a host -> [ip, ...] map."""
+    def _resolve(host, port, family=0, type=0, proto=0, flags=0):
+        _resolve.calls += 1
+        if host not in answers:
+            raise socket.gaierror(socket.EAI_NONAME, f"unknown host: {host}")
+        entries = []
+        for addr in answers[host]:
+            if isinstance(addr, str) and ":" in addr:
+                entries.append((
+                    socket.AF_INET6,
+                    socket.SOCK_STREAM,
+                    socket.IPPROTO_TCP,
+                    "",
+                    (addr, port, 0, 0),
+                ))
+            else:
+                entries.append((
+                    socket.AF_INET,
+                    socket.SOCK_STREAM,
+                    socket.IPPROTO_TCP,
+                    "",
+                    (addr, port),
+                ))
+        return entries
+
+    _resolve.calls = 0
+    return _resolve
+
+
 def _make_self_signed_cert(cert_name):
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     subject = issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cert_name)])
@@ -120,6 +150,7 @@ class _Receiver:
         self._server = server
         self.port = server.server_address[1]
         self.requests = []
+        self.sni = []
         self._lock = threading.Lock()
         self._response = {
             "status": 200,
@@ -144,6 +175,10 @@ class _Receiver:
     def _record(self, method, path, headers, body):
         with self._lock:
             self.requests.append((method, path, headers, body))
+
+    def _record_sni(self, server_name):
+        with self._lock:
+            self.sni.append(server_name)
 
     def client_context(self):
         ctx = ssl.create_default_context(cadata=self._cert_pem)
@@ -199,6 +234,13 @@ def tls_receiver(cert_name="hooks.example.test"):
         server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         server_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         server_ctx.load_cert_chain(certfile=str(cert_file), keyfile=str(key_file))
+
+        def _sni_callback(_ssl_sock, server_name, _ssl_ctx):
+            if receiver_holder:
+                receiver_holder[0]._record_sni(server_name)
+            return None
+
+        server_ctx.sni_callback = _sni_callback
         server.socket = server_ctx.wrap_socket(server.socket, server_side=True)
 
         receiver = _Receiver(cert_name, cert_pem, server)
@@ -218,22 +260,14 @@ def tls_receiver(cert_name="hooks.example.test"):
             thread.join(timeout=2)
 
 
-def tls_sender(receiver):
+def tls_sender(receiver, resolver=None):
     """Return a webhook_http.send partial wired to `receiver` through pinned TLS."""
-    def _resolve(host, port, type=0):
-        if host == receiver.cert_name:
-            return [(
-                socket.AF_INET,
-                socket.SOCK_STREAM,
-                socket.IPPROTO_TCP,
-                "",
-                ("127.0.0.1", port),
-            )]
-        raise socket.gaierror(f"unknown host: {host}")
+    if resolver is None:
+        resolver = fake_resolver({receiver.cert_name: ["127.0.0.1"]})
 
     return functools.partial(
         webhook_http.send,
-        resolver=_resolve,
+        resolver=resolver,
         policy=lambda ip: ip == "127.0.0.1",
         context=receiver.client_context(),
     )
