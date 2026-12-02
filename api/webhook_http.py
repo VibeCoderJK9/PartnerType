@@ -100,7 +100,7 @@ def parse_webhook_url(value):
     """Return `(host, port, path_and_query)` for an acceptable HTTPS URL, else ValueError."""
     if not isinstance(value, str):
         raise ValueError("url")
-    value = value.strip()
+    value = value.strip(" ")
     if (
         not value
         or len(value) > MAX_URL
