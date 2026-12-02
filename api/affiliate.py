@@ -565,15 +565,10 @@ def parse_event(body, currency, now=None):
                        max=MAX_ORDER_ID)
     else:
         sub_id = None
-    raw_coupon = body.get("coupon")
-    if raw_coupon is None or raw_coupon == "":
-        coupon = None
-    elif not isinstance(raw_coupon, str):
-        raise _bad(N_("Field 'coupon' must be a string: the discount code exactly as the buyer "
-                      "entered it."))
-    else:
-        # Junk is dropped, not refused: a 400 would make the shop retry a paid order for good.
-        coupon = _coupon_text(raw_coupon)
+    # Junk is dropped, not refused: a 400 would make the shop retry a paid
+    # order for good and lose its link commission too. A value that is not
+    # text (a number, list, object or bool) is junk as well.
+    coupon = _coupon_text(body.get("coupon"))
     return {
         "event": event,
         "order_id": order_id,

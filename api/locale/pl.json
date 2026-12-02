@@ -157,7 +157,6 @@
   "Field 'Link' must point to a relative page of the app.": "Pole 'Link' musi wskazywać względną stronę aplikacji.",
   "Field 'Quantity' must be at least 1.": "Pole 'Ilość' musi wynosić co najmniej 1.",
   "Field 'approve' must be true or false.": "Pole approve musi mieć wartość true albo false.",
-  "Field 'coupon' must be a string: the discount code exactly as the buyer entered it.": "Pole 'coupon' musi być tekstem: kodem rabatowym dokładnie tak, jak wpisał go kupujący.",
   "Field 'currency' must be a three-letter code such as {currency}.": "Pole 'currency' musi być trzyliterowym kodem, np. {currency}.",
   "Field 'enabled' must be true or false.": "Pole 'enabled' musi być prawdą lub fałszem.",
   "Field 'event' must be one of: {values}.": "Pole 'event' musi mieć jedną z wartości: {values}.",

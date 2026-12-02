@@ -312,13 +312,40 @@ def test_a_dead_discount_code_alone_leaves_the_order_unattributed(secret, partne
     assert row["coupon_ref"] == presented
 
 
-@pytest.mark.parametrize("value", [123, True, ["x"], {"c": 1}])
-def test_a_discount_code_that_is_not_text_is_refused(secret, partner_user, value):
+NOT_TEXT = [2024, 10.5, True, None, ["SUMMER10"], [{"code": "SUMMER10"}], {"code": "SUMMER10"}]
+
+
+@pytest.mark.parametrize("value", NOT_TEXT)
+def test_a_discount_code_that_is_not_text_is_ignored_and_the_order_kept(
+        secret, partner_user, value):
     coupon_for(partner_user)
     response = post_webhook(secret, {**ORDER, "coupon": value})
-    assert response.status_code == 400
-    assert response.get_json()["code"] == "invalid_body"
-    assert conversions() == []
+    assert response.status_code == 200
+    assert response.get_json()["status"] == "unattributed"
+    [row] = conversions()
+    assert (row["partner_id"], row["attribution"]) == (None, None)
+    assert (row["coupon_id"], row["coupon_ref"]) == (None, None)
+
+
+@pytest.mark.parametrize("value", NOT_TEXT)
+def test_a_discount_code_that_is_not_text_leaves_the_link_to_decide(secret, partner_user, value):
+    link = link_for(partner_user)
+    response = post_webhook(secret, {**ORDER, "ref": link["code"], "coupon": value})
+    assert response.status_code == 200
+    [row] = conversions()
+    assert row["partner_id"] == partner_user["id"]
+    assert (row["attribution"], row["coupon_id"], row["coupon_ref"]) == ("link", None, None)
+
+
+def test_a_refund_with_a_discount_code_that_is_not_text_is_applied(secret, partner_user):
+    link = link_for(partner_user)
+    assert post_webhook(secret, {**ORDER, "ref": link["code"]}).status_code == 200
+    refund = post_webhook(secret, {
+        "event": "order.refunded", "order_id": ORDER["order_id"], "coupon": ["SUMMER10"]})
+    assert refund.status_code == 200
+    [row] = conversions()
+    assert row["status"] == "refunded"
+    assert (row["attribution"], row["coupon_ref"]) == ("link", None)
 
 
 @pytest.mark.parametrize("junk", ["a b", "buyer@example.test", "x" * 65, "kod!", "   "])
