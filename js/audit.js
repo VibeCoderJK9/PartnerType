@@ -88,6 +88,8 @@ const ACTION_ICONS = {
   'affiliate.stripe_secret': { icon: 'key', cls: 'warning' },
   'affiliate.coupon_create': { icon: 'percent', cls: 'brand' },
   'affiliate.coupon_revoke': { icon: 'ban', cls: 'warning' },
+  // Outgoing webhooks.
+  'webhook.disabled': { icon: 'ban', cls: 'warning' },
   'settings.update':    { icon: 'settings',       cls: 'warning'  },
   'stage.update':       { icon: 'shuffle',        cls: 'warning'  },
   'partner.tier':       { icon: 'star',           cls: 'brand'    },
@@ -212,6 +214,8 @@ const ACTION_LABEL_KEYS = {
   'affiliate.stripe_secret': 'audit_action_affiliate_stripe_secret',
   'affiliate.coupon_create': 'audit_action_affiliate_coupon_create',
   'affiliate.coupon_revoke': 'audit_action_affiliate_coupon_revoke',
+  // Outgoing webhooks.
+  'webhook.disabled': 'audit_action_webhook_disabled',
   'settings.update': 'audit_action_settings_update',
   'product.create': 'audit_action_product_create',
   'product.update': 'audit_action_product_update',

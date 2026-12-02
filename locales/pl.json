@@ -1931,6 +1931,8 @@
     "ntf_affiliate_approved_body": "Twoja prowizja: {amount}",
     "ntf_affiliate_refund_title": "Zwrot po zatwierdzeniu: zamówienie {order}",
     "ntf_affiliate_refund_body": "Sprawdź zamówienie w Afiliacji i cofnij prowizję, jeśli nie została wypłacona.",
+    "ntf_webhook_disabled_title": "Adres webhooka został wyłączony: {host}",
+    "ntf_webhook_disabled_body": "Dostawy na ten adres kończyły się błędem przez 24 godziny. Sprawdź odbiorcę i włącz adres ponownie w Ustawieniach, w zakładce Integracje.",
     "audit_action_affiliate_secret": "Utworzono sekret do podpisu programu afiliacyjnego",
     "audit_action_affiliate_approve": "Zatwierdzono zamówienie ze sklepu",
     "audit_action_affiliate_reject": "Odrzucono zamówienie ze sklepu",
@@ -1945,6 +1947,7 @@
     "audit_action_affiliate_stripe_secret": "Zapisano sekret do podpisu Stripe",
     "audit_action_affiliate_coupon_create": "Przypisano kod rabatowy partnerowi",
     "audit_action_affiliate_coupon_revoke": "Unieważniono kod rabatowy",
+    "audit_action_webhook_disabled": "Adres webhooka wyłączony po powtarzających się błędach",
     "aff_partial_info": "Zwrot części zamówienia: w razie potrzeby popraw prowizję leada ręcznie",
     "aff_partner_inactive_info": "Partner jest nieaktywny, więc tego zamówienia nie można zatwierdzić. Aktywuj partnera albo odrzuć zamówienie.",
     "unit_order": {

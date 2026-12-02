@@ -22,8 +22,11 @@ import uuid
 
 from cryptography.fernet import Fernet, InvalidToken
 
+from api import audit
+from api import notifications as notif
 from api.config import secret as config_secret
 from api.db import get_conn
+from api.i18n import t
 from api.postgres import system_context
 from api import webhook_http
 
@@ -50,6 +53,8 @@ CLAIM_BATCH = 20
 FANOUT_BATCH = 200
 SEND_THREADS = 4
 MAX_PENDING_PER_ENDPOINT = 1000
+DISABLE_AFTER_FAILURES = 10
+DISABLE_AFTER_SECONDS = 24 * 3600
 
 logger = logging.getLogger(__name__)
 
@@ -513,10 +518,41 @@ def _send_batch(claimed, *, send=None):
     return results
 
 
+def _host_of(url):
+    try:
+        return webhook_http.parse_webhook_url(url)[0]
+    except ValueError:
+        return ""
+
+
+def _announce_disabled(endpoint_id, host):
+    try:
+        notif.notify_all_admins(
+            "warning",
+            t("A webhook address was switched off: {host}", host=host),
+            t(
+                "Deliveries to this address failed for 24 hours. Check the receiver, "
+                "then switch the address on again in Settings, Integrations."
+            ),
+            "settings.html",
+            title_key="ntf_webhook_disabled_title",
+            body_key="ntf_webhook_disabled_body",
+            params={"host": host},
+        )
+    except Exception as exc:
+        logger.warning(
+            "webhook_disabled_notification_failed type=%s",
+            type(exc).__name__,
+        )
+    audit.log(None, "webhook.disabled", "webhook_endpoint", str(endpoint_id), host)
+
+
 def _record(results, now):
     delivered = 0
     retrying = 0
     failed = 0
+    disabled = []
+    disable_cutoff = now - timedelta(seconds=DISABLE_AFTER_SECONDS)
     with get_conn() as conn:
         conn.begin()
         for item, result in results:
@@ -579,6 +615,37 @@ def _record(results, now):
                             WHERE id = ?""",
                         (now, item["endpoint_id"]),
                     )
+                    switched_off = conn.execute(
+                        """UPDATE webhook_endpoints
+                              SET enabled = FALSE,
+                                  disabled_reason = 'failing',
+                                  disabled_at = ?
+                            WHERE id = ?
+                              AND enabled
+                              AND consecutive_failures >= ?
+                              AND failing_since <= ?
+                           RETURNING id, url""",
+                        (
+                            now,
+                            item["endpoint_id"],
+                            DISABLE_AFTER_FAILURES,
+                            disable_cutoff,
+                        ),
+                    ).fetchone()
+                    if switched_off is not None:
+                        disabled.append((switched_off["id"], switched_off["url"]))
+        for endpoint_id, _url in disabled:
+            conn.execute(
+                """UPDATE webhook_deliveries
+                      SET status = 'failed',
+                          last_error = 'endpoint_disabled',
+                          locked_until = NULL
+                    WHERE endpoint_id = ?
+                      AND status = 'pending'""",
+                (endpoint_id,),
+            )
+    for endpoint_id, url in disabled:
+        _announce_disabled(endpoint_id, _host_of(url))
     return delivered, retrying, failed
 
 

@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from api import affiliate, webhook_http, webhooks
+from api import affiliate, audit, notifications as notif, webhook_http, webhooks
 from api.db import get_conn
 from api.leads import create_lead
 from api.postgres import system_context
@@ -839,3 +839,270 @@ def test_counters_ignore_test_deliveries(partner_user):
     assert ep["consecutive_failures"] == 1
     assert ep["failing_since"] == t0
     assert ep["last_success_at"] is None
+
+
+def test_auto_disable_after_ten_failures_and_24_hours_notifies_and_audits(partner_user):
+    failing_ep = endpoint_for(
+        url="https://hooks.example.test/s3cr3t-path?k=v",
+        events=("lead.created",),
+    )
+    other_ep = endpoint_for(
+        url="https://other.example.test/in",
+        events=("lead.created",),
+    )
+
+    t0 = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
+    seen_urls = []
+
+    def mixed_send(url, body, headers, sign):
+        sign(body)
+        seen_urls.append(url)
+        if "hooks.example.test" in url:
+            return webhook_http.SendResult(False, 500, "http_status")
+        return webhook_http.SendResult(True, 200, None)
+
+    # First failure at T starts the streak.
+    _create_sample_lead(partner_user)
+    webhooks.tick(now=t0, send=mixed_send)
+    ep = _endpoint_row(failing_ep["id"])
+    assert ep["consecutive_failures"] == 1
+    assert ep["failing_since"] == t0
+    assert ep["enabled"] is True
+
+    # Eight new leads plus the retry of the first reach 10 failures in a row, still under 24h.
+    t23 = t0 + timedelta(hours=23)
+    for _ in range(8):
+        _create_sample_lead(partner_user)
+    webhooks.tick(now=t23, send=mixed_send)
+
+    ep = _endpoint_row(failing_ep["id"])
+    assert ep["consecutive_failures"] == 10
+    assert ep["failing_since"] == t0
+    assert ep["enabled"] is True
+    assert ep["disabled_reason"] is None
+    assert ep["disabled_at"] is None
+
+    # Seed one future pending delivery on failing_ep and one on other_ep so we can
+    # verify only failing_ep's pending queue is closed at switch-off time.
+    future = t0 + timedelta(hours=30)
+    with system_context("test webhook pending siblings"), get_conn() as conn:
+        conn.begin()
+        conn.execute(
+            """INSERT INTO webhook_events (id, type, body, fanned_out_at)
+               VALUES (?, 'lead.created', '{}', ?), (?, 'lead.created', '{}', ?)""",
+            ("evt_" + "b" * 32, t23, "evt_" + "c" * 32, t23),
+        )
+        failing_future_id = conn.execute(
+            """INSERT INTO webhook_deliveries
+                   (event_id, endpoint_id, status, next_attempt_at)
+               VALUES (?, ?, 'pending', ?)
+               RETURNING id""",
+            ("evt_" + "b" * 32, failing_ep["id"], future),
+        ).fetchone()["id"]
+        other_future_id = conn.execute(
+            """INSERT INTO webhook_deliveries
+                   (event_id, endpoint_id, status, next_attempt_at)
+               VALUES (?, ?, 'pending', ?)
+               RETURNING id""",
+            ("evt_" + "c" * 32, other_ep["id"], future),
+        ).fetchone()["id"]
+
+    notif.notify_all_admins.reset_mock()
+    audit.log.reset_mock()
+    seen_urls.clear()
+
+    # The next failed attempt at T+24h switches the endpoint off.
+    t24 = t0 + timedelta(hours=24)
+    webhooks.tick(now=t24, send=mixed_send)
+
+    ep = _endpoint_row(failing_ep["id"])
+    assert ep["enabled"] is False
+    assert ep["disabled_reason"] == "failing"
+    assert ep["disabled_at"] == t24
+
+    all_rows = deliveries()
+    failing_rows = [row for row in all_rows if row["endpoint_id"] == failing_ep["id"]]
+    assert all(row["status"] == "failed" for row in failing_rows)
+    assert all(row["locked_until"] is None for row in failing_rows)
+
+    by_id = {row["id"]: row for row in all_rows}
+    assert by_id[failing_future_id]["status"] == "failed"
+    assert by_id[failing_future_id]["last_error"] == "endpoint_disabled"
+    assert by_id[other_future_id]["status"] == "pending"
+    assert by_id[other_future_id]["last_error"] is None
+
+    # One notification and one audit entry, carrying only the host.
+    assert notif.notify_all_admins.call_count == 1
+    ntf_call = notif.notify_all_admins.call_args
+    assert ntf_call.args[0] == "warning"
+    assert ntf_call.args[3] == "settings.html"
+    assert ntf_call.kwargs["title_key"] == "ntf_webhook_disabled_title"
+    assert ntf_call.kwargs["body_key"] == "ntf_webhook_disabled_body"
+    assert ntf_call.kwargs["params"] == {"host": "hooks.example.test"}
+    assert "s3cr3t-path" not in repr(ntf_call)
+    assert "k=v" not in repr(ntf_call)
+
+    audit.log.assert_called_once_with(
+        None,
+        "webhook.disabled",
+        "webhook_endpoint",
+        str(failing_ep["id"]),
+        "hooks.example.test",
+    )
+    assert "s3cr3t-path" not in repr(audit.log.call_args)
+    assert "k=v" not in repr(audit.log.call_args)
+
+    # Later ticks send nothing to the switched-off endpoint.
+    seen_urls.clear()
+    _create_sample_lead(partner_user)
+    webhooks.tick(now=t24 + timedelta(hours=2), send=mixed_send)
+    assert all("hooks.example.test" not in url for url in seen_urls)
+
+
+def test_auto_disable_thresholds_require_both_count_and_duration_and_ignore_test(partner_user):
+    fast_ep = endpoint_for(
+        url="https://fast.example.test/in",
+        events=("lead.created",),
+    )
+    slow_ep = endpoint_for(
+        url="https://slow.example.test/in",
+        events=("lead.created",),
+    )
+
+    t0 = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
+    t48 = t0 + timedelta(hours=48)
+    send_500, _ = recording_sender(status=500)
+
+    # 10 failures within 23h59m (streak started 23h59m before t48) never disable.
+    # 9 failures over two full days (streak started 48h before t48) never disable.
+    with system_context("test webhook threshold setup"), get_conn() as conn:
+        conn.begin()
+        conn.execute(
+            """UPDATE webhook_endpoints
+                  SET consecutive_failures = 9, failing_since = ?
+                WHERE id = ?""",
+            (t48 - timedelta(hours=23, minutes=59), fast_ep["id"]),
+        )
+        conn.execute(
+            """UPDATE webhook_endpoints
+                  SET consecutive_failures = 8, failing_since = ?
+                WHERE id = ?""",
+            (t0, slow_ep["id"]),
+        )
+        conn.execute(
+            """INSERT INTO webhook_events (id, type, body, fanned_out_at)
+               VALUES (?, 'lead.created', '{}', ?), (?, 'lead.created', '{}', ?)""",
+            ("evt_" + "d" * 32, t0, "evt_" + "e" * 32, t0),
+        )
+        conn.execute(
+            """INSERT INTO webhook_deliveries
+                   (event_id, endpoint_id, status, next_attempt_at)
+               VALUES (?, ?, 'pending', ?), (?, ?, 'pending', ?)""",
+            ("evt_" + "d" * 32, fast_ep["id"], t48, "evt_" + "e" * 32, slow_ep["id"], t48),
+        )
+
+    notif.notify_all_admins.reset_mock()
+    audit.log.reset_mock()
+
+    webhooks.tick(now=t48, send=send_500)
+    fast_row = _endpoint_row(fast_ep["id"])
+    assert fast_row["consecutive_failures"] == 10
+    assert fast_row["enabled"] is True
+    assert fast_row["disabled_reason"] is None
+
+    slow_row = _endpoint_row(slow_ep["id"])
+    assert slow_row["consecutive_failures"] == 9
+    assert slow_row["enabled"] is True
+    assert slow_row["disabled_reason"] is None
+
+    # A failing test delivery on the 9-failure, 48h endpoint never counts toward disable.
+    with system_context("test webhook test failure no disable"), get_conn() as conn:
+        conn.begin()
+        conn.execute(
+            """INSERT INTO webhook_events (id, type, body, fanned_out_at)
+               VALUES (?, 'webhook.test', '{}', ?)""",
+            ("evt_" + "f" * 32, t0),
+        )
+        test_id = conn.execute(
+            """INSERT INTO webhook_deliveries
+                   (event_id, endpoint_id, status, next_attempt_at, is_test)
+               VALUES (?, ?, 'pending', ?, TRUE)
+               RETURNING id""",
+            ("evt_" + "f" * 32, slow_ep["id"], t48),
+        ).fetchone()["id"]
+    with system_context("test webhook record test failure"):
+        webhooks._record(
+            [
+                (
+                    {
+                        "id": test_id,
+                        "endpoint_id": slow_ep["id"],
+                        "attempts": 1,
+                        "is_test": True,
+                    },
+                    webhook_http.SendResult(False, 500, "http_status"),
+                )
+            ],
+            t48,
+        )
+
+    slow_row = _endpoint_row(slow_ep["id"])
+    assert slow_row["consecutive_failures"] == 9
+    assert slow_row["enabled"] is True
+    assert notif.notify_all_admins.call_count == 0
+    assert audit.log.call_count == 0
+
+
+def test_auto_disable_commits_and_logs_when_notification_fails(partner_user, caplog):
+    endpoint = endpoint_for(
+        url="https://hooks.example.test/s3cr3t-path?k=v",
+        events=("lead.created",),
+    )
+    t0 = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
+    t24 = t0 + timedelta(hours=24)
+
+    with system_context("test webhook notify fail setup"), get_conn() as conn:
+        conn.begin()
+        conn.execute(
+            """UPDATE webhook_endpoints
+                  SET consecutive_failures = 9, failing_since = ?
+                WHERE id = ?""",
+            (t0, endpoint["id"]),
+        )
+        conn.execute(
+            """INSERT INTO webhook_events (id, type, body, fanned_out_at)
+               VALUES (?, 'lead.created', '{}', ?)""",
+            ("evt_" + "1" * 32, t0),
+        )
+        conn.execute(
+            """INSERT INTO webhook_deliveries
+                   (event_id, endpoint_id, status, next_attempt_at)
+               VALUES (?, ?, 'pending', ?)""",
+            ("evt_" + "1" * 32, endpoint["id"], t24),
+        )
+
+    notif.notify_all_admins.reset_mock()
+    notif.notify_all_admins.side_effect = RuntimeError("sensitive-token-detail")
+    audit.log.reset_mock()
+
+    send_500, _ = recording_sender(status=500)
+    with caplog.at_level(logging.WARNING):
+        webhooks.tick(now=t24, send=send_500)
+
+    ep = _endpoint_row(endpoint["id"])
+    assert ep["enabled"] is False
+    assert ep["disabled_reason"] == "failing"
+    assert ep["disabled_at"] == t24
+
+    assert "webhook_disabled_notification_failed type=RuntimeError" in caplog.text
+    assert "sensitive-token-detail" not in caplog.text
+    assert "s3cr3t-path" not in caplog.text
+    assert "k=v" not in caplog.text
+
+    audit.log.assert_called_once_with(
+        None,
+        "webhook.disabled",
+        "webhook_endpoint",
+        str(endpoint["id"]),
+        "hooks.example.test",
+    )

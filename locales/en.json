@@ -1895,6 +1895,8 @@
     "ntf_affiliate_approved_body": "Your commission: {amount}",
     "ntf_affiliate_refund_title": "Refund after approval: order {order}",
     "ntf_affiliate_refund_body": "Check the order under Affiliate and reverse the commission if it is unpaid.",
+    "ntf_webhook_disabled_title": "A webhook address was switched off: {host}",
+    "ntf_webhook_disabled_body": "Deliveries to this address failed for 24 hours. Check the receiver, then switch the address on again in Settings, Integrations.",
     "audit_action_affiliate_secret": "Affiliate signing secret created",
     "audit_action_affiliate_approve": "Shop order approved",
     "audit_action_affiliate_reject": "Shop order rejected",
@@ -1909,6 +1911,7 @@
     "audit_action_affiliate_stripe_secret": "Stripe signing secret saved",
     "audit_action_affiliate_coupon_create": "Discount code assigned to a partner",
     "audit_action_affiliate_coupon_revoke": "Discount code revoked",
+    "audit_action_webhook_disabled": "Webhook address switched off after repeated failures",
     "aff_partial_info": "Partly refunded: correct the lead's commission by hand if needed",
     "aff_partner_inactive_info": "The partner is inactive, so this order cannot be approved. Reactivate the partner or reject the order.",
     "unit_order": {
