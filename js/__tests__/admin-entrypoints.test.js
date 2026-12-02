@@ -15,7 +15,7 @@ const ADMIN_PAGES = Object.freeze({
   "leads.html": ["theme-boot.js", "icons.js", "dropdown.js", "datepicker.js", "api.js", "app.js", "utils.js", "admin-shell.js", "lead-fields.js", "admin-leads.js", "charts.js", "notifications.js", "comments.js", "leads6.js", "agent.js", "branding.js"],
   "partners.html": ["theme-boot.js", "icons.js", "dropdown.js", "datepicker.js", "api.js", "app.js", "utils.js", "admin-shell.js", "admin-partners.js", "charts.js", "notifications.js", "agent.js", "branding.js"],
   "profile.html": ["theme-boot.js", "icons.js", "dropdown.js", "datepicker.js", "api.js", "app.js", "utils.js", "admin-shell.js", "profile.js", "claude-connect.js", "agent.js", "branding.js"],
-  "settings.html": ["theme-boot.js", "icons.js", "dropdown.js", "datepicker.js", "api.js", "app.js", "utils.js", "admin-shell.js", "admin-products.js", "admin-blocks.js", "admin-integrations.js", "charts.js", "notifications.js", "settings.js", "agent.js", "branding.js"],
+  "settings.html": ["theme-boot.js", "icons.js", "dropdown.js", "datepicker.js", "api.js", "app.js", "utils.js", "admin-shell.js", "admin-products.js", "admin-blocks.js", "admin-integrations.js", "admin-webhooks.js", "charts.js", "notifications.js", "settings.js", "agent.js", "branding.js"],
   "users.html": ["theme-boot.js", "icons.js", "dropdown.js", "datepicker.js", "api.js", "app.js", "utils.js", "admin-shell.js", "users.js", "charts.js", "notifications.js", "agent.js", "branding.js"],
 });
 
