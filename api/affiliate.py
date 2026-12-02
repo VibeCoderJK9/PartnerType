@@ -2123,6 +2123,101 @@ def list_conversions(user, filters):
     }
 
 
+# ─── DISCOUNT CODES ──────────────────────────────────────────────────────────
+
+_COUPON_CODE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{2,39}$")
+_COUPON_FIELDS = {"partner_id", "code", "stripe_promotion_code_id"}
+
+
+def _require_coupon_admin(user):
+    from api.authz import can_pay_commission
+    if not can_pay_commission(user):
+        raise PermissionError(t("Only the administrator assigns and revokes discount codes."))
+
+
+def _coupon_view(row):
+    view = {
+        "id": row["id"],
+        "code": str(row["code"]),
+        "partner_id": row["partner_id"],
+        "stripe_promotion_code_id": row["stripe_promotion_code_id"],
+        "created_at": _iso(row["created_at"]),
+        "revoked_at": _iso(row["revoked_at"]),
+        "status": "revoked" if row["revoked_at"] is not None else "live",
+    }
+    keys = row.keys() if hasattr(row, "keys") else row
+    if "partner_name" in keys:
+        view["partner_name"] = row["partner_name"]
+    if "partner_active" in keys:
+        view["partner_active"] = bool(row["partner_active"])
+    return view
+
+
+def create_coupon(user, data):
+    """Give a partner a discount code. Only the administrator does this; the
+    code text stays reserved for good, also after it is revoked."""
+    _require_coupon_admin(user)
+    if not isinstance(data, dict):
+        data = {}
+    unknown = sorted(set(data) - _COUPON_FIELDS)
+    if unknown:
+        raise ValueError(t("Unknown field: {field}.", field=str(unknown[0])[:40]))
+    partner_id = data.get("partner_id")
+    if isinstance(partner_id, bool) or not isinstance(partner_id, int) or partner_id <= 0:
+        raise ValueError(t("Choose an active partner."))
+    code = data.get("code")
+    code = code.strip() if isinstance(code, str) else None
+    if code is None or not _COUPON_CODE_RE.match(code):
+        raise ValueError(t("A discount code has 3 to 40 letters, digits, dashes or "
+                           "underscores and starts with a letter or a digit."))
+    promotion_id = data.get("stripe_promotion_code_id")
+    if promotion_id is None or (isinstance(promotion_id, str) and not promotion_id.strip()):
+        promotion_id = None
+    else:
+        promotion_id = promotion_id.strip() if isinstance(promotion_id, str) else None
+        if promotion_id is None or not _PROMO_RE.match(promotion_id):
+            raise ValueError(t("A Stripe promotion code id starts with promo_ followed by "
+                               "letters, digits or underscores."))
+    conn = get_conn()
+    try:
+        conn.begin()
+        partner = conn.execute(
+            "SELECT id, active, role FROM users WHERE id = ?", (partner_id,)).fetchone()
+        if partner is None or not partner["active"] or partner["role"] != "partner":
+            raise ValueError(t("Choose an active partner."))
+        try:
+            row = conn.execute(
+                """INSERT INTO affiliate_coupons
+                          (code, partner_id, stripe_promotion_code_id, created_by)
+                   VALUES (?, ?, ?, ?)
+                RETURNING id, code, partner_id, stripe_promotion_code_id,
+                          created_at, revoked_at""",
+                (code, partner_id, promotion_id, user["id"])).fetchone()
+        except IntegrityError as exc:
+            conn.rollback()
+            constraint = getattr(exc.diag, "constraint_name", None)
+            if constraint == "affiliate_coupons_code_key":
+                raise AffiliateError(
+                    409, "code_taken",
+                    t("This discount code is taken. A code stays reserved after it is "
+                      "revoked, so choose another text."))
+            if constraint == "affiliate_coupons_promo_idx":
+                raise AffiliateError(
+                    409, "promotion_taken",
+                    t("This Stripe promotion code id already belongs to another "
+                      "discount code."))
+            raise
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    audit.log(user, "affiliate.coupon_create", "affiliate_coupon", row["id"],
+              f"{code} → {partner_id}")
+    return _coupon_view(row)
+
+
 def _route_my_link(user, groups, qs, body):
     ensure_link(user)
     return 200, my_summary(user)
@@ -2203,6 +2298,10 @@ def _route_reverse(user, groups, qs, body):
     return 200, reverse(user, groups["id"])
 
 
+def _route_coupon_create(user, groups, qs, body):
+    return 201, create_coupon(user, body)
+
+
 def _route_settings(user, groups, qs, body):
     return 200, settings_view(user)
 
@@ -2232,6 +2331,7 @@ _ROUTES = {
     "affiliate_reject": _route_reject,
     "affiliate_assign": _route_assign,
     "affiliate_reverse": _route_reverse,
+    "affiliate_coupon_create": _route_coupon_create,
 }
 
 

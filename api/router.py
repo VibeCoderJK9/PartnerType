@@ -581,6 +581,8 @@ ROUTES = [
     ("POST",   r"^/api/affiliate/conversions/reject$",             "can_pay_commission", "affiliate_reject"),
     ("POST",   r"^/api/affiliate/conversions/(?P<id>\d+)/assign$",  "can_pay_commission", "affiliate_assign"),
     ("POST",   r"^/api/affiliate/conversions/(?P<id>\d+)/reverse$", "can_pay_commission", "affiliate_reverse"),
+    # Discount codes: staff read them; only the administrator assigns and revokes.
+    ("POST",   r"^/api/affiliate/coupons$",                        "can_pay_commission", "affiliate_coupon_create"),
 ]
 
 

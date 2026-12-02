@@ -6,7 +6,9 @@ from psycopg import connect
 
 from api.db import get_conn
 from api.postgres import IntegrityError
-from api.tests.integration.affiliate_helpers import coupon_for
+from api.tests.integration.affiliate_helpers import (
+    ORDER, conversions, coupon_for, enable, login, post_webhook,
+)
 
 
 def _insert_code(conn, code, partner_id=None, promotion_id=None):
@@ -146,3 +148,147 @@ def test_upgrade_marks_existing_link_orders(partner_user, test_db_path):
     assert marked[unattributed] is None
     assert subs[started_sub] == "link"
     assert subs[assigned_sub] is None
+
+
+# ─── The administrator's codes API ───────────────────────────────────────────
+
+CODES = "/api/affiliate/coupons"
+# The test client answers in the default language of the application.
+CHOOSE_PARTNER = "Wybierz aktywnego partnera."
+
+
+@pytest.fixture
+def admin_token(admin_user, call_api):
+    return login(call_api, admin_user)
+
+
+def _code_count():
+    with get_conn() as conn:
+        return conn.execute("SELECT count(*) FROM affiliate_coupons").fetchone()[0]
+
+
+def _create(call_api, token, **body):
+    return call_api("POST", CODES, token=token, body=body)
+
+
+def test_a_code_the_administrator_assigns_attributes_the_next_order(
+        admin_user, admin_token, partner_user, call_api, mocker):
+    # The real audit trail is wanted here, not the muted one.
+    mocker.stopall()
+    secret = enable(admin_user)
+    status, body = _create(call_api, admin_token, partner_id=partner_user["id"],
+                           code=" Summer10 ")
+    assert status == 201, body
+    assert body["code"] == "Summer10"
+    assert body["partner_id"] == partner_user["id"]
+    assert body["stripe_promotion_code_id"] is None
+    assert body["revoked_at"] is None
+    assert body["status"] == "live"
+    assert body["created_at"]
+    with get_conn() as conn:
+        entries = conn.execute(
+            "SELECT action, entity, entity_id, user_id FROM audit_log "
+            "WHERE action = 'affiliate.coupon_create'").fetchall()
+        stored = conn.execute(
+            "SELECT created_by FROM affiliate_coupons WHERE id = ?", (body["id"],)).fetchone()
+    assert [(e["entity"], e["entity_id"], e["user_id"]) for e in entries] == [
+        ("affiliate_coupon", str(body["id"]), admin_user["id"])]
+    assert stored["created_by"] == admin_user["id"]
+
+    response = post_webhook(secret, {**ORDER, "coupon": "SUMMER10"})
+    assert response.get_json()["status"] == "pending"
+    [row] = conversions()
+    assert row["partner_id"] == partner_user["id"]
+    assert row["coupon_id"] == body["id"]
+    assert row["attribution"] == "code"
+
+
+def test_codes_can_be_prepared_while_the_programme_is_off(
+        admin_token, partner_user, call_api):
+    status, _ = _create(call_api, admin_token, partner_id=partner_user["id"], code="EARLY10")
+    assert status == 201
+
+
+def test_a_promotion_code_id_is_stored_with_the_code(admin_token, partner_user, call_api):
+    status, body = _create(call_api, admin_token, partner_id=partner_user["id"],
+                           code="PROMO10", stripe_promotion_code_id=" promo_ABC123 ")
+    assert status == 201
+    assert body["stripe_promotion_code_id"] == "promo_ABC123"
+    status, body = _create(call_api, admin_token, partner_id=partner_user["id"],
+                           code="PLAIN10", stripe_promotion_code_id="  ")
+    assert status == 201
+    assert body["stripe_promotion_code_id"] is None
+
+
+def test_the_same_text_in_another_letter_case_is_taken(
+        admin_token, partner_user, partner_user_bronze, call_api):
+    assert _create(call_api, admin_token, partner_id=partner_user["id"],
+                   code="Summer10")[0] == 201
+    for partner in (partner_user, partner_user_bronze):
+        status, body = _create(call_api, admin_token, partner_id=partner["id"], code="SUMMER10")
+        assert (status, body["code"]) == (409, "code_taken")
+    assert _code_count() == 1
+
+
+def test_a_revoked_text_stays_reserved(admin_token, partner_user, partner_user_bronze, call_api):
+    coupon = coupon_for(partner_user, discount_code="OLD10")
+    with get_conn() as conn:
+        conn.execute("UPDATE affiliate_coupons SET revoked_at = now() WHERE id = ?",
+                     (coupon["id"],))
+    status, body = _create(call_api, admin_token, partner_id=partner_user_bronze["id"],
+                           code="old10")
+    assert (status, body["code"]) == (409, "code_taken")
+    assert _code_count() == 1
+
+
+def test_a_promotion_code_id_maps_to_one_code_only(admin_token, partner_user, call_api):
+    coupon_for(partner_user, discount_code="FIRST10", promotion_id="promo_one")
+    before = _code_count()
+    status, body = _create(call_api, admin_token, partner_id=partner_user["id"],
+                           code="SECOND10", stripe_promotion_code_id="promo_one")
+    assert (status, body["code"]) == (409, "promotion_taken")
+    assert _code_count() == before
+
+
+@pytest.mark.parametrize("code", ["ab", "a b", "-abc", "x" * 41, 123, None, True, ["abc"]])
+def test_a_malformed_code_is_refused(admin_token, partner_user, call_api, code):
+    status, _ = _create(call_api, admin_token, partner_id=partner_user["id"], code=code)
+    assert status == 400
+    assert _code_count() == 0
+
+
+@pytest.mark.parametrize("promotion_id", ["promo-1", "coupon_x", 5, "promo_", "promo_" + "a" * 123])
+def test_a_malformed_promotion_code_id_is_refused(
+        admin_token, partner_user, call_api, promotion_id):
+    status, _ = _create(call_api, admin_token, partner_id=partner_user["id"],
+                        code="GOOD10", stripe_promotion_code_id=promotion_id)
+    assert status == 400
+    assert _code_count() == 0
+
+
+@pytest.mark.parametrize("partner_id", [True, "5", 0, -1, 99999, None, 1.5])
+def test_a_wrong_partner_id_is_refused(admin_token, call_api, partner_id):
+    status, body = _create(call_api, admin_token, partner_id=partner_id, code="GOOD10")
+    assert status == 400
+    assert body["error"] == CHOOSE_PARTNER
+    assert _code_count() == 0
+
+
+def test_only_an_active_partner_can_hold_a_code(
+        admin_user, admin_token, manager_user, partner_user, call_api):
+    for other in (admin_user, manager_user):
+        status, body = _create(call_api, admin_token, partner_id=other["id"], code="GOOD10")
+        assert (status, body["error"]) == (400, CHOOSE_PARTNER)
+    with get_conn() as conn:
+        conn.execute("UPDATE users SET active = 0 WHERE id = ?", (partner_user["id"],))
+    status, body = _create(call_api, admin_token, partner_id=partner_user["id"], code="GOOD10")
+    assert (status, body["error"]) == (400, CHOOSE_PARTNER)
+    assert _code_count() == 0
+
+
+def test_an_unknown_field_is_refused(admin_token, partner_user, call_api):
+    status, body = _create(call_api, admin_token, partner_id=partner_user["id"],
+                           code="GOOD10", note="hi")
+    assert status == 400
+    assert "note" in body["error"]
+    assert _code_count() == 0
