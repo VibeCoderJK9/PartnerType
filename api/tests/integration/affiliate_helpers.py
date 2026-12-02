@@ -58,6 +58,15 @@ def link_for(partner):
             (partner["id"], code)).fetchone())
 
 
+def coupon_for(partner, discount_code="SUMMER10", promotion_id=None):
+    with get_conn() as conn:
+        return dict(conn.execute(
+            """INSERT INTO affiliate_coupons (code, partner_id, stripe_promotion_code_id)
+               VALUES (?, ?, ?)
+               RETURNING id, code, partner_id, stripe_promotion_code_id""",
+            (discount_code, partner["id"], promotion_id)).fetchone())
+
+
 def login(call_api, user):
     _, body = call_api("POST", "/api/auth/login", body={
         "email": user["email"], "password": user["plain_password"], "role": user["role"]})

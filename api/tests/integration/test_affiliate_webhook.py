@@ -14,7 +14,7 @@ import pytest
 from api import affiliate
 from api.db import get_conn
 from api.tests.integration.affiliate_helpers import (
-    ORDER, conversions, enable, link_for, post_webhook, set_affiliate_settings,
+    ORDER, conversions, coupon_for, enable, link_for, post_webhook, set_affiliate_settings,
 )
 
 
@@ -37,6 +37,33 @@ def test_a_signed_order_with_a_partner_code_is_pending(secret, partner_user):
     assert row["currency"] == "PLN"
     assert row["source"] == "webhook"
     assert row["lead_id"] is None
+
+
+def test_a_discount_code_without_a_click_gives_the_order_to_its_partner(secret, partner_user):
+    coupon = coupon_for(partner_user, discount_code="SUMMER10")
+    response = post_webhook(secret, {**ORDER, "coupon": "summer10"})
+    assert response.status_code == 200
+    body = response.get_json()
+    assert body["status"] == "pending"
+    [row] = conversions()
+    assert body["conversion_id"] == row["id"]
+    assert row["partner_id"] == partner_user["id"]
+    assert row["attribution"] == "code"
+    assert row["coupon_id"] == coupon["id"]
+    assert row["coupon_ref"] == "summer10"
+    assert row["link_id"] is None
+    assert row["click_id"] is None
+    assert row["link_partner_id"] is None
+
+
+def test_a_link_order_is_marked_as_link(secret, partner_user):
+    link = link_for(partner_user)
+    assert post_webhook(secret, {**ORDER, "ref": link["code"]}).status_code == 200
+    [row] = conversions()
+    assert row["attribution"] == "link"
+    assert row["link_id"] == link["id"]
+    assert row["coupon_id"] is None
+    assert row["coupon_ref"] is None
 
 
 def test_only_the_order_facts_and_a_hash_of_the_body_are_kept(secret, partner_user):

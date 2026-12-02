@@ -108,6 +108,7 @@ PING = "ping"
 EVENTS = (ORDER_PAID, ORDER_REFUNDED, PING)
 _EVENT_FIELDS = {
     "event", "order_id", "amount", "currency", "ref", "occurred_at", "subscription_id",
+    "coupon",
 }
 
 _ORDER_ID_RE = re.compile(r"^[\x21-\x7e]{1,128}$")
@@ -560,12 +561,22 @@ def parse_event(body, currency, now=None):
                        max=MAX_ORDER_ID)
     else:
         sub_id = None
+    raw_coupon = body.get("coupon")
+    if raw_coupon is None or raw_coupon == "":
+        coupon = None
+    elif not isinstance(raw_coupon, str):
+        raise _bad(N_("Field 'coupon' must be a string: the discount code exactly as the buyer "
+                      "entered it."))
+    else:
+        # Junk is dropped, not refused: a 400 would make the shop retry a paid order for good.
+        coupon = _coupon_text(raw_coupon)
     return {
         "event": event,
         "order_id": order_id,
         "amount": amount,
         "currency": currency,
         "ref": ref,
+        "coupon": coupon,
         "subscription_id": sub_id,
         "occurred_at": _parse_time(body.get("occurred_at"), now),
     }
@@ -598,6 +609,76 @@ def _attribution(conn, ref):
     if partner is None or not partner["active"] or partner["role"] != "partner":
         return None, None, None
     return row["partner_id"], row["link_id"], row["click_id"]
+
+
+def _coupon_text(value):
+    """The discount code text a buyer typed, trimmed, or None.
+
+    A code typed by a buyer may be anything. Text outside the allowed
+    characters can never match an issued code and is dropped so it is never
+    stored (an e-mail typed into the code box contains "@" and ".").
+    """
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    return text if _REF_RE.fullmatch(text) else None
+
+
+def _coupon_attribution(conn, coupon, promotion_ids):
+    """(coupon_id, partner_id, matched_value) of a live discount code, or Nones.
+
+    Stripe promotion code ids are tried first, then the code text, which the
+    case-insensitive column matches in any letter case. A revoked code, a code
+    without a partner and a code of an inactive partner count as no code, just
+    as a revoked link does.
+    """
+    candidates = [
+        ("SELECT id, partner_id FROM affiliate_coupons "
+         "WHERE stripe_promotion_code_id = ? AND revoked_at IS NULL", promotion_id)
+        for promotion_id in promotion_ids
+    ]
+    if coupon:
+        candidates.append((
+            "SELECT id, partner_id FROM affiliate_coupons "
+            "WHERE code = ? AND revoked_at IS NULL", coupon))
+    for sql, value in candidates:
+        row = conn.execute(sql, (value,)).fetchone()
+        if (row is not None and row["partner_id"] is not None
+                and _partner_is_active(conn, row["partner_id"])):
+            return row["id"], row["partner_id"], value
+    return None, None, None
+
+
+def _resolve_attribution(conn, event):
+    """Who gets an order: a live discount code first, a live link second.
+
+    Returns a dict with partner_id, link_id, click_id, attribution, coupon_id,
+    coupon_ref and link_partner_id. When the code and the link belong to
+    different partners the code's partner gets the order; the link's ids stay
+    empty so per-link numbers never count an order that went elsewhere, and
+    link_partner_id records whose link it was. A dead code lets a live link
+    decide. The presented code text is always kept.
+    """
+    coupon = event.get("coupon")
+    promotion_ids = event.get("promotion_ids") or ()
+    coupon_id, coupon_partner, matched = _coupon_attribution(conn, coupon, promotion_ids)
+    link_partner, link_id, click_id = _attribution(conn, event.get("ref"))
+    result = {
+        "partner_id": None, "link_id": None, "click_id": None, "attribution": None,
+        "coupon_id": None,
+        "coupon_ref": matched or coupon or (promotion_ids[0] if promotion_ids else None),
+        "link_partner_id": None,
+    }
+    if coupon_partner is not None:
+        result.update(partner_id=coupon_partner, attribution="code", coupon_id=coupon_id)
+        if link_partner == coupon_partner:
+            result.update(link_id=link_id, click_id=click_id)
+        elif link_partner is not None:
+            result["link_partner_id"] = link_partner
+    elif link_partner is not None:
+        result.update(
+            partner_id=link_partner, link_id=link_id, click_id=click_id, attribution="link")
+    return result
 
 
 def _conversion_result(row):
@@ -778,6 +859,7 @@ def record_order(event, body_sha256, source="webhook", payment_ref=None, other_r
                 return 200, _conversion_result(by_payment)
         sub_row_id = None
         is_renewal = False
+        attribution = coupon_id = coupon_ref = link_partner_id = None
         if external_sub is not None:
             sub = _find_subscription(conn, source, external_sub)
             if sub is not None:
@@ -809,7 +891,11 @@ def record_order(event, body_sha256, source="webhook", payment_ref=None, other_r
                 conn.rollback()
                 return 200, {"status": "ignored"}
             else:
-                partner_id, link_id, click_id = _attribution(conn, event["ref"])
+                resolved = _resolve_attribution(conn, event)
+                partner_id, link_id, click_id = (
+                    resolved["partner_id"], resolved["link_id"], resolved["click_id"])
+                attribution, coupon_id = resolved["attribution"], resolved["coupon_id"]
+                coupon_ref, link_partner_id = resolved["coupon_ref"], resolved["link_partner_id"]
                 if partner_id is not None:
                     sub_row_id = _ensure_subscription(
                         conn, source, external_sub, partner_id, link_id, click_id,
@@ -822,7 +908,11 @@ def record_order(event, body_sha256, source="webhook", payment_ref=None, other_r
                     conn.rollback()
                     return 200, {"status": "ignored"}
         else:
-            partner_id, link_id, click_id = _attribution(conn, event["ref"])
+            resolved = _resolve_attribution(conn, event)
+            partner_id, link_id, click_id = (
+                resolved["partner_id"], resolved["link_id"], resolved["click_id"])
+            attribution, coupon_id = resolved["attribution"], resolved["coupon_id"]
+            coupon_ref, link_partner_id = resolved["coupon_ref"], resolved["link_partner_id"]
         status = "pending" if partner_id else "unattributed"
         refunded, refunded_at = _take_held_refund(
             conn, source, [event["order_id"]] if source == "webhook" else payment_refs,
@@ -834,13 +924,14 @@ def record_order(event, body_sha256, source="webhook", payment_ref=None, other_r
                       (order_id, source, status, amount, currency, occurred_at, ref,
                        partner_id, link_id, click_id, body_sha256, payment_ref,
                        refunded_amount, refunded_at, subscription_id, is_renewal,
-                       external_subscription_id)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       external_subscription_id, attribution, coupon_id, coupon_ref,
+                       link_partner_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                RETURNING id, status""",
             (event["order_id"], source, status, event["amount"], event["currency"],
              event["occurred_at"], event["ref"], partner_id, link_id, click_id,
              body_sha256, payment_ref, refunded, refunded_at, sub_row_id, is_renewal,
-             external_sub),
+             external_sub, attribution, coupon_id, coupon_ref, link_partner_id),
         ).fetchone()
         conn.commit()
         return 200, _conversion_result(row)
