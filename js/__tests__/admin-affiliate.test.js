@@ -23,7 +23,8 @@ function order(overrides = {}) {
     id: 1, order_id: "A-1001", source: "webhook", status: "pending", amount: "1000.00",
     refunded_amount: null, currency: "PLN", occurred_at: "2026-11-01T10:00:00+00:00",
     partner_id: 5, partner_name: "Anna Partner", lead_id: null, commission: "70.00",
-    commission_paid: false, is_renewal: false, ...overrides,
+    commission_paid: false, is_renewal: false,
+    attribution: null, coupon_code: null, coupon_ref: null, link_partner_name: null, ...overrides,
   };
 }
 
@@ -527,5 +528,75 @@ describe("affiliate sales", () => {
     expect(showToast).not.toHaveBeenCalledWith("success", expect.anything(), expect.anything());
     expect(showToast).toHaveBeenCalledWith("warning", App.t("aff_result_initial_cancelled",
       { orders: App.pluralize(1, "unit_order") }), "");
+  });
+
+  describe("attribution", () => {
+    const orderCellOf = (host, id) => host.querySelector(`tr[data-id="${id}"]`)
+      .querySelectorAll("td")[1];
+    const badgesOf = (cell) => [...cell.querySelectorAll(".badge")].map((b) => b.textContent);
+    const linesOf = (cell) => [...cell.querySelectorAll(".text-xs")].map((n) => n.textContent);
+
+    it("marks a link order with a Link badge", async () => {
+      const host = await mount([order({ attribution: "link" })]);
+      const cell = orderCellOf(host, 1);
+      expect(cell.textContent).toContain("A-1001");
+      expect(badgesOf(cell)).toEqual([pl.aff_attr_link]);
+      expect(linesOf(cell)).toEqual([]);
+    });
+
+    it("marks a code order with a Code badge and names the code", async () => {
+      const host = await mount([order({ attribution: "code", coupon_code: "SUMMER10",
+        coupon_ref: "summer10" })]);
+      const cell = orderCellOf(host, 1);
+      expect(badgesOf(cell)).toEqual([pl.aff_attr_code]);
+      expect(linesOf(cell)).toEqual([App.t("aff_code_used", { code: "SUMMER10" })]);
+    });
+
+    it("names the partner whose link lost to a code", async () => {
+      const host = await mount([order({ attribution: "code", coupon_code: "SUMMER10",
+        link_partner_name: "Jan Partner" })]);
+      expect(linesOf(orderCellOf(host, 1))).toEqual([
+        App.t("aff_code_used", { code: "SUMMER10" }),
+        App.t("aff_link_overridden", { partner: "Jan Partner" }),
+      ]);
+    });
+
+    it("keeps a presented code that did not count visible", async () => {
+      const host = await mount([
+        order({ id: 1, status: "unattributed", partner_id: null, partner_name: null,
+          coupon_ref: "OLD10" }),
+        order({ id: 2, order_id: "A-1002", attribution: "link", coupon_ref: "OLD10" }),
+      ]);
+      for (const id of [1, 2]) {
+        expect(linesOf(orderCellOf(host, id))).toEqual([App.t("aff_code_given", { code: "OLD10" })]);
+      }
+      expect(badgesOf(orderCellOf(host, 1))).toEqual([]);
+      expect(badgesOf(orderCellOf(host, 2))).toEqual([pl.aff_attr_link]);
+    });
+
+    it("leaves an order without attribution as plain text", async () => {
+      const host = await mount([order()]);
+      const cell = orderCellOf(host, 1);
+      expect(cell.textContent).toBe("A-1001");
+      expect(cell.children).toHaveLength(0);
+    });
+
+    it("gives a renewal both its own badge and the attribution badge", async () => {
+      const host = await mount([order({ is_renewal: true, attribution: "code",
+        coupon_code: "SUMMER10" })]);
+      expect(badgesOf(orderCellOf(host, 1))).toEqual([pl.aff_renewal_badge, pl.aff_attr_code]);
+    });
+
+    it("keeps hostile code and partner strings as text", async () => {
+      const host = await mount([order({
+        attribution: "code", coupon_code: "<img src=x onerror=alert(1)>",
+        coupon_ref: "<script>alert(2)</script>", link_partner_name: "<b>Jan</b>",
+      }), order({ id: 2, order_id: "A-1002", status: "unattributed",
+        coupon_ref: "<img src=y onerror=alert(3)>" })]);
+      expect(host.querySelector("img, script, b")).toBeNull();
+      expect(host.textContent).toContain("<img src=x onerror=alert(1)>");
+      expect(host.textContent).toContain("<b>Jan</b>");
+      expect(host.textContent).toContain("<img src=y onerror=alert(3)>");
+    });
   });
 });
