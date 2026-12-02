@@ -46,6 +46,13 @@
   let maxEndpoints = 10;
   let freshSecret = null;
   let formState = null;
+  let rowNotices = {};
+  const busyActions = new Set();
+  let historyEndpointId = null;
+  let historyItems = null;
+  let historyLoading = false;
+  let historyError = false;
+  let historySeq = 0;
   let rerenderBound = false;
 
   function el(tag, className, text) {
@@ -125,6 +132,30 @@
     }).format(date);
   }
 
+  function formatDate(iso) {
+    if (!iso) return '';
+    const date = parseDate(String(iso));
+    if (Number.isNaN(date.getTime())) return String(iso);
+    return new Intl.DateTimeFormat(locale(), {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      timeZone: 'UTC',
+    }).format(date);
+  }
+
+  function statusBadge(status) {
+    if (status === 'delivered') return el('span', 'badge badge-success', App.t('wh_status_delivered'));
+    if (status === 'failed') return el('span', 'badge badge-error', App.t('wh_status_failed'));
+    if (status === 'pending') return el('span', 'badge badge-warning', App.t('wh_status_pending'));
+    return el('span', 'badge badge-neutral', String(status || ''));
+  }
+
+  function updateEndpoint(updated) {
+    if (!updated || typeof updated !== 'object') return;
+    endpoints = endpoints.map((item) => (item.id === updated.id ? updated : item));
+  }
+
   function eventLabel(type) {
     const key = `wh_event_${String(type || '').replace(/\./g, '_')}`;
     const translated = App.t(key);
@@ -185,6 +216,144 @@
   async function refreshList() {
     const data = await ApiClient.get(LIST_URL);
     applyListData(data);
+  }
+
+  async function loadDeliveries(endpointId) {
+    const seq = ++historySeq;
+    const data = await ApiClient.get(`${LIST_URL}/${encodeURIComponent(endpointId)}/deliveries?limit=50`);
+    if (seq !== historySeq || historyEndpointId !== endpointId) return;
+    historyItems = Array.isArray(data?.deliveries) ? data.deliveries : [];
+    historyError = false;
+  }
+
+  async function sendTest(ep, trigger) {
+    const key = `test-${ep.id}`;
+    if (busyActions.has(key)) return;
+    busyActions.add(key);
+    if (trigger) trigger.disabled = true;
+    try {
+      const result = await ApiClient.post(`${LIST_URL}/${encodeURIComponent(ep.id)}/test`, {});
+      if (result && result.delivered) {
+        rowNotices[ep.id] = {
+          tone: 'success',
+          text: App.t('wh_test_delivered', { status: result.status ?? 200 }),
+        };
+      } else {
+        let reason = result?.error ? errorText(result.error) : App.t('wh_test_failed');
+        if (result?.error === 'http_status' && result.status != null) {
+          reason = `${reason} (${result.status})`;
+        }
+        rowNotices[ep.id] = { tone: 'error', text: reason };
+      }
+      if (historyEndpointId === ep.id) {
+        try {
+          await loadDeliveries(ep.id);
+        } catch {
+          // Keep the test result visible even if the history table could not refresh.
+        }
+      }
+    } catch (error) {
+      if (error?.status === 429 || error?.code === 'rate_limited') {
+        rowNotices[ep.id] = { tone: 'warning', text: App.t('wh_test_wait') };
+      } else {
+        rowNotices[ep.id] = { tone: 'error', text: apiErrorText(error) };
+      }
+    } finally {
+      busyActions.delete(key);
+      render();
+    }
+  }
+
+  async function toggle(ep, trigger) {
+    const key = `toggle-${ep.id}`;
+    if (busyActions.has(key)) return;
+    busyActions.add(key);
+    if (trigger) trigger.disabled = true;
+    const nextEnabled = !ep.enabled;
+    try {
+      const res = await ApiClient.patch(`${LIST_URL}/${encodeURIComponent(ep.id)}`, {
+        enabled: nextEnabled,
+      });
+      if (res?.endpoint && typeof res.endpoint === 'object') {
+        updateEndpoint(res.endpoint);
+      } else {
+        updateEndpoint({
+          ...ep,
+          enabled: nextEnabled,
+          disabled_reason: nextEnabled ? null : ep.disabled_reason,
+          disabled_at: nextEnabled ? null : ep.disabled_at,
+        });
+      }
+      delete rowNotices[ep.id];
+    } catch (error) {
+      rowNotices[ep.id] = { tone: 'error', text: apiErrorText(error) };
+    } finally {
+      busyActions.delete(key);
+      render();
+    }
+  }
+
+  async function openHistory(ep, trigger) {
+    if (historyEndpointId === ep.id && !historyLoading) {
+      historyEndpointId = null;
+      historyItems = null;
+      historyError = false;
+      render();
+      return;
+    }
+    const key = `history-${ep.id}`;
+    if (busyActions.has(key)) return;
+    busyActions.add(key);
+    if (trigger) trigger.disabled = true;
+    historyEndpointId = ep.id;
+    historyLoading = true;
+    historyError = false;
+    historyItems = null;
+    render();
+    try {
+      await loadDeliveries(ep.id);
+    } catch {
+      if (historyEndpointId === ep.id) {
+        historyError = true;
+        historyItems = null;
+      }
+    } finally {
+      busyActions.delete(key);
+      if (historyEndpointId === ep.id) historyLoading = false;
+      render();
+    }
+  }
+
+  async function resend(delivery, ep, trigger) {
+    const key = `resend-${delivery.id}`;
+    if (busyActions.has(key)) return;
+    busyActions.add(key);
+    if (trigger) trigger.disabled = true;
+    try {
+      const res = await ApiClient.post(
+        `${LIST_URL}/deliveries/${encodeURIComponent(delivery.id)}/resend`,
+        {},
+      );
+      const updated = res?.delivery && typeof res.delivery === 'object'
+        ? res.delivery
+        : {
+          ...delivery,
+          status: 'pending',
+          attempts: 0,
+          last_status: null,
+          last_error: null,
+          delivered_at: null,
+        };
+      if (Array.isArray(historyItems)) {
+        historyItems = historyItems.map((row) => (row.id === delivery.id ? updated : row));
+      }
+      rowNotices[ep.id] = { tone: 'success', text: App.t('wh_resend_queued') };
+    } catch (error) {
+      rowNotices[ep.id] = { tone: 'error', text: apiErrorText(error) };
+    } finally {
+      busyActions.delete(key);
+      render();
+    }
   }
 
   function openCreateForm() {
@@ -461,10 +630,150 @@
       meta.appendChild(lastWrap);
 
       card.appendChild(meta);
+
+      if (!ep.enabled && ep.disabled_reason === 'failing') {
+        const disabledNotice = el(
+          'div',
+          'text-xs',
+          App.t('wh_disabled_failing', { date: formatDate(ep.disabled_at) }),
+        );
+        disabledNotice.style.cssText = 'margin-top:8px;color:var(--badge-warning-fg,var(--warning-600))';
+        card.appendChild(disabledNotice);
+      }
+
+      const actions = el('div');
+      actions.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin-top:12px';
+
+      const testBtn = button('btn btn-secondary btn-sm', App.t('wh_test'), null, 'send');
+      testBtn.dataset.action = 'test';
+      testBtn.disabled = busyActions.has(`test-${ep.id}`);
+      testBtn.addEventListener('click', () => sendTest(ep, testBtn));
+
+      const toggleBtn = button(
+        'btn btn-secondary btn-sm',
+        App.t(ep.enabled ? 'wh_switch_off' : 'wh_switch_on'),
+        null,
+        ep.enabled ? 'ban' : 'check',
+      );
+      toggleBtn.dataset.action = 'toggle';
+      toggleBtn.disabled = busyActions.has(`toggle-${ep.id}`);
+      toggleBtn.addEventListener('click', () => toggle(ep, toggleBtn));
+
+      const historyBtn = button('btn btn-secondary btn-sm', App.t('wh_history'), null, 'history');
+      historyBtn.dataset.action = 'history';
+      historyBtn.disabled = busyActions.has(`history-${ep.id}`);
+      historyBtn.addEventListener('click', () => openHistory(ep, historyBtn));
+
+      actions.append(testBtn, toggleBtn, historyBtn);
+      card.appendChild(actions);
+
+      const notice = rowNotices[ep.id];
+      if (notice && notice.text) {
+        const resultLine = el('div', 'wh-row-result text-xs', notice.text);
+        resultLine.setAttribute('aria-live', 'polite');
+        const colour = notice.tone === 'success'
+          ? 'var(--badge-success-fg,var(--success-600))'
+          : (notice.tone === 'warning'
+            ? 'var(--badge-warning-fg,var(--warning-600))'
+            : 'var(--badge-error-fg,var(--error-600))');
+        resultLine.style.cssText = `margin-top:8px;color:${colour}`;
+        card.appendChild(resultLine);
+      }
+
+      if (historyEndpointId === ep.id) {
+        renderHistory(card, ep);
+      }
+
       list.appendChild(card);
     }
 
     body.appendChild(list);
+  }
+
+  function renderHistory(container, ep) {
+    const wrap = el('div', 'wh-history');
+    wrap.style.cssText = 'margin-top:12px;padding-top:12px;border-top:1px solid var(--border-subtle)';
+
+    if (historyLoading) {
+      wrap.appendChild(el('div', 'form-hint', App.t('wh_history_loading')));
+      container.appendChild(wrap);
+      return;
+    }
+    if (historyError) {
+      wrap.appendChild(el('div', 'form-hint', App.t('wh_history_load_failed')));
+      container.appendChild(wrap);
+      return;
+    }
+    if (!Array.isArray(historyItems) || !historyItems.length) {
+      wrap.appendChild(el('div', 'form-hint', App.t('wh_history_empty')));
+      container.appendChild(wrap);
+      return;
+    }
+
+    const scroll = el('div', 'table-scroll');
+    const tbl = el('table', 'data-table');
+    const thead = el('thead');
+    const headRow = el('tr');
+    for (const label of [
+      App.t('wh_col_event'),
+      App.t('wh_col_status'),
+      App.t('wh_col_attempts'),
+      App.t('wh_col_http_status'),
+      App.t('wh_col_reason'),
+      App.t('wh_col_time'),
+      '',
+    ]) {
+      headRow.appendChild(el('th', '', label));
+    }
+    thead.appendChild(headRow);
+
+    const tbody = el('tbody');
+    for (const item of historyItems) {
+      const tr = el('tr');
+      tr.dataset.deliveryId = String(item.id);
+
+      const eventCell = el('div');
+      eventCell.style.cssText = 'display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap';
+      eventCell.appendChild(el('span', '', eventLabel(item.type)));
+      if (item.is_test) {
+        eventCell.appendChild(el('span', 'badge badge-neutral', App.t('wh_test_marker')));
+      }
+
+      const actionCell = el('div');
+      const canResend = Boolean(ep.enabled)
+        && !item.is_test
+        && (item.status === 'failed' || item.status === 'delivered');
+      if (canResend) {
+        const resendBtn = button('btn btn-secondary btn-sm', App.t('wh_resend'), null, 'rotate-ccw');
+        resendBtn.dataset.action = 'resend';
+        resendBtn.dataset.deliveryId = String(item.id);
+        resendBtn.disabled = busyActions.has(`resend-${item.id}`);
+        resendBtn.addEventListener('click', () => resend(item, ep, resendBtn));
+        actionCell.appendChild(resendBtn);
+      }
+
+      const cells = [
+        eventCell,
+        statusBadge(item.status),
+        String(item.attempts ?? 0),
+        item.last_status != null ? String(item.last_status) : '—',
+        item.last_error ? errorText(item.last_error) : '—',
+        formatDateTime(item.delivered_at || item.last_attempt_at || item.created_at),
+        actionCell,
+      ];
+      for (const cell of cells) {
+        const td = el('td');
+        if (cell instanceof Node) td.appendChild(cell);
+        else td.textContent = String(cell ?? '');
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    }
+
+    tbl.append(thead, tbody);
+    scroll.appendChild(tbl);
+    wrap.appendChild(scroll);
+    container.appendChild(wrap);
   }
 
   function render() {
@@ -494,6 +803,13 @@
     endpoints = [];
     freshSecret = null;
     formState = null;
+    rowNotices = {};
+    busyActions.clear();
+    historyEndpointId = null;
+    historyItems = null;
+    historyLoading = false;
+    historyError = false;
+    historySeq += 1;
 
     let data;
     try {

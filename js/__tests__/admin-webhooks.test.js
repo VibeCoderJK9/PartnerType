@@ -278,3 +278,224 @@ describe("admin webhooks panel — list, create and secret once", () => {
     expect(rerenderHooks.length).toBe(1);
   });
 });
+
+function delivery(overrides = {}) {
+  return {
+    id: 91,
+    event_id: "evt_0123456789abcdef0123456789abcdef",
+    type: "lead.created",
+    status: "failed",
+    attempts: 8,
+    last_status: 502,
+    last_error: "http_status",
+    last_attempt_at: "2026-12-02T11:30:00Z",
+    next_attempt_at: "2026-12-02T11:30:00Z",
+    delivered_at: null,
+    is_test: false,
+    created_at: "2026-12-01T10:00:00Z",
+    ...overrides,
+  };
+}
+
+describe("admin webhooks panel — test, switch on/off, history and resend", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it("sends a test delivery, disables the button while in flight, and reports success, failure reason or 429 wait", async () => {
+    const host = await mount([endpoint({ id: 7 })]);
+
+    let resolveTest;
+    ApiClient.post.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveTest = resolve;
+    }));
+
+    const testBtn = host.querySelector('[data-endpoint-id="7"] [data-action="test"]');
+    testBtn.click();
+    expect(testBtn.disabled).toBe(true);
+    expect(ApiClient.post).toHaveBeenCalledWith("/api/webhooks/7/test", {});
+
+    resolveTest({ delivered: true, status: 200, error: null, delivery_id: 1, event_id: "evt_1" });
+    await flush();
+
+    expect(host.querySelector('[data-endpoint-id="7"] .wh-row-result').textContent)
+      .toBe(pl.wh_test_delivered.replace("{status}", "200"));
+    expect(host.querySelector('[data-endpoint-id="7"] [data-action="test"]').disabled).toBe(false);
+
+    // Blocked address failure reports wh_error_blocked_address.
+    ApiClient.post.mockResolvedValueOnce({
+      delivered: false, status: null, error: "blocked_address", delivery_id: 2, event_id: "evt_2",
+    });
+    host.querySelector('[data-endpoint-id="7"] [data-action="test"]').click();
+    await flush();
+    expect(host.querySelector('[data-endpoint-id="7"] .wh-row-result').textContent)
+      .toBe(pl.wh_error_blocked_address);
+
+    // HTTP status failure includes both the error text and the status code.
+    ApiClient.post.mockResolvedValueOnce({
+      delivered: false, status: 500, error: "http_status", delivery_id: 3, event_id: "evt_3",
+    });
+    host.querySelector('[data-endpoint-id="7"] [data-action="test"]').click();
+    await flush();
+    const httpResult = host.querySelector('[data-endpoint-id="7"] .wh-row-result').textContent;
+    expect(httpResult).toContain(pl.wh_error_http_status);
+    expect(httpResult).toContain("500");
+
+    // 429 rate limit shows wh_test_wait.
+    const rateErr = new Error("Too many");
+    rateErr.status = 429;
+    rateErr.code = "rate_limited";
+    ApiClient.post.mockRejectedValueOnce(rateErr);
+    host.querySelector('[data-endpoint-id="7"] [data-action="test"]').click();
+    await flush();
+    expect(host.querySelector('[data-endpoint-id="7"] .wh-row-result').textContent)
+      .toBe(pl.wh_test_wait);
+  });
+
+  it("switches an endpoint off and on via PATCH and updates the row state", async () => {
+    const host = await mount([endpoint({ id: 7, enabled: true })]);
+
+    ApiClient.patch.mockResolvedValueOnce({ endpoint: endpoint({ id: 7, enabled: false }) });
+    const offBtn = host.querySelector('[data-endpoint-id="7"] [data-action="toggle"]');
+    expect(offBtn.textContent).toBe(pl.wh_switch_off);
+    offBtn.click();
+    await flush();
+
+    expect(ApiClient.patch).toHaveBeenCalledWith("/api/webhooks/7", { enabled: false });
+    expect(host.querySelector('[data-endpoint-id="7"]').textContent).toContain(pl.wh_off);
+
+    const onBtn = host.querySelector('[data-endpoint-id="7"] [data-action="toggle"]');
+    expect(onBtn.textContent).toBe(pl.wh_switch_on);
+    ApiClient.patch.mockResolvedValueOnce({ endpoint: endpoint({ id: 7, enabled: true }) });
+    onBtn.click();
+    await flush();
+
+    expect(ApiClient.patch).toHaveBeenCalledWith("/api/webhooks/7", { enabled: true });
+    expect(host.querySelector('[data-endpoint-id="7"]').textContent).toContain(pl.wh_on);
+  });
+
+  it("shows the automatic switch-off reason and date when disabled_reason is failing", async () => {
+    const host = await mount([endpoint({
+      id: 7,
+      enabled: false,
+      disabled_reason: "failing",
+      disabled_at: "2026-12-02T14:20:00Z",
+    })]);
+
+    const row = host.querySelector('[data-endpoint-id="7"]');
+    expect(row.textContent).toContain(pl.wh_disabled_failing.replace("{date}", "02.12.2026"));
+  });
+
+  it("loads delivery history with event, status, attempts, HTTP status, reason, time and test marker", async () => {
+    const host = await mount([endpoint({ id: 7, enabled: true })]);
+    const rows = [
+      delivery({
+        id: 91,
+        type: "lead.created",
+        status: "failed",
+        attempts: 8,
+        last_status: 502,
+        last_error: "http_status",
+        is_test: false,
+      }),
+      delivery({
+        id: 92,
+        type: "webhook.test",
+        status: "delivered",
+        attempts: 1,
+        last_status: 200,
+        last_error: null,
+        delivered_at: "2026-12-02T11:40:00Z",
+        is_test: true,
+      }),
+      delivery({
+        id: 93,
+        type: "payout.paid",
+        status: "delivered",
+        attempts: 1,
+        last_status: 204,
+        last_error: null,
+        delivered_at: "2026-12-02T11:45:00Z",
+        is_test: false,
+      }),
+      delivery({
+        id: 94,
+        type: "lead.won",
+        status: "pending",
+        attempts: 2,
+        last_status: null,
+        last_error: "timeout",
+        is_test: false,
+      }),
+    ];
+    ApiClient.get.mockResolvedValueOnce({ deliveries: rows });
+
+    host.querySelector('[data-endpoint-id="7"] [data-action="history"]').click();
+    await flush();
+
+    expect(ApiClient.get).toHaveBeenLastCalledWith("/api/webhooks/7/deliveries?limit=50");
+
+    const row91 = host.querySelector('tr[data-delivery-id="91"]');
+    expect(row91.textContent).toContain(pl.wh_event_lead_created);
+    expect(row91.textContent).toContain(pl.wh_status_failed);
+    expect(row91.textContent).toContain("8");
+    expect(row91.textContent).toContain("502");
+    expect(row91.textContent).toContain(pl.wh_error_http_status);
+    expect(row91.textContent).toContain("02.12.2026");
+    expect(row91.querySelector('[data-action="resend"]')).not.toBeNull();
+
+    const row92 = host.querySelector('tr[data-delivery-id="92"]');
+    expect(row92.textContent).toContain(pl.wh_event_webhook_test);
+    expect(row92.textContent).toContain(pl.wh_test_marker);
+    expect(row92.textContent).toContain(pl.wh_status_delivered);
+    expect(row92.textContent).toContain("200");
+    expect(row92.querySelector('[data-action="resend"]')).toBeNull();
+
+    const row93 = host.querySelector('tr[data-delivery-id="93"]');
+    expect(row93.textContent).toContain(pl.wh_event_payout_paid);
+    expect(row93.querySelector('[data-action="resend"]')).not.toBeNull();
+
+    const row94 = host.querySelector('tr[data-delivery-id="94"]');
+    expect(row94.textContent).toContain(pl.wh_status_pending);
+    expect(row94.textContent).toContain(pl.wh_error_timeout);
+    expect(row94.querySelector('[data-action="resend"]')).toBeNull();
+
+    // Resend on failed row 91 calls POST /api/webhooks/deliveries/91/resend and moves it to pending.
+    ApiClient.post.mockResolvedValueOnce({
+      delivery: delivery({
+        id: 91,
+        status: "pending",
+        attempts: 0,
+        last_status: null,
+        last_error: null,
+      }),
+    });
+    row91.querySelector('[data-action="resend"]').click();
+    await flush();
+
+    expect(ApiClient.post).toHaveBeenCalledWith("/api/webhooks/deliveries/91/resend", {});
+    const updated91 = host.querySelector('tr[data-delivery-id="91"]');
+    expect(updated91.textContent).toContain(pl.wh_status_pending);
+    expect(updated91.querySelector('[data-action="resend"]')).toBeNull();
+
+    // Clicking Delivery history again toggles the table closed.
+    host.querySelector('[data-endpoint-id="7"] [data-action="history"]').click();
+    expect(host.querySelector('tr[data-delivery-id="91"]')).toBeNull();
+  });
+
+  it("omits Send again on every delivery row of a switched-off endpoint", async () => {
+    const host = await mount([endpoint({ id: 7, enabled: false })]);
+    ApiClient.get.mockResolvedValueOnce({
+      deliveries: [
+        delivery({ id: 91, status: "failed", is_test: false }),
+        delivery({ id: 93, status: "delivered", is_test: false }),
+      ],
+    });
+
+    host.querySelector('[data-endpoint-id="7"] [data-action="history"]').click();
+    await flush();
+
+    expect(host.querySelectorAll('[data-action="resend"]')).toHaveLength(0);
+  });
+});
