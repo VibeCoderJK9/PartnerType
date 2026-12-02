@@ -14,6 +14,7 @@ from api.http_security import client_ip
 from api import audit
 from api import notifications as notif
 from api import registration_fields
+from api import webhooks
 from api.validation import (
     parse_allowed_fields,
     parse_email,
@@ -283,7 +284,7 @@ def create_user(data: dict, require_company: bool = True):
         tier_id = tier_row["id"] if tier_row else None
         if tier_id is None and data["role"] == "partner":
             tier_id = _default_tier_id(conn)
-        conn.execute(
+        cursor = conn.execute(
             """INSERT INTO users (email, password, name, role, company, level, phone, bio, account_status, active, tier_id)
                VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
             (
@@ -300,6 +301,8 @@ def create_user(data: dict, require_company: bool = True):
                 tier_id,
             )
         )
+        if data["role"] == "partner" and data["account_status"] == "active":
+            webhooks.on_partner_activated(conn, cursor.lastrowid)
         conn.commit()
         row = conn.execute("SELECT * FROM users WHERE email = ?", (data["email"],)).fetchone()
         return _user_pub(row)
@@ -439,6 +442,19 @@ def update_user(user_id: int, data: dict, acting_user: dict):
                 "DELETE FROM partner_invitations WHERE user_id = ? AND accepted_at IS NULL",
                 (user_id,),
             )
+        after = conn.execute(
+            "SELECT role, account_status FROM users WHERE id = ?", (user_id,)
+        ).fetchone()
+        was_active_partner = (
+            target["role"] == "partner" and target["account_status"] == "active"
+        )
+        if (
+            after is not None
+            and after["role"] == "partner"
+            and after["account_status"] == "active"
+            and not was_active_partner
+        ):
+            webhooks.on_partner_activated(conn, user_id)
         conn.commit()
         row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
     finally:

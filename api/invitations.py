@@ -23,6 +23,7 @@ from api import audit
 from api import email_service
 from api import notifications as notif
 from api import users
+from api import webhooks
 from api.authz import is_staff
 from api.db import get_conn
 from api.validation import (
@@ -243,7 +244,8 @@ def accept_invitation(raw_token, password):
         conn.begin()
         row = conn.execute(
             """SELECT i.id AS invitation_id, i.user_id, i.created_by,
-                      u.name AS name, u.email AS email, u.role AS role
+                      u.name AS name, u.email AS email, u.role AS role,
+                      u.account_status AS account_status
                FROM partner_invitations i
                JOIN users u ON u.id = i.user_id
                WHERE i.token_hash = ?
@@ -263,6 +265,8 @@ def accept_invitation(raw_token, password):
             "UPDATE users SET password = ?, account_status = 'active', active = 1 WHERE id = ?",
             (hashed, row["user_id"]),
         )
+        if row["role"] == "partner" and row["account_status"] != "active":
+            webhooks.on_partner_activated(conn, row["user_id"])
         conn.execute(
             "UPDATE partner_invitations SET accepted_at = ? WHERE id = ?",
             (now, row["invitation_id"]),

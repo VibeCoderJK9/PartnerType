@@ -3,12 +3,15 @@ from datetime import datetime, timedelta, timezone
 import json
 import logging
 import re
+import socket
 import time
+import types
+from unittest.mock import MagicMock, patch
 
 import pytest
 from psycopg import errors
 
-from api import affiliate, lead_fields, leads, payouts, webhooks
+from api import affiliate, lead_fields, leads, payouts, users, webhooks
 from api.agent_actions import confirm_action
 from api.agent_tools import execute_tool
 from api.db import get_conn
@@ -1172,3 +1175,432 @@ def test_recording_a_payout_emits_payout_paid(call_api, admin_user, partner_user
         "currency": "PLN",
         "lead_count": 1,
     }
+
+
+def _register_pending_partner(email, *, name="Partner Oczekujący", company="Partnerska Sp. z o.o."):
+    users.register_partner({
+        "name": name,
+        "email": email,
+        "password": "PartnerPass123!",
+        "company": company,
+        "phone": "+48 500 100 200",
+    })
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM users WHERE email = ?", (email.lower(),),
+        ).fetchone()
+    assert row is not None
+    return dict(row)
+
+
+def test_partner_activated_on_user_approval_restore_and_non_partner_silence(
+    call_api, admin_user, manager_user,
+):
+    admin_token = login(call_api, admin_user)
+    manager_token = login(call_api, manager_user)
+    endpoint_for(events=("partner.activated",), enabled=True)
+
+    p1 = _register_pending_partner("pending-admin@test.pl")
+    p2 = _register_pending_partner("pending-manager@test.pl")
+    assert outbox() == []
+
+    status, body = call_api(
+        "PATCH", f"/api/users/{p1['id']}", token=admin_token, body={"account_status": "active"},
+    )
+    assert status == 200, body
+
+    status, body = call_api(
+        "PATCH", f"/api/users/{p2['id']}", token=manager_token, body={"account_status": "active"},
+    )
+    assert status == 200, body
+
+    status, body = call_api(
+        "PATCH", f"/api/users/{p1['id']}", token=admin_token, body={"account_status": "suspended"},
+    )
+    assert status == 200, body
+    assert len(outbox()) == 2
+
+    status, body = call_api(
+        "PATCH", f"/api/users/{p1['id']}", token=admin_token, body={"account_status": "active"},
+    )
+    assert status == 200, body
+
+    status, body = call_api(
+        "PATCH", f"/api/users/{p1['id']}", token=admin_token, body={"name": "Zmieniona Nazwa"},
+    )
+    assert status == 200, body
+
+    pending_manager = users.create_user(
+        {
+            "name": "Pending Manager",
+            "email": "pending-manager-staff@test.pl",
+            "password": "ManagerPass123!",
+            "role": "manager",
+            "account_status": "pending",
+        },
+        require_company=False,
+    )
+    status, body = call_api(
+        "PATCH",
+        f"/api/users/{pending_manager['id']}",
+        token=admin_token,
+        body={"account_status": "active"},
+    )
+    assert status == 200, body
+
+    stored = outbox()
+    assert [e["type"] for e in stored] == [
+        "partner.activated",
+        "partner.activated",
+        "partner.activated",
+    ]
+    assert [_assert_event(e) for e in stored] == [
+        {"partner_id": p1["id"]},
+        {"partner_id": p2["id"]},
+        {"partner_id": p1["id"]},
+    ]
+
+
+def test_partner_activated_on_partner_invitation_acceptance_only(call_api, admin_user):
+    admin_token = login(call_api, admin_user)
+    endpoint_for(events=("partner.activated",), enabled=True)
+
+    status, invite_body = call_api(
+        "POST",
+        "/api/users/invite",
+        token=admin_token,
+        body={
+            "name": "Zaproszony Partner",
+            "email": "invited-partner@test.pl",
+            "company": "Zaproszeni Sp. z o.o.",
+        },
+    )
+    assert status == 201, invite_body
+    invited_partner_id = invite_body["user"]["id"]
+    raw_token = invite_body["invite_url"].split("token=")[1]
+    assert outbox() == []
+
+    status, body = call_api(
+        "POST",
+        f"/api/invitations/{raw_token}/accept",
+        body={"password": "AcceptedPass123!"},
+    )
+    assert status == 200, body
+
+    stored = outbox()
+    assert [e["type"] for e in stored] == ["partner.activated"]
+    assert _assert_event(stored[0]) == {"partner_id": invited_partner_id}
+
+    status, _ = call_api(
+        "POST",
+        f"/api/invitations/{raw_token}/accept",
+        body={"password": "AcceptedPass123!"},
+    )
+    assert status == 404
+    assert len(outbox()) == 1
+
+    status, team_body = call_api(
+        "POST",
+        "/api/users/team-invite",
+        token=admin_token,
+        body={
+            "name": "Zaproszony Moderator",
+            "email": "invited-manager@test.pl",
+            "role": "manager",
+        },
+    )
+    assert status == 201, team_body
+    team_token = team_body["invite_url"].split("token=")[1]
+    status, body = call_api(
+        "POST",
+        f"/api/invitations/{team_token}/accept",
+        body={"password": "ManagerAccept123!"},
+    )
+    assert status == 200, body
+    assert len(outbox()) == 1
+
+
+def test_partner_activated_on_active_partner_creation_only():
+    endpoint_for(events=("partner.activated",), enabled=True)
+
+    active_partner = users.create_user({
+        "name": "Aktywny Partner",
+        "email": "active-created@test.pl",
+        "password": "PartnerPass123!",
+        "company": "Aktywna Sp. z o.o.",
+        "role": "partner",
+        "account_status": "active",
+    })
+    users.create_user({
+        "name": "Oczekujący Partner",
+        "email": "pending-created@test.pl",
+        "password": "PartnerPass123!",
+        "company": "Oczekująca Sp. z o.o.",
+        "role": "partner",
+        "account_status": "pending",
+    })
+    users.create_user(
+        {
+            "name": "Aktywny Moderator",
+            "email": "active-manager-created@test.pl",
+            "password": "ManagerPass123!",
+            "role": "manager",
+            "account_status": "active",
+        },
+        require_company=False,
+    )
+    _register_pending_partner("self-reg-created@test.pl")
+
+    stored = outbox()
+    assert [e["type"] for e in stored] == ["partner.activated"]
+    assert _assert_event(stored[0]) == {"partner_id": active_partner["id"]}
+
+
+def _exercise_all_nine_events(
+    call_api,
+    admin_user,
+    *,
+    partner_email,
+    admin_token=None,
+    secret=None,
+):
+    admin_token = admin_token or login(call_api, admin_user)
+    secret = secret or enable(admin_user)
+    first_win = _stage_key("win")
+    first_lose = _stage_key("lose")
+
+    pending = _register_pending_partner(
+        partner_email, name="Partner Nazwiskowy", company="Partner Co",
+    )
+    status, body = call_api(
+        "PATCH",
+        f"/api/users/{pending['id']}",
+        token=admin_token,
+        body={"account_status": "active"},
+    )
+    assert status == 200, body
+    partner = body["user"]
+
+    personal_lead = {
+        "client_name": "Zofia Prywatna",
+        "client_email": "zofia.prywatna@klient.test",
+        "client_phone": "+48 600 700 800",
+        "company": "Tajna Firma Sp. z o.o.",
+        "notes": "notatka-poufna",
+        "value": 10000,
+    }
+    lead_won = leads.create_lead(partner, dict(personal_lead))
+    status, body = _accept_lead(call_api, admin_token, lead_won["id"], "op-sweep-accept-1")
+    assert status == 200, body
+    status, body = call_api(
+        "PATCH",
+        f"/api/leads/{lead_won['id']}",
+        token=admin_token,
+        body={
+            "status": first_win,
+            "expected_revision": _lead_revision(lead_won["id"]),
+            "operation_id": "op-sweep-win-1",
+        },
+    )
+    assert status == 200, body
+
+    status, body = call_api(
+        "POST",
+        "/api/payouts/confirm-wins",
+        token=admin_token,
+        body={"lead_ids": [lead_won["id"]]},
+    )
+    assert status == 200, body
+    with get_conn() as conn:
+        won_at = conn.execute(
+            "SELECT won_at FROM leads WHERE id = ?", (lead_won["id"],),
+        ).fetchone()["won_at"]
+    status, payout_body = call_api(
+        "POST",
+        "/api/payouts",
+        token=admin_token,
+        body={
+            "partner_id": partner["id"],
+            "period_type": "month",
+            "period_key": payouts.month_key(won_at),
+        },
+    )
+    assert status == 201, payout_body
+
+    lead_lost = leads.create_lead(partner, dict(personal_lead))
+    status, body = _accept_lead(call_api, admin_token, lead_lost["id"], "op-sweep-accept-2")
+    assert status == 200, body
+    status, body = call_api(
+        "PATCH",
+        f"/api/leads/{lead_lost['id']}",
+        token=admin_token,
+        body={
+            "status": first_lose,
+            "expected_revision": _lead_revision(lead_lost["id"]),
+            "operation_id": "op-sweep-lose-2",
+        },
+    )
+    assert status == 200, body
+
+    link = link_for(partner)
+    order_resp = post_webhook(
+        secret, {**ORDER, "order_id": "buyer@example.test", "ref": link["code"]},
+    )
+    assert order_resp.status_code == 200, order_resp.get_json()
+    conv_id = order_resp.get_json()["conversion_id"]
+
+    status, approve_body = call_api(
+        "POST",
+        "/api/affiliate/conversions/approve",
+        token=admin_token,
+        body={"ids": [conv_id]},
+    )
+    assert status == 200, approve_body
+
+    refund_resp = post_webhook(
+        secret, {"event": "order.refunded", "order_id": "buyer@example.test"},
+    )
+    assert refund_resp.status_code == 200, refund_resp.get_json()
+    status, reverse_body = call_api(
+        "POST",
+        f"/api/affiliate/conversions/{conv_id}/reverse",
+        token=admin_token,
+        body={},
+    )
+    assert status == 200, reverse_body
+
+    return {
+        "partner_id": partner["id"],
+        "lead_won_id": lead_won["id"],
+        "lead_lost_id": lead_lost["id"],
+        "conversion_id": conv_id,
+        "payout_id": payout_body["payout"]["id"],
+    }
+
+
+def test_privacy_sweep_keeps_all_personal_data_out_of_all_nine_events(
+    call_api, admin_user,
+):
+    endpoint_for(events=webhooks.EVENTS, enabled=True)
+    _exercise_all_nine_events(
+        call_api, admin_user, partner_email="partner.nazwiskowy@test.pl",
+    )
+
+    stored = outbox()
+    assert {e["type"] for e in stored} == set(webhooks.EVENTS)
+    for event_row in stored:
+        _assert_event(event_row)
+
+    combined = "\n".join(e["body"] for e in stored)
+    combined_lower = combined.lower()
+    forbidden = (
+        "Zofia Prywatna",
+        "Zofia",
+        "Prywatna",
+        "zofia.prywatna@klient.test",
+        "+48 600 700 800",
+        "600 700 800",
+        "Tajna Firma Sp. z o.o.",
+        "Tajna Firma",
+        "notatka-poufna",
+        "Partner Nazwiskowy",
+        "Nazwiskowy",
+        "partner.nazwiskowy@test.pl",
+        "buyer@example.test",
+    )
+    for secret_value in forbidden:
+        assert secret_value not in combined
+        assert secret_value.lower() not in combined_lower
+
+
+def test_never_breaks_any_write_when_network_functions_raise(
+    call_api, admin_user,
+):
+    admin_token = login(call_api, admin_user)
+    secret = enable(admin_user)
+    endpoint_for(events=webhooks.EVENTS, enabled=True)
+
+    real_getaddrinfo = socket.getaddrinfo
+    dns_mock = MagicMock(side_effect=AssertionError("dns lookup forbidden"))
+    conn_mock = MagicMock(side_effect=AssertionError("tcp connect forbidden"))
+    webhook_socket = types.SimpleNamespace(
+        **{
+            **vars(socket),
+            "getaddrinfo": dns_mock,
+            "create_connection": conn_mock,
+        }
+    )
+    non_db_dns_calls = []
+
+    def _guard_global_dns(host, port, *args, **kwargs):
+        if host == "db" and str(port) == "5432":
+            return real_getaddrinfo(host, port, *args, **kwargs)
+        non_db_dns_calls.append((host, port))
+        raise AssertionError(f"unexpected dns lookup: {host}:{port}")
+
+    with (
+        patch(
+            "api.webhook_http.send",
+            side_effect=AssertionError("network send forbidden"),
+        ) as send_mock,
+        patch("api.webhook_http.socket", webhook_socket),
+        patch("socket.getaddrinfo", side_effect=_guard_global_dns),
+        patch("socket.create_connection", conn_mock),
+    ):
+        ids = _exercise_all_nine_events(
+            call_api,
+            admin_user,
+            partner_email="partner.netfail@test.pl",
+            admin_token=admin_token,
+            secret=secret,
+        )
+
+    stored = outbox()
+    assert {e["type"] for e in stored} == set(webhooks.EVENTS)
+    assert send_mock.call_count == 0
+    assert dns_mock.call_count == 0
+    assert conn_mock.call_count == 0
+    assert non_db_dns_calls == []
+    with get_conn() as conn:
+        assert conn.execute(
+            "SELECT account_status FROM users WHERE id = ?", (ids["partner_id"],),
+        ).fetchone()["account_status"] == "active"
+        assert conn.execute(
+            "SELECT status FROM affiliate_conversions WHERE id = ?", (ids["conversion_id"],),
+        ).fetchone()["status"] == "reversed"
+        assert conn.execute(
+            "SELECT id FROM commission_payouts WHERE id = ?", (ids["payout_id"],),
+        ).fetchone() is not None
+
+
+def test_never_breaks_any_write_when_outbox_fails(call_api, admin_user):
+    admin_token = login(call_api, admin_user)
+    secret = enable(admin_user)
+    endpoint_for(events=webhooks.EVENTS, enabled=True)
+
+    with patch(
+        "api.webhooks.uuid.uuid4", side_effect=RuntimeError("outbox failure"),
+    ) as uuid_mock:
+        ids = _exercise_all_nine_events(
+            call_api,
+            admin_user,
+            partner_email="partner.outboxfail@test.pl",
+            admin_token=admin_token,
+            secret=secret,
+        )
+
+    assert uuid_mock.call_count > 0
+    assert outbox() == []
+    with get_conn() as conn:
+        assert conn.execute(
+            "SELECT account_status FROM users WHERE id = ?", (ids["partner_id"],),
+        ).fetchone()["account_status"] == "active"
+        assert conn.execute(
+            "SELECT commission_paid_at FROM leads WHERE id = ?", (ids["lead_won_id"],),
+        ).fetchone()["commission_paid_at"] is not None
+        assert conn.execute(
+            "SELECT status FROM affiliate_conversions WHERE id = ?", (ids["conversion_id"],),
+        ).fetchone()["status"] == "reversed"
+        assert conn.execute(
+            "SELECT id FROM commission_payouts WHERE id = ?", (ids["payout_id"],),
+        ).fetchone() is not None

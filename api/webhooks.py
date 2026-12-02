@@ -358,6 +358,15 @@ def on_payout_paid(conn, payout_id):
     emit(conn, ("payout.paid",), _build)
 
 
+def on_partner_activated(conn, partner_id):
+    """Append partner.activated inside the caller's transaction."""
+    emit(
+        conn,
+        ("partner.activated",),
+        lambda _c: [("partner.activated", {"partner_id": partner_id})],
+    )
+
+
 # ─── DELIVERY LOOP ───────────────────────────────────────────────────────────
 
 def _now(moment):
