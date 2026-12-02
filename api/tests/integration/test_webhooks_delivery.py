@@ -781,8 +781,8 @@ def test_counters_ignore_test_deliveries(partner_user):
         )
         test_delivery_id = conn.execute(
             """INSERT INTO webhook_deliveries
-                   (event_id, endpoint_id, status, next_attempt_at, is_test)
-               VALUES (?, ?, 'pending', ?, TRUE)
+                   (event_id, endpoint_id, status, attempts, next_attempt_at, is_test)
+               VALUES (?, ?, 'pending', 1, ?, TRUE)
                RETURNING id""",
             ("evt_" + "a" * 32, endpoint["id"], t0),
         ).fetchone()["id"]
@@ -1027,8 +1027,8 @@ def test_auto_disable_thresholds_require_both_count_and_duration_and_ignore_test
         )
         test_id = conn.execute(
             """INSERT INTO webhook_deliveries
-                   (event_id, endpoint_id, status, next_attempt_at, is_test)
-               VALUES (?, ?, 'pending', ?, TRUE)
+                   (event_id, endpoint_id, status, attempts, next_attempt_at, is_test)
+               VALUES (?, ?, 'pending', 1, ?, TRUE)
                RETURNING id""",
             ("evt_" + "f" * 32, slow_ep["id"], t48),
         ).fetchone()["id"]
@@ -1262,3 +1262,231 @@ def test_run_maintenance_sweeps_old_webhook_events(partner_user):
     assert removed["old_webhook_events"] == 2
     assert {row["id"] for row in outbox()} == {recent}
     assert {row["event_id"] for row in deliveries()} == {recent}
+
+
+def test_switching_endpoint_off_mid_flight_keeps_delivery_failed_without_counter_bump(
+    admin_user, partner_user
+):
+    endpoint = endpoint_for(url="https://hooks.example.test/in", events=("lead.created",))
+    _create_sample_lead(partner_user)
+    t0 = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
+
+    with system_context("test webhook mid-flight claim"):
+        assert webhooks._fan_out(t0) == 1
+        claimed = webhooks._claim(t0)
+    assert len(claimed) == 1
+
+    # Admin switches the endpoint off while the claimed attempt is in flight.
+    status, updated = webhooks.handle_route(
+        "webhooks_update",
+        admin_user,
+        {"id": str(endpoint["id"])},
+        {},
+        {"enabled": False},
+    )
+    assert status == 200
+    assert updated["endpoint"]["enabled"] is False
+
+    # Late failure result must not resurrect the row to pending or bump counters.
+    with system_context("test webhook mid-flight record"):
+        counts = webhooks._record(
+            [(claimed[0], webhook_http.SendResult(False, 500, "http_status"))],
+            t0 + timedelta(seconds=5),
+        )
+    assert counts == (0, 0, 0)
+
+    row = deliveries()[0]
+    assert row["status"] == "failed"
+    assert row["last_error"] == "endpoint_disabled"
+    assert row["locked_until"] is None
+
+    ep = _endpoint_row(endpoint["id"])
+    assert ep["enabled"] is False
+    assert ep["consecutive_failures"] == 0
+    assert ep["failing_since"] is None
+
+    # A row still pending on a disabled endpoint is marked failed/endpoint_disabled
+    # rather than requeued to pending, and still leaves counters untouched.
+    with system_context("test webhook disabled pending row"), get_conn() as conn:
+        conn.begin()
+        conn.execute(
+            """INSERT INTO webhook_events (id, type, body, fanned_out_at)
+               VALUES (?, 'lead.created', '{}', ?)""",
+            ("evt_" + "8" * 32, t0),
+        )
+        pending_id = conn.execute(
+            """INSERT INTO webhook_deliveries
+                   (event_id, endpoint_id, status, attempts, next_attempt_at)
+               VALUES (?, ?, 'pending', 1, ?)
+               RETURNING id""",
+            ("evt_" + "8" * 32, endpoint["id"], t0),
+        ).fetchone()["id"]
+
+    with system_context("test webhook record on disabled endpoint"):
+        counts = webhooks._record(
+            [
+                (
+                    {
+                        "id": pending_id,
+                        "endpoint_id": endpoint["id"],
+                        "attempts": 1,
+                        "is_test": False,
+                    },
+                    webhook_http.SendResult(False, 502, "http_status"),
+                )
+            ],
+            t0 + timedelta(seconds=6),
+        )
+    assert counts == (0, 0, 1)
+
+    by_id = {r["id"]: r for r in deliveries()}
+    assert by_id[pending_id]["status"] == "failed"
+    assert by_id[pending_id]["last_status"] == 502
+    assert by_id[pending_id]["last_error"] == "endpoint_disabled"
+    assert by_id[pending_id]["locked_until"] is None
+    assert _endpoint_row(endpoint["id"])["consecutive_failures"] == 0
+
+
+def test_stale_attempt_after_lease_expiry_cannot_overwrite_delivered_row(partner_user):
+    endpoint = endpoint_for(url="https://hooks.example.test/in", events=("lead.created",))
+    _create_sample_lead(partner_user)
+    t0 = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
+
+    with system_context("test webhook stale claim"):
+        assert webhooks._fan_out(t0) == 1
+        stale_claimed = webhooks._claim(t0)
+    assert len(stale_claimed) == 1
+    assert stale_claimed[0]["attempts"] == 1
+
+    # Lease expires and a second tick delivers attempt 2.
+    send_200, _ = recording_sender(status=200)
+    t_delivered = t0 + timedelta(seconds=61)
+    summary = webhooks.tick(now=t_delivered, send=send_200)
+    assert summary["delivered"] == 1
+
+    # Stale attempt 1 finishes late with a timeout and must be ignored completely.
+    with system_context("test webhook stale record"):
+        counts = webhooks._record(
+            [(stale_claimed[0], webhook_http.SendResult(False, None, "timeout"))],
+            t0 + timedelta(seconds=65),
+        )
+    assert counts == (0, 0, 0)
+
+    row = deliveries()[0]
+    assert row["status"] == "delivered"
+    assert row["attempts"] == 2
+    assert row["delivered_at"] == t_delivered
+    assert row["last_status"] == 200
+    assert row["last_error"] is None
+
+    ep = _endpoint_row(endpoint["id"])
+    assert ep["consecutive_failures"] == 0
+    assert ep["last_success_at"] == t_delivered
+
+
+def test_mixed_batch_auto_disable_preserves_failing_state_and_spares_in_flight_test(partner_user):
+    endpoint = endpoint_for(url="https://hooks.example.test/in", events=("lead.created",))
+    t0 = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
+    t24 = t0 + timedelta(hours=24)
+
+    with system_context("test webhook mixed batch setup"), get_conn() as conn:
+        conn.begin()
+        conn.execute(
+            """UPDATE webhook_endpoints
+                  SET consecutive_failures = 9, failing_since = ?
+                WHERE id = ?""",
+            (t0, endpoint["id"]),
+        )
+        for ev_id, ev_type in (
+            ("evt_" + "a1" * 16, "lead.created"),
+            ("evt_" + "a2" * 16, "lead.created"),
+            ("evt_" + "a3" * 16, "lead.created"),
+            ("evt_" + "a4" * 16, "webhook.test"),
+        ):
+            conn.execute(
+                """INSERT INTO webhook_events (id, type, body, fanned_out_at)
+                   VALUES (?, ?, '{}', ?)""",
+                (ev_id, ev_type, t0),
+            )
+        d_fail_trigger = conn.execute(
+            """INSERT INTO webhook_deliveries
+                   (event_id, endpoint_id, status, attempts, next_attempt_at)
+               VALUES (?, ?, 'pending', 1, ?)
+               RETURNING id""",
+            ("evt_" + "a1" * 16, endpoint["id"], t24),
+        ).fetchone()["id"]
+        d_later_ok = conn.execute(
+            """INSERT INTO webhook_deliveries
+                   (event_id, endpoint_id, status, attempts, next_attempt_at)
+               VALUES (?, ?, 'pending', 1, ?)
+               RETURNING id""",
+            ("evt_" + "a2" * 16, endpoint["id"], t24),
+        ).fetchone()["id"]
+        d_later_fail = conn.execute(
+            """INSERT INTO webhook_deliveries
+                   (event_id, endpoint_id, status, attempts, next_attempt_at)
+               VALUES (?, ?, 'pending', 1, ?)
+               RETURNING id""",
+            ("evt_" + "a3" * 16, endpoint["id"], t24),
+        ).fetchone()["id"]
+        d_in_flight_test = conn.execute(
+            """INSERT INTO webhook_deliveries
+                   (event_id, endpoint_id, status, attempts, next_attempt_at, is_test)
+               VALUES (?, ?, 'pending', 1, ?, TRUE)
+               RETURNING id""",
+            ("evt_" + "a4" * 16, endpoint["id"], t24),
+        ).fetchone()["id"]
+
+    with system_context("test webhook mixed batch record"):
+        counts = webhooks._record(
+            [
+                (
+                    {
+                        "id": d_fail_trigger,
+                        "endpoint_id": endpoint["id"],
+                        "attempts": 1,
+                        "is_test": False,
+                    },
+                    webhook_http.SendResult(False, 500, "http_status"),
+                ),
+                (
+                    {
+                        "id": d_later_ok,
+                        "endpoint_id": endpoint["id"],
+                        "attempts": 1,
+                        "is_test": False,
+                    },
+                    webhook_http.SendResult(True, 200, None),
+                ),
+                (
+                    {
+                        "id": d_later_fail,
+                        "endpoint_id": endpoint["id"],
+                        "attempts": 1,
+                        "is_test": False,
+                    },
+                    webhook_http.SendResult(False, 503, "http_status"),
+                ),
+            ],
+            t24,
+        )
+    assert counts == (1, 1, 1)
+
+    ep = _endpoint_row(endpoint["id"])
+    assert ep["enabled"] is False
+    assert ep["disabled_reason"] == "failing"
+    assert ep["disabled_at"] == t24
+    assert ep["consecutive_failures"] == 10
+    assert ep["failing_since"] == t0
+    assert ep["last_success_at"] is None
+
+    by_id = {row["id"]: row for row in deliveries()}
+    assert by_id[d_fail_trigger]["status"] == "failed"
+    assert by_id[d_fail_trigger]["last_error"] == "endpoint_disabled"
+    assert by_id[d_later_ok]["status"] == "delivered"
+    assert by_id[d_later_ok]["last_status"] == 200
+    assert by_id[d_later_fail]["status"] == "failed"
+    assert by_id[d_later_fail]["last_status"] == 503
+    assert by_id[d_later_fail]["last_error"] == "endpoint_disabled"
+    assert by_id[d_in_flight_test]["status"] == "pending"
+    assert by_id[d_in_flight_test]["last_error"] is None

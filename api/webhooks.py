@@ -567,9 +567,25 @@ def _record(results, now):
     failed = 0
     disabled = []
     disable_cutoff = now - timedelta(seconds=DISABLE_AFTER_SECONDS)
+    endpoint_ids = sorted({item["endpoint_id"] for item, _ in results})
     with get_conn() as conn:
         conn.begin()
+        enabled_by_endpoint = {}
+        if endpoint_ids:
+            # Lock endpoints in ascending order before touching deliveries so lock order
+            # matches _update() and _resend().
+            ep_rows = conn.execute(
+                """SELECT id, enabled
+                     FROM webhook_endpoints
+                    WHERE id = ANY(?)
+                    ORDER BY id
+                      FOR UPDATE""",
+                (endpoint_ids,),
+            ).fetchall()
+            enabled_by_endpoint = {row["id"]: bool(row["enabled"]) for row in ep_rows}
+
         for item, result in results:
+            endpoint_id = item["endpoint_id"]
             if result.ok:
                 row = conn.execute(
                     """UPDATE webhook_deliveries
@@ -579,21 +595,27 @@ def _record(results, now):
                               last_error = NULL,
                               locked_until = NULL
                         WHERE id = ?
+                          AND status = 'pending'
+                          AND attempts = ?
                        RETURNING is_test""",
-                    (now, result.status, item["id"]),
+                    (now, result.status, item["id"], item["attempts"]),
                 ).fetchone()
+                if row is None:
+                    continue
                 delivered += 1
-                is_test = bool(item.get("is_test") or (row and row["is_test"]))
-                if row is not None and not is_test:
+                is_test = bool(item.get("is_test") or row["is_test"])
+                if not is_test and enabled_by_endpoint.get(endpoint_id, False):
                     conn.execute(
                         """UPDATE webhook_endpoints
                               SET consecutive_failures = 0,
                                   failing_since = NULL,
                                   last_success_at = ?
-                            WHERE id = ?""",
-                        (now, item["endpoint_id"]),
+                            WHERE id = ?
+                              AND enabled""",
+                        (now, endpoint_id),
                     )
             else:
+                ep_enabled = enabled_by_endpoint.get(endpoint_id, False)
                 if item["attempts"] >= MAX_ATTEMPTS:
                     row = conn.execute(
                         """UPDATE webhook_deliveries
@@ -602,9 +624,29 @@ def _record(results, now):
                                   last_error = ?,
                                   locked_until = NULL
                             WHERE id = ?
+                              AND status = 'pending'
+                              AND attempts = ?
                            RETURNING is_test""",
-                        (result.status, result.error, item["id"]),
+                        (result.status, result.error, item["id"], item["attempts"]),
                     ).fetchone()
+                    if row is None:
+                        continue
+                    failed += 1
+                elif not ep_enabled:
+                    row = conn.execute(
+                        """UPDATE webhook_deliveries
+                              SET status = 'failed',
+                                  last_status = ?,
+                                  last_error = 'endpoint_disabled',
+                                  locked_until = NULL
+                            WHERE id = ?
+                              AND status = 'pending'
+                              AND attempts = ?
+                           RETURNING is_test""",
+                        (result.status, item["id"], item["attempts"]),
+                    ).fetchone()
+                    if row is None:
+                        continue
                     failed += 1
                 else:
                     next_at = now + timedelta(seconds=RETRY_DELAYS[item["attempts"] - 1])
@@ -616,18 +658,23 @@ def _record(results, now):
                                   last_error = ?,
                                   locked_until = NULL
                             WHERE id = ?
+                              AND status = 'pending'
+                              AND attempts = ?
                            RETURNING is_test""",
-                        (next_at, result.status, result.error, item["id"]),
+                        (next_at, result.status, result.error, item["id"], item["attempts"]),
                     ).fetchone()
+                    if row is None:
+                        continue
                     retrying += 1
-                is_test = bool(item.get("is_test") or (row and row["is_test"]))
-                if row is not None and not is_test:
+                is_test = bool(item.get("is_test") or row["is_test"])
+                if not is_test and ep_enabled:
                     conn.execute(
                         """UPDATE webhook_endpoints
                               SET consecutive_failures = consecutive_failures + 1,
                                   failing_since = COALESCE(failing_since, ?)
-                            WHERE id = ?""",
-                        (now, item["endpoint_id"]),
+                            WHERE id = ?
+                              AND enabled""",
+                        (now, endpoint_id),
                     )
                     switched_off = conn.execute(
                         """UPDATE webhook_endpoints
@@ -641,12 +688,13 @@ def _record(results, now):
                            RETURNING id, url""",
                         (
                             now,
-                            item["endpoint_id"],
+                            endpoint_id,
                             DISABLE_AFTER_FAILURES,
                             disable_cutoff,
                         ),
                     ).fetchone()
                     if switched_off is not None:
+                        enabled_by_endpoint[endpoint_id] = False
                         disabled.append((switched_off["id"], switched_off["url"]))
         for endpoint_id, _url in disabled:
             conn.execute(
@@ -655,7 +703,8 @@ def _record(results, now):
                           last_error = 'endpoint_disabled',
                           locked_until = NULL
                     WHERE endpoint_id = ?
-                      AND status = 'pending'""",
+                      AND status = 'pending'
+                      AND NOT is_test""",
                 (endpoint_id,),
             )
     for endpoint_id, url in disabled:
