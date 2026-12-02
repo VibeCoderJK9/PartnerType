@@ -1,0 +1,378 @@
+"""Outgoing webhooks: transactional outbox, signing secrets and delivery loop.
+
+An event is a compact, immutable JSON notice carrying identifiers, stages,
+amounts and currency without personal data. Domain functions append events
+inside their own transaction through `emit` / `enqueue`; a savepoint isolates
+any failure so an outbox error never rolls back or breaks a CRM write.
+
+Delivery is at-least-once and runs outside request threads in `tick()`, which
+fans unfanned events out to subscribed endpoints, claims due deliveries under
+a short lease, signs and sends each attempt in a small network-only pool, and
+records outcomes or retry times.
+"""
+import base64
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
+import logging
+import secrets
+import threading
+import uuid
+
+from cryptography.fernet import Fernet, InvalidToken
+
+from api.config import secret as config_secret
+from api.db import get_conn
+from api.postgres import system_context
+from api import webhook_http
+
+
+EVENTS = (
+    "lead.created",
+    "lead.stage_changed",
+    "lead.won",
+    "lead.lost",
+    "affiliate.conversion_created",
+    "affiliate.conversion_approved",
+    "affiliate.conversion_reversed",
+    "payout.paid",
+    "partner.activated",
+)
+TEST_EVENT = "webhook.test"
+API_VERSION = 1
+SECRET_PREFIX = "ptwh_"
+FINGERPRINT_CHARS = 12
+RETRY_DELAYS = (60, 300, 1800, 7200, 21600, 43200, 86400)
+MAX_ATTEMPTS = len(RETRY_DELAYS) + 1
+LEASE_SECONDS = 60
+CLAIM_BATCH = 20
+FANOUT_BATCH = 200
+SEND_THREADS = 4
+
+logger = logging.getLogger(__name__)
+
+_send_pool = None
+_send_pool_lock = threading.Lock()
+
+
+def _pool():
+    global _send_pool
+    if _send_pool is None:
+        with _send_pool_lock:
+            if _send_pool is None:
+                _send_pool = ThreadPoolExecutor(
+                    max_workers=SEND_THREADS,
+                    thread_name_prefix="webhook-send",
+                )
+    return _send_pool
+
+
+# ─── SECRETS ─────────────────────────────────────────────────────────────────
+
+def _cipher():
+    """Fernet cipher derived from the instance session secret with its own label."""
+    material = config_secret("PARTNERTYPE_SESSION_SECRET", True).encode()
+    digest = hashlib.sha256(b"partnertype-webhook:" + material).digest()
+    return Fernet(base64.urlsafe_b64encode(digest))
+
+
+def new_secret():
+    return SECRET_PREFIX + secrets.token_urlsafe(32)
+
+
+def _fingerprint(raw):
+    return raw[:FINGERPRINT_CHARS]
+
+
+# ─── FORMATTING ──────────────────────────────────────────────────────────────
+
+def _utc_iso(moment=None):
+    moment = datetime.now(timezone.utc) if moment is None else moment.astimezone(timezone.utc)
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _money(value):
+    if value is None:
+        return None
+    from api import affiliate
+    return str(affiliate.money(value))
+
+
+def _instance_currency(conn):
+    row = conn.execute("SELECT value FROM settings WHERE key = 'currency'").fetchone()
+    value = row["value"] if row else None
+    return (value or "PLN").strip().upper()
+
+
+# ─── OUTBOX ──────────────────────────────────────────────────────────────────
+
+def emit(conn, event_types, build):
+    """Append wanted events to the outbox inside the caller's transaction. Never raises."""
+    try:
+        conn.begin()
+        conn.execute("SAVEPOINT webhook_enqueue")
+        try:
+            wanted = {
+                event_type
+                for event_type in event_types
+                if conn.execute(
+                    "SELECT webhooks_wanted(?) AS wanted", (event_type,),
+                ).fetchone()["wanted"]
+            }
+            if wanted:
+                created = _utc_iso()
+                for event_type, data in build(conn):
+                    if event_type not in wanted:
+                        continue
+                    event_id = "evt_" + uuid.uuid4().hex
+                    body = json.dumps(
+                        {
+                            "id": event_id,
+                            "type": event_type,
+                            "api_version": API_VERSION,
+                            "created": created,
+                            "data": data,
+                        },
+                        separators=(",", ":"),
+                        sort_keys=True,
+                    )
+                    conn.execute(
+                        "INSERT INTO webhook_events (id, type, body) VALUES (?, ?, ?)",
+                        (event_id, event_type, body),
+                    )
+            conn.execute("RELEASE SAVEPOINT webhook_enqueue")
+        except Exception:
+            conn.execute("ROLLBACK TO SAVEPOINT webhook_enqueue")
+            conn.execute("RELEASE SAVEPOINT webhook_enqueue")
+            raise
+    except Exception as exc:
+        logger.warning("webhook_enqueue_failed type=%s", type(exc).__name__)
+
+
+def enqueue(conn, event_type, data):
+    """Append one pre-built event to the outbox inside the caller's transaction."""
+    emit(conn, (event_type,), lambda _conn: [(event_type, data)])
+
+
+def on_lead_created(conn, lead_id):
+    """Append lead.created for `lead_id` inside the caller's transaction."""
+    def _build(c):
+        row = c.execute(
+            """SELECT id, partner_id, status, registration_status, source, value, product_id
+                 FROM leads WHERE id = ?""",
+            (lead_id,),
+        ).fetchone()
+        if row is None:
+            return []
+        return [(
+            "lead.created",
+            {
+                "lead_id": row["id"],
+                "partner_id": row["partner_id"],
+                "stage": row["status"],
+                "registration_status": row["registration_status"],
+                "source": row["source"],
+                "value": _money(row["value"]),
+                "currency": _instance_currency(c),
+                "product_id": row["product_id"],
+            },
+        )]
+
+    emit(conn, ("lead.created",), _build)
+
+
+# ─── DELIVERY LOOP ───────────────────────────────────────────────────────────
+
+def _now(moment):
+    return datetime.now(timezone.utc) if moment is None else moment
+
+
+def _fan_out(now):
+    created = 0
+    with get_conn() as conn:
+        conn.begin()
+        rows = conn.execute(
+            """SELECT id, type FROM webhook_events
+                WHERE fanned_out_at IS NULL
+                ORDER BY created_at
+                LIMIT ?
+                FOR UPDATE SKIP LOCKED""",
+            (FANOUT_BATCH,),
+        ).fetchall()
+        for row in rows:
+            event_id, event_type = row["id"], row["type"]
+            cur = conn.execute(
+                """INSERT INTO webhook_deliveries (event_id, endpoint_id, next_attempt_at)
+                   SELECT ?, id, ?
+                     FROM webhook_endpoints
+                    WHERE enabled AND ? = ANY(events)
+                   ON CONFLICT (event_id, endpoint_id) DO NOTHING""",
+                (event_id, now, event_type),
+            )
+            has_delivery = cur.rowcount > 0 or conn.execute(
+                "SELECT 1 FROM webhook_deliveries WHERE event_id = ? LIMIT 1",
+                (event_id,),
+            ).fetchone() is not None
+            if has_delivery:
+                conn.execute(
+                    "UPDATE webhook_events SET fanned_out_at = ? WHERE id = ?",
+                    (now, event_id),
+                )
+                created += cur.rowcount
+            else:
+                conn.execute("DELETE FROM webhook_events WHERE id = ?", (event_id,))
+    return created
+
+
+def _claim(now):
+    lease_until = now + timedelta(seconds=LEASE_SECONDS)
+    with get_conn() as conn:
+        conn.begin()
+        claimed_rows = conn.execute(
+            """UPDATE webhook_deliveries d
+                  SET locked_until = ?, attempts = d.attempts + 1, last_attempt_at = ?
+                WHERE d.id IN (
+                    SELECT wd.id
+                      FROM webhook_deliveries wd
+                     WHERE wd.status = 'pending'
+                       AND NOT wd.is_test
+                       AND wd.next_attempt_at <= ?
+                       AND (wd.locked_until IS NULL OR wd.locked_until <= ?)
+                       AND EXISTS (
+                           SELECT 1 FROM webhook_endpoints we
+                            WHERE we.id = wd.endpoint_id AND we.enabled
+                       )
+                     ORDER BY wd.next_attempt_at, wd.id
+                     LIMIT ?
+                     FOR UPDATE SKIP LOCKED
+                )
+               RETURNING d.id, d.event_id, d.endpoint_id, d.attempts""",
+            (lease_until, now, now, now, CLAIM_BATCH),
+        ).fetchall()
+        if not claimed_rows:
+            return []
+        ids = [row["id"] for row in claimed_rows]
+        details = conn.execute(
+            """SELECT d.id, d.event_id, d.endpoint_id, d.attempts,
+                      e.type AS event_type, e.body,
+                      ep.url, ep.secret_ciphertext
+                 FROM webhook_deliveries d
+                 JOIN webhook_events e ON e.id = d.event_id
+                 JOIN webhook_endpoints ep ON ep.id = d.endpoint_id
+                WHERE d.id = ANY(?)
+                ORDER BY d.id""",
+            (ids,),
+        ).fetchall()
+        return [dict(row) for row in details]
+
+
+def _send_batch(claimed, *, send=None):
+    from api import affiliate
+
+    sender = send if send is not None else webhook_http.send
+    cipher = _cipher()
+    futures = []
+    results = []
+
+    for item in claimed:
+        try:
+            secret = cipher.decrypt(item["secret_ciphertext"].encode()).decode()
+        except InvalidToken:
+            results.append((item, webhook_http.SendResult(False, None, "secret_unreadable")))
+            continue
+        headers = {
+            "PartnerType-Event-Id": item["event_id"],
+            "PartnerType-Event-Type": item["event_type"],
+            "PartnerType-Delivery-Attempt": str(item["attempts"]),
+        }
+        body_bytes = item["body"].encode("utf-8")
+        futures.append((
+            item,
+            _pool().submit(
+                sender,
+                item["url"],
+                body_bytes,
+                headers,
+                lambda raw, s=secret: affiliate.sign(s, raw),
+            ),
+        ))
+
+    for item, future in futures:
+        try:
+            result = future.result()
+        except Exception:
+            result = webhook_http.SendResult(False, None, "connect")
+        results.append((item, result))
+
+    return results
+
+
+def _record(results, now):
+    delivered = 0
+    retrying = 0
+    failed = 0
+    with get_conn() as conn:
+        conn.begin()
+        for item, result in results:
+            if result.ok:
+                conn.execute(
+                    """UPDATE webhook_deliveries
+                          SET status = 'delivered',
+                              delivered_at = ?,
+                              last_status = ?,
+                              last_error = NULL,
+                              locked_until = NULL
+                        WHERE id = ?""",
+                    (now, result.status, item["id"]),
+                )
+                delivered += 1
+            elif item["attempts"] >= MAX_ATTEMPTS:
+                conn.execute(
+                    """UPDATE webhook_deliveries
+                          SET status = 'failed',
+                              last_status = ?,
+                              last_error = ?,
+                              locked_until = NULL
+                        WHERE id = ?""",
+                    (result.status, result.error, item["id"]),
+                )
+                failed += 1
+            else:
+                next_at = now + timedelta(seconds=RETRY_DELAYS[item["attempts"] - 1])
+                conn.execute(
+                    """UPDATE webhook_deliveries
+                          SET status = 'pending',
+                              next_attempt_at = ?,
+                              last_status = ?,
+                              last_error = ?,
+                              locked_until = NULL
+                        WHERE id = ?""",
+                    (next_at, result.status, result.error, item["id"]),
+                )
+                retrying += 1
+    return delivered, retrying, failed
+
+
+def tick(now=None, send=None):
+    """Run one fan-out, claim, send and record cycle inside a system context."""
+    with system_context("webhook delivery"):
+        fanned_out = _fan_out(_now(now))
+        claimed = _claim(_now(now))
+        if not claimed:
+            return {
+                "fanned_out": fanned_out,
+                "claimed": 0,
+                "delivered": 0,
+                "retrying": 0,
+                "failed": 0,
+            }
+        results = _send_batch(claimed, send=send)
+        delivered, retrying, failed = _record(results, _now(now))
+        return {
+            "fanned_out": fanned_out,
+            "claimed": len(claimed),
+            "delivered": delivered,
+            "retrying": retrying,
+            "failed": failed,
+        }

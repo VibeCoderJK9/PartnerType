@@ -30,6 +30,7 @@ from api import lead_stages
 from api import lead_fields
 from api import partner_bonuses
 from api import blocks
+from api import webhooks
 from api.postgres import system_context
 from api.settings_api import get as get_setting
 from api.validation import (
@@ -962,6 +963,7 @@ def create_lead(user: dict, data: dict):
                 # the producer's decision, not sitting anywhere in the sale.
                 status=None, registration_status="pending",
             )
+            webhooks.on_lead_created(conn, new_id)
             conn.commit()
         except Exception:
             conn.rollback()
