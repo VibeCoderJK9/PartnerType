@@ -26,7 +26,8 @@ const SUMMARY = {
 
 async function mount(summary) {
   document.body.innerHTML = '<p id="affiliate-off" hidden></p>'
-    + '<div id="affiliate-card" hidden><div id="affiliate-card-body"></div></div>';
+    + '<div id="affiliate-card" hidden><div id="affiliate-card-body"></div></div>'
+    + '<div id="affiliate-codes-card" hidden><div id="affiliate-codes-body"></div></div>';
   ApiClient.get.mockReset();
   if (summary instanceof Error) ApiClient.get.mockRejectedValue(summary);
   else ApiClient.get.mockResolvedValue(structuredClone(summary));
@@ -224,3 +225,84 @@ describe("my referral link", () => {
     expect(card.querySelectorAll("tbody tr")).toHaveLength(2);
   });
 });
+
+describe("my discount codes", () => {
+  const CODE = { id: 4, code: "SUMMER10", created_at: "2026-12-02T10:00:00+00:00" };
+  const codesCard = () => document.getElementById("affiliate-codes-card");
+
+  it("lists each live code in a read-only field with a copy button", async () => {
+    await mount({ ...SUMMARY, coupons: [CODE, { ...CODE, id: 9, code: "WINTER-20" }] });
+    expect(codesCard().hidden).toBe(false);
+    expect(codesCard().textContent).toContain(pl.aff_codes_hint);
+    const input = document.getElementById("affiliate-code-4");
+    expect(input.value).toBe("SUMMER10");
+    expect(input.readOnly).toBe(true);
+    expect(input.getAttribute("aria-label")).toBe(pl.aff_my_codes);
+    expect(document.getElementById("affiliate-code-copy-4").textContent).toBe(pl.int_copy);
+    expect(document.getElementById("affiliate-code-9").value).toBe("WINTER-20");
+  });
+
+  it("copies the code and confirms with its own message", async () => {
+    await mount({ ...SUMMARY, coupons: [CODE] });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(window.navigator, "clipboard", { value: { writeText }, configurable: true });
+    document.getElementById("affiliate-code-copy-4").click();
+    await flush();
+    expect(writeText).toHaveBeenCalledWith("SUMMER10");
+    expect(showToast).toHaveBeenCalledWith("success", pl.aff_code_copied, "");
+  });
+
+  it("keeps the link copy message for the link button", async () => {
+    await mount({ ...SUMMARY, coupons: [CODE] });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(window.navigator, "clipboard", { value: { writeText }, configurable: true });
+    document.getElementById("affiliate-copy").click();
+    await flush();
+    expect(writeText).toHaveBeenCalledWith(SUMMARY.link.url);
+    expect(showToast).toHaveBeenCalledWith("success", pl.aff_link_copied, "");
+  });
+
+  it("selects the code for a manual copy without a clipboard", async () => {
+    await mount({ ...SUMMARY, coupons: [CODE] });
+    Object.defineProperty(window.navigator, "clipboard", { value: undefined, configurable: true });
+    document.getElementById("affiliate-code-copy-4").click();
+    await flush();
+    expect(showToast).toHaveBeenCalledWith("warning", pl.int_copy_failed, "");
+  });
+
+  it("draws the link prompt and the codes together when there is no link", async () => {
+    await mount({ ...SUMMARY, link: null, clicks: 0, purchases: 0, coupons: [CODE] });
+    expect(document.getElementById("affiliate-card").textContent).toContain(pl.aff_no_link_yet);
+    expect(document.getElementById("affiliate-create-link")).not.toBeNull();
+    expect(codesCard().hidden).toBe(false);
+    expect(document.getElementById("affiliate-code-4").value).toBe("SUMMER10");
+  });
+
+  it("stays hidden without live codes", async () => {
+    await mount({ ...SUMMARY, coupons: [] });
+    expect(codesCard().hidden).toBe(true);
+    await mount(SUMMARY);
+    expect(codesCard().hidden).toBe(true);
+    expect(document.getElementById("affiliate-codes-body").children).toHaveLength(0);
+  });
+
+  it("stays hidden while the programme is off", async () => {
+    await mount({ ...SUMMARY, enabled: false, coupons: [CODE] });
+    expect(codesCard().hidden).toBe(true);
+    expect(document.getElementById("affiliate-code-4")).toBeNull();
+  });
+
+  it("stays hidden when the summary cannot be read", async () => {
+    await mount(new Error("offline"));
+    expect(codesCard().hidden).toBe(true);
+  });
+
+  it("renders a hostile code strictly as the field value", async () => {
+    const hostile = "<img src=x onerror=alert(1)>";
+    await mount({ ...SUMMARY, coupons: [{ ...CODE, code: hostile }] });
+    expect(document.getElementById("affiliate-code-4").value).toBe(hostile);
+    expect(codesCard().querySelector("img, script")).toBeNull();
+    expect(codesCard().textContent).not.toContain(hostile);
+  });
+});
+

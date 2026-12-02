@@ -3,7 +3,8 @@
    The partner's personal link to the producer's shop, with what it
    brought: clicks, purchases, pending and approved commission.
    While the producer has the programme switched off, or the summary
-   cannot be read, the card stays hidden and a notice says why.
+   cannot be read, the card stays hidden and a notice says why. A second
+   panel lists the partner's live discount codes, each with a copy button.
    ============================================================ */
 
 (function initPartnerAffiliate(global) {
@@ -100,11 +101,11 @@
     return wrap;
   }
 
-  async function copy(text, input) {
+  async function copy(text, input, toastKey = 'aff_link_copied') {
     if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
       try {
         await navigator.clipboard.writeText(text);
-        showToast('success', App.t('aff_link_copied'), '');
+        showToast('success', App.t(toastKey), '');
         return;
       } catch {
         // Falls through to selecting the text for a manual copy.
@@ -132,6 +133,38 @@
     node.textContent = key ? App.t(key) : '';
   }
 
+  // The partner's live discount codes, each with a copy button. The panel
+  // stays hidden unless the programme is on and at least one code is live.
+  function renderCodes() {
+    const card = document.getElementById('affiliate-codes-card');
+    const host = document.getElementById('affiliate-codes-body');
+    if (!card || !host) return;
+    host.textContent = '';
+    const codes = summary && summary.enabled ? summary.coupons : null;
+    if (!Array.isArray(codes) || codes.length === 0) {
+      card.hidden = true;
+      return;
+    }
+    card.hidden = false;
+    host.appendChild(el('p', 'text-sm text-secondary', App.t('aff_codes_hint')));
+    for (const item of codes) {
+      const row = el('div');
+      row.style.cssText = 'display:flex;gap:8px;align-items:center;margin-top:8px';
+      const input = document.createElement('input');
+      input.className = 'form-input';
+      input.id = `affiliate-code-${item.id}`;
+      input.readOnly = true;
+      input.value = item.code;
+      input.setAttribute('aria-label', App.t('aff_my_codes'));
+      const button = el('button', 'btn btn-secondary btn-sm', App.t('int_copy'));
+      button.type = 'button';
+      button.id = `affiliate-code-copy-${item.id}`;
+      button.addEventListener('click', () => copy(input.value, input, 'aff_code_copied'));
+      row.append(input, button);
+      host.appendChild(row);
+    }
+  }
+
   async function createLink(trigger) {
     trigger.disabled = true;
     try {
@@ -146,6 +179,7 @@
     const card = document.getElementById('affiliate-card');
     const host = document.getElementById('affiliate-card-body');
     if (!card || !host) return;
+    renderCodes();
     if (!summary || !summary.enabled) {
       card.hidden = true;
       notice(summary ? 'aff_partner_off' : 'aff_partner_failed');

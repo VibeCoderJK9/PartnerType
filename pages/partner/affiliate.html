@@ -82,7 +82,7 @@
       <div class="page-header">
         <div>
           <h1 data-i18n="aff_card_title" class="page-heading">My referral link</h1>
-          <p data-i18n="aff_partner_sub" class="page-subheading">Share your link to the producer's shop and see what it brought</p>
+          <p data-i18n="aff_partner_sub" class="page-subheading">Share your link or your discount codes and see what they brought</p>
         </div>
       </div>
 
@@ -96,6 +96,16 @@
           <div data-i18n="aff_card_title" class="panel-title">My referral link</div>
         </div>
         <div class="panel-body" id="affiliate-card-body"></div>
+      </div>
+
+      <!-- The partner's live discount codes with a copy button
+           (js/partner-affiliate.js); hidden until the administrator
+           assigns one. -->
+      <div class="panel" id="affiliate-codes-card" hidden style="margin-top:16px">
+        <div class="panel-header">
+          <div data-i18n="aff_my_codes" class="panel-title">My discount codes</div>
+        </div>
+        <div class="panel-body" id="affiliate-codes-body"></div>
       </div>
     </div>
   </main>
