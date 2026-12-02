@@ -4,7 +4,7 @@ import ssl
 
 import pytest
 
-from api import webhook_http
+from api import affiliate, webhook_http
 from api.webhook_http import (
     ERRORS,
     SendResult,
@@ -373,3 +373,18 @@ def test_pin_passes_url_hostname_as_tls_server_hostname(mocker):
     )
     fake_sock.close.assert_called_once()
     assert sign_mock.call_count == 0
+
+
+def test_the_signature_matches_the_documented_example():
+    # Worked example documented in docs/WEBHOOKS.md ("Verifying the signature").
+    body = (
+        b'{"api_version":1,"created":"2023-11-14T22:13:20Z",'
+        b'"data":{"partner_id":7},'
+        b'"id":"evt_00000000000000000000000000000001",'
+        b'"type":"partner.activated"}'
+    )
+    expected = (
+        "t=1700000000,"
+        "v1=c3260e51227ea4f78d6a56b20c5d8c037177d9c154c813978f5944b0cd8e2e67"
+    )
+    assert affiliate.sign("ptwh_example_secret", body, 1700000000) == expected
