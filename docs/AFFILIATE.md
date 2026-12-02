@@ -1,8 +1,9 @@
 # Affiliate programme
 
-Partners share a personal link to your shop. When a visitor who came through that link pays, the
-shop tells PartnerType with a signed webhook, and the partner's commission appears automatically:
-it uses the same commission rules as any won lead, and it waits for your approval.
+Partners share a personal link to your shop, or a discount code you assigned to them. When a visitor
+who came through that link, or paid with that code, completes a purchase, the shop tells
+PartnerType with a signed webhook, and the partner's commission appears automatically: it uses the
+same commission rules as any won lead, and it waits for your approval.
 
 ```text
 partner's link ──► /r/<code> ──► your shop (?pt_ref=…&pt_click=…)
@@ -86,6 +87,7 @@ PartnerType-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>." + raw
 | `amount` | the **net** amount as a decimal string; required for `order.paid`. For `order.refunded`: the total refunded so far (leave it out for a full refund) |
 | `currency` | optional; must be the instance currency |
 | `ref` | optional; the value of `PartnerTypeRef.get()` (a partner code or a click id) |
+| `coupon` | optional; the discount code exactly as the buyer entered it (letters, digits, `-`, `_`, up to 64 characters; letter case and surrounding spaces do not matter). A code you assigned to an active partner gives that partner the order, also when the visitor never clicked a link and also when `ref` belongs to another partner. Text that matches no live code is kept for you to see, and `ref` decides the order as before. Text with other characters is ignored |
 | `subscription_id` | optional, up to 128 printable ASCII characters; links recurring `order.paid` events to the partner from the first payment so renewals need no `ref`. An initial `"0.00"` order with `ref` and `subscription_id` remembers a free-trial subscription without creating a zero order. An unknown `subscription_id` without `ref` and with a positive amount is recorded as `unattributed` while remembering `subscription_id`, so assigning it to a partner also records the subscription for future renewals |
 | `occurred_at` | optional ISO 8601 time of the order; defaults to now |
 
@@ -95,7 +97,7 @@ no use for them and does not accept them.
 | Response | Meaning |
 |---|---|
 | `200 {"status": "pending", "conversion_id": 12}` | stored; waits for approval |
-| `200 {"status": "unattributed", …}` | stored without a partner (unknown, missing or inactive code); the administrator may assign it |
+| `200 {"status": "unattributed", …}` | stored without a partner (unknown, missing or inactive code, link or discount code); the administrator may assign it |
 | `200 {"status": "subscription_recorded"}` | an attributed `"0.00"` free-trial start remembered the subscription without creating a zero order |
 | `200 {"status": "ignored"}` | acknowledged without creating an order (for example a retry of a `"0.00"` free-trial start, an unattributed `"0.00"` trial, a `"0.00"` renewal, or a renewal when recurring commissions are off, past the configured month window plus its 3-day grace period, after the first subscription payment was fully refunded, rejected or reversed, or for an inactive partner) |
 | `200 {"status": "ok"}` | `ping` accepted |
@@ -178,12 +180,20 @@ order-paid hook) or from an automation service such as Zapier. No plugin is ship
    Stripe signing secret**.
 3. Create Checkout Sessions with `client_reference_id` set to `PartnerTypeRef.get()` (or
    `metadata[pt_ref]`).
+4. For discount codes, create the promotion code in Stripe. Then, in the **Discount codes** panel on
+   **Affiliate**, assign its code to the partner and paste its id (`promo_…`, from the Stripe
+   Dashboard). PartnerType reads `discounts[].promotion_code` from the Checkout session, which
+   Stripe includes for webhook endpoints on API version `2025-01-27.acacia` or newer. For an older
+   endpoint, or a coupon applied without a promotion code, set `metadata[pt_coupon]` on the
+   Checkout Session to the code text.
 
 PartnerType verifies the `Stripe-Signature` header with that secret (five-minute tolerance), reads
 only the session or invoice id, the subscription id, the amount without tax (`amount_total` minus
 `total_details.amount_tax` on Checkout sessions, or `total_excluding_tax` / `total_taxes` /
-`total_tax_amounts` / `tax` on invoices), the currency, payment references and the referral, and
-ignores every other event. A session that is not paid yet (delayed payment methods) is recorded
+`total_tax_amounts` / `tax` on invoices), the currency, payment references, the referral, the
+promotion code ids of the session (`discounts[].promotion_code`) and `metadata.pt_coupon`, and
+ignores every other event. PartnerType never calls the Stripe API; the mapping from a promotion
+code id to a partner is the one you pasted. A session that is not paid yet (delayed payment methods) is recorded
 when `async_payment_succeeded` arrives. A refund is matched through the payment intent, charge or
 invoice reference when present; a partial refund is converted to the net amount in proportion.
 Stripe sends every refund in the account, so one that matches no order is answered
@@ -234,9 +244,53 @@ remembers the subscription and handles subsequent paid renewals from `invoice.pa
   reliably on newer API versions. For that reason all Stripe subscription orders and Stripe
   renewals stay out of automatic approval: approve them by hand once you know they were not
   refunded.
+- **Subscriptions started with a discount code:** the subscription keeps that partner for its
+  renewals. `invoice.paid` needs no code; the renewals follow the subscription.
 - **Turning renewals off or deactivating a partner:** changing **Commission on renewals for
   (months)** back to `0` or deactivating the partner stops new renewals from being stored and
   blocks approval of pending renewals (both by hand and automatically).
+
+## Discount codes
+
+A discount code lets a partner earn from sales that never touched his link: a code in a newsletter,
+a video or a podcast. You create the discount itself in your shop or in Stripe. PartnerType only
+knows which partner a code belongs to.
+
+**Assigning.** In the **Discount codes** panel on **Affiliate**, choose the partner, type the code
+(3 to 40 letters, digits, dashes or underscores, starting with a letter or a digit; upper and lower
+case are the same code) and, for Stripe, the promotion code id. Only the administrator assigns and
+revokes; managers see the list. Codes can be prepared while the programme is still off.
+
+**Rules for each order:**
+
+- A live code of an active partner decides the order and wins over a link. That partner gets the
+  order, also when the visitor never clicked his link.
+- When the code and the link belong to the same partner, the click stays recorded. When the link
+  belongs to another partner, the order goes to the code's partner and the sales list names the
+  partner whose link it was, so you can see what happened.
+- A revoked code, an unknown code and the code of an inactive partner count as no code. A live link
+  then decides the order; when there is no live link the order waits as unattributed. The text the
+  buyer presented stays visible on the order.
+- The code is checked when the order arrives; an order already stored keeps its partner when the
+  code is revoked later.
+- A code text stays reserved after it is revoked. Issue a new code instead of assigning the old
+  text again.
+- Renewals of a subscription started with a code stay with that partner after the code is revoked
+  and stop when the partner is deactivated.
+- An order that a discount makes free (`"0.00"` and no `subscription_id` on the generic webhook) is
+  stored as a 0.00 order and waits for approval like any other.
+
+**What the partner sees.** His live codes with a copy button on his **Affiliate** page, and a
+**Link** or **Code** badge on each of his recent orders. In **Sales from referrals** you see the
+same badge, the code that matched, the text the shop sent and the overridden link's partner.
+
+**Administration API** (session cookie, like the rest of the admin screens):
+
+| Request | Who | Notes |
+|---|---|---|
+| `GET /api/affiliate/coupons` | staff | filters `status` (`live` or `revoked`), `partner_id`, `page` (50 per page); live codes first |
+| `POST /api/affiliate/coupons` | administrator | `partner_id`, `code`, optional `stripe_promotion_code_id`; `201` with the code; `409 code_taken` when the text is in use (any letter case, any partner, also revoked); `409 promotion_taken` when the promotion code id is in use |
+| `POST /api/affiliate/coupons/<id>/revoke` | administrator | `200`; `409 already_revoked`; a revoked code stays revoked and stays in the list |
 
 ## Approving and paying
 
@@ -288,9 +342,12 @@ No integration ever changes an approved amount.
 ## What is stored
 
 Only the order id, optional subscription id, net amount, currency, order time, the partner code or
-click id and a SHA-256 of the webhook body. No buyer e-mail, name or IP address, and no webhook
+click id, whether a link or a discount code brought the order, the discount code it matched, the
+code text the shop sent and the partner of a link that a code overrode, and a SHA-256 of the
+webhook body. No buyer e-mail, name or IP address, and no webhook
 body. A subscription record stores only the source, subscription id, partner/link/click reference
-and start time. A click stores a random click id, the link and the time: no IP address, browser or
+and start time. A discount code stores its text, partner, optional Stripe promotion code id, and
+who created and revoked it and when. A click stores a random click id, the link and the time: no IP address, browser or
 referrer. Rate limits use a keyed hash of the visitor's address (for IPv6, of its /64 network,
 which one host usually holds whole) that is discarded within two days. Clicks are deleted after
 400 days.
@@ -313,5 +370,5 @@ A refund that arrives before its order keeps only the order id (or Stripe paymen
   Rotating the session secret makes them unreadable: create a new signing secret afterwards.
 - The AI assistant and the MCP gateway can only read orders; approving is always a person's click.
 
-Out of scope in this version: shop plugins, more than one currency, coupon codes as referral codes,
-and fraud detection beyond the limits above.
+Out of scope in this version: shop plugins, more than one currency, and fraud detection beyond the
+limits above.

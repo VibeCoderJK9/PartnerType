@@ -75,6 +75,9 @@ context in `api/postgres.py`; with no context, protected tables return nothing (
   reversing are the administrator's clicks. The assistant and the gateway only read
   (`list_affiliate_orders`).
 - Never store buyer data or webhook bodies: the order facts and a SHA-256 of the body only.
+- Discount codes live in `affiliate_coupons` (forced row-level security, writes by the administrator
+  only, no delete so a code text stays reserved). Both shop doors resolve the partner through one
+  resolver in `api/affiliate.py`, where a live discount code wins over the link.
 
 ## Language
 

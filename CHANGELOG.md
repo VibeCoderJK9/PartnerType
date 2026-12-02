@@ -5,6 +5,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+Partner discount codes. Database migration `0023_affiliate_coupons` is applied automatically on
+start.
+
+### Added
+
+- Affiliate discount codes: the administrator assigns a discount code from the shop or from Stripe
+  to a partner and can revoke it. An order that carries the code goes to that partner, also without
+  a click on his link, and the code wins over another partner's link; both are recorded so the
+  administrator sees what happened. The generic webhook accepts an optional `coupon` field. For
+  Stripe, the promotion code id of a Checkout session (webhook API `2025-01-27.acacia` or newer)
+  or `metadata[pt_coupon]` selects the code. A subscription started with a code keeps its partner
+  for every renewal, and a revoked code text stays reserved. Partners see their codes with a copy
+  button, and every order says whether a link or a code brought it. Codes live in
+  `affiliate_coupons` under row-level security, are part of the GDPR export and erasure, and
+  assigning and revoking are audited. See `docs/AFFILIATE.md`.
+
 ## [0.2.0] - 2026-12-01
 
 Recurring affiliate commission. Database migrations `0021_affiliate_subscriptions` and
