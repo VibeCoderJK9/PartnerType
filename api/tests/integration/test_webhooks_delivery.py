@@ -6,11 +6,13 @@ import logging
 import re
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
+import server
 from api import affiliate, audit, notifications as notif, webhook_http, webhooks
-from api.db import get_conn
+from api.db import get_conn, run_maintenance
 from api.leads import create_lead
 from api.postgres import system_context
 from api.tests.integration.webhook_helpers import (
@@ -1106,3 +1108,157 @@ def test_auto_disable_commits_and_logs_when_notification_fails(partner_user, cap
         str(endpoint["id"]),
         "hooks.example.test",
     )
+
+
+def test_worker_lifecycle_idempotence_error_survival_and_test_env_skip(monkeypatch, caplog):
+    assert webhooks.start_worker(SimpleNamespace(environment="test")) is None
+    assert not any(t.name == "webhook-worker" for t in threading.enumerate())
+
+    tick_calls = 0
+    sweep_calls = 0
+    enough_ticks = threading.Event()
+    enough_sweeps = threading.Event()
+
+    def fake_tick():
+        nonlocal tick_calls
+        tick_calls += 1
+        if tick_calls == 1:
+            raise RuntimeError("Zofia")
+        if tick_calls >= 3:
+            enough_ticks.set()
+        return {"fanned_out": 0, "claimed": 0, "delivered": 0, "retrying": 0, "failed": 0}
+
+    def fake_sweep(conn, now=None):
+        nonlocal sweep_calls
+        sweep_calls += 1
+        if sweep_calls == 1:
+            raise ValueError("Zofia")
+        enough_sweeps.set()
+        return 0
+
+    monkeypatch.setattr(webhooks, "POLL_SECONDS", 0.05)
+    monkeypatch.setattr(webhooks, "SWEEP_EVERY_SECONDS", 0.0)
+    monkeypatch.setattr(webhooks, "tick", fake_tick)
+    monkeypatch.setattr(webhooks, "sweep", fake_sweep)
+
+    dev_config = SimpleNamespace(environment="development")
+    with caplog.at_level(logging.ERROR):
+        try:
+            first = webhooks.start_worker(dev_config)
+            assert isinstance(first, threading.Thread)
+            assert first.daemon is True
+            assert first.name == "webhook-worker"
+
+            second = webhooks.start_worker(dev_config)
+            assert second is first
+
+            worker_threads = [t for t in threading.enumerate() if t.name == "webhook-worker"]
+            assert len(worker_threads) == 1
+
+            assert enough_ticks.wait(timeout=5.0)
+            assert enough_sweeps.wait(timeout=5.0)
+        finally:
+            webhooks.stop_worker(timeout=2.0)
+
+    assert not first.is_alive()
+    assert tick_calls >= 2
+    assert sweep_calls >= 2
+    assert "webhook_tick_failed type=RuntimeError" in caplog.text
+    assert "webhook_sweep_failed type=ValueError" in caplog.text
+    assert "Zofia" not in caplog.text
+    for record in caplog.records:
+        assert "Zofia" not in record.getMessage()
+        assert "Zofia" not in repr(record.args)
+
+
+def test_worker_tick_in_fresh_thread_enters_system_context(partner_user):
+    endpoint_for(url="https://hooks.example.test/in", events=("lead.created",))
+    _create_sample_lead(partner_user)
+
+    send_200, calls = recording_sender(status=200)
+    results = []
+    errors = []
+
+    def run_in_fresh_thread():
+        try:
+            results.append(webhooks.tick(send=send_200))
+        except Exception as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=run_in_fresh_thread)
+    thread.start()
+    thread.join(timeout=10.0)
+
+    assert errors == []
+    assert len(results) == 1
+    assert results[0]["delivered"] == 1
+    assert len(calls) == 1
+    assert deliveries()[0]["status"] == "delivered"
+
+
+def test_create_app_in_test_env_starts_no_worker(test_db_path):
+    app = server.create_app()
+    assert app is not None
+    assert not any(t.name == "webhook-worker" for t in threading.enumerate())
+
+
+def test_sweep_removes_old_events_and_cascades_deliveries(partner_user):
+    endpoint = endpoint_for(url="https://hooks.example.test/in", events=("lead.created",))
+    t_now = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
+    old_id = "evt_" + "2" * 32
+    exact_id = "evt_" + "3" * 32
+    fresh_id = "evt_" + "4" * 32
+
+    with system_context("test webhook sweep setup"), get_conn() as conn:
+        conn.begin()
+        for event_id, age_days in ((old_id, 31), (exact_id, 30), (fresh_id, 29)):
+            created = t_now - timedelta(days=age_days)
+            conn.execute(
+                """INSERT INTO webhook_events (id, type, body, created_at, fanned_out_at)
+                   VALUES (?, 'lead.created', '{}', ?, ?)""",
+                (event_id, created, created),
+            )
+            conn.execute(
+                """INSERT INTO webhook_deliveries
+                       (event_id, endpoint_id, status, next_attempt_at, created_at)
+                   VALUES (?, ?, 'delivered', ?, ?)""",
+                (event_id, endpoint["id"], created, created),
+            )
+
+    with system_context("test webhook sweep run"), get_conn() as conn:
+        removed = webhooks.sweep(conn, now=t_now)
+
+    assert removed == 1
+    remaining_events = {row["id"] for row in outbox()}
+    remaining_deliveries = {row["event_id"] for row in deliveries()}
+    assert remaining_events == {exact_id, fresh_id}
+    assert remaining_deliveries == {exact_id, fresh_id}
+
+
+def test_run_maintenance_sweeps_old_webhook_events(partner_user):
+    endpoint = endpoint_for(url="https://hooks.example.test/in", events=("lead.created",))
+    now_utc = datetime.now(timezone.utc)
+    old_one = "evt_" + "5" * 32
+    old_two = "evt_" + "6" * 32
+    recent = "evt_" + "7" * 32
+
+    with system_context("test webhook maintenance setup"), get_conn() as conn:
+        conn.begin()
+        for event_id, age_days in ((old_one, 31), (old_two, 45), (recent, 1)):
+            created = now_utc - timedelta(days=age_days)
+            conn.execute(
+                """INSERT INTO webhook_events (id, type, body, created_at, fanned_out_at)
+                   VALUES (?, 'lead.created', '{}', ?, ?)""",
+                (event_id, created, created),
+            )
+            conn.execute(
+                """INSERT INTO webhook_deliveries
+                       (event_id, endpoint_id, status, next_attempt_at, created_at)
+                   VALUES (?, ?, 'delivered', ?, ?)""",
+                (event_id, endpoint["id"], created, created),
+            )
+
+    removed = run_maintenance()
+    assert removed["old_webhook_events"] == 2
+    assert {row["id"] for row in outbox()} == {recent}
+    assert {row["event_id"] for row in deliveries()} == {recent}

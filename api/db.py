@@ -315,6 +315,8 @@ def run_maintenance():
     with get_conn() as conn:
         removed['old_affiliate_clicks'] = affiliate.sweep_clicks(conn)
         removed['old_affiliate_early_refunds'] = affiliate.sweep_early_refunds(conn)
+        from api import webhooks
+        removed['old_webhook_events'] = webhooks.sweep(conn)
     try:
         removed['affiliate_auto_approved'] = affiliate.auto_approve()
     except Exception as exc:

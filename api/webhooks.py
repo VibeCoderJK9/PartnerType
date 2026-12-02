@@ -18,6 +18,7 @@ import json
 import logging
 import secrets
 import threading
+import time
 import uuid
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -55,11 +56,17 @@ SEND_THREADS = 4
 MAX_PENDING_PER_ENDPOINT = 1000
 DISABLE_AFTER_FAILURES = 10
 DISABLE_AFTER_SECONDS = 24 * 3600
+POLL_SECONDS = 3.0
+SWEEP_EVERY_SECONDS = 3600
+RETENTION_DAYS = 30
 
 logger = logging.getLogger(__name__)
 
 _send_pool = None
 _send_pool_lock = threading.Lock()
+_worker = None
+_worker_lock = threading.Lock()
+_stop = threading.Event()
 
 
 def _pool():
@@ -671,3 +678,64 @@ def tick(now=None, send=None):
             "retrying": retrying,
             "failed": failed,
         }
+
+
+# ─── RETENTION & BACKGROUND WORKER ───────────────────────────────────────────
+
+def sweep(conn, now=None):
+    """Delete webhook events older than RETENTION_DAYS (deliveries cascade)."""
+    cutoff = _now(now) - timedelta(days=RETENTION_DAYS)
+    return conn.execute(
+        "DELETE FROM webhook_events WHERE created_at < ?",
+        (cutoff,),
+    ).rowcount
+
+
+def _run():
+    last_sweep = time.monotonic()
+    while not _stop.is_set():
+        try:
+            tick()
+        except Exception as exc:
+            logger.error("webhook_tick_failed type=%s", type(exc).__name__)
+        now_mono = time.monotonic()
+        if now_mono - last_sweep >= SWEEP_EVERY_SECONDS:
+            last_sweep = now_mono
+            try:
+                with system_context("webhook retention"), get_conn() as conn:
+                    sweep(conn)
+            except Exception as exc:
+                logger.error("webhook_sweep_failed type=%s", type(exc).__name__)
+        _stop.wait(POLL_SECONDS)
+
+
+def start_worker(config):
+    """Start the background delivery thread once per process (skipped in test)."""
+    if getattr(config, "environment", None) == "test":
+        return None
+    global _worker
+    with _worker_lock:
+        if _worker is not None and _worker.is_alive():
+            return _worker
+        _stop.clear()
+        thread = threading.Thread(
+            target=_run,
+            name="webhook-worker",
+            daemon=True,
+        )
+        thread.start()
+        _worker = thread
+        return _worker
+
+
+def stop_worker(timeout=2.0):
+    """Stop the background delivery thread and wait for it to finish."""
+    global _worker
+    with _worker_lock:
+        thread = _worker
+        _stop.set()
+    if thread is not None:
+        thread.join(timeout=timeout)
+    with _worker_lock:
+        if _worker is thread and (thread is None or not thread.is_alive()):
+            _worker = None

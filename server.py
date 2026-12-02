@@ -14,7 +14,7 @@ from api.config import Config
 from api import db
 from api.i18n import language_from_header, locales_script, t, use_language
 from api.router import UNEXPECTED_ERROR_MESSAGE, body_limit_for, dispatch
-from api import affiliate, gateway
+from api import affiliate, gateway, webhooks
 from api.knowledge import BUSY_MESSAGE, DOWNLOAD_POLICY
 from api.http_security import build_cors_headers, MAX_JSON_BODY_BYTES
 
@@ -196,6 +196,8 @@ def create_app():
     # gateway and must never fall through to the cookie router.
     gateway.register(app, config)
     affiliate.register(app, config)
+    # Delivers queued webhook events in the background; skipped in the test environment.
+    webhooks.start_worker(config)
     large_bodies = threading.BoundedSemaphore(MAX_PARALLEL_LARGE_BODIES)
 
     @app.route('/api/<path:path>', methods=['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'])
