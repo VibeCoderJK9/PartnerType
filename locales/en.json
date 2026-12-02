@@ -564,7 +564,7 @@
     "ntf_block_inactive_title": "Partner {partner} has not submitted a lead for {days} days",
     "ntf_block_inactive_body": "Last activity: {date}. Worth getting in touch to ask whether they need anything.",
     "block_inactive_name": "Inactive partner reminder",
-    "block_inactive_desc": "When a partner goes quiet for a long time, admins get a notification so someone reaches out before the relationship cools. Works without AI; no data leaves the system.",
+    "block_inactive_desc": "When a partner goes quiet for a long time, admins get a notification so someone reaches out before the relationship cools. Works without AI; the reminder stays inside PartnerType.",
     "block_inactive_days": "Remind after how many quiet days",
     "st_blocks": "Plugins",
     "st_blocks_sub": "fit the system to your process",

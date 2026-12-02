@@ -588,7 +588,7 @@
     "ntf_block_inactive_title": "Partner {partner} nie zgłosił leada od {days} dni",
     "ntf_block_inactive_body": "Ostatnia aktywność: {date}. Warto się odezwać i zapytać, czy czegoś potrzebuje.",
     "block_inactive_name": "Przypomnienie o nieaktywnym partnerze",
-    "block_inactive_desc": "Gdy partner długo nic nie zgłasza, administratorzy dostają powiadomienie, żeby odezwać się, zanim relacja ostygnie. Działa bez AI, dane nie opuszczają systemu.",
+    "block_inactive_desc": "Gdy partner długo nic nie zgłasza, administratorzy dostają powiadomienie, żeby odezwać się, zanim relacja ostygnie. Działa bez AI, przypomnienie zostaje w PartnerType.",
     "block_inactive_days": "Po ilu dniach ciszy przypomnieć",
     "st_blocks": "Pluginy",
     "st_blocks_sub": "dopasowanie systemu do Twojego procesu",
