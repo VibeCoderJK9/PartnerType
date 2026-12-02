@@ -11,10 +11,12 @@ from types import SimpleNamespace
 import pytest
 
 import server
-from api import affiliate, audit, notifications as notif, webhook_http, webhooks
+from api import affiliate, audit, i18n, notifications as notif, webhook_http, webhooks
 from api.db import get_conn, run_maintenance
 from api.leads import create_lead
 from api.postgres import system_context
+
+REAL_NOTIFY_ALL_ADMINS = notif.notify_all_admins
 from api.tests.integration.webhook_helpers import (
     deliveries,
     endpoint_for,
@@ -1490,3 +1492,55 @@ def test_mixed_batch_auto_disable_preserves_failing_state_and_spares_in_flight_t
     assert by_id[d_later_fail]["last_error"] == "endpoint_disabled"
     assert by_id[d_in_flight_test]["status"] == "pending"
     assert by_id[d_in_flight_test]["last_error"] is None
+
+
+def test_auto_disable_notifies_admins_for_long_hostname(admin_user, caplog):
+    long_host = ("a" * 52 + ".") * 4 + "example.test"
+    assert 200 < len(long_host) <= 253
+    endpoint = endpoint_for(
+        url=f"https://{long_host}/hook",
+        events=("lead.created",),
+    )
+    t0 = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
+    t24 = t0 + timedelta(hours=24)
+
+    with system_context("test webhook long host setup"), get_conn() as conn:
+        conn.begin()
+        conn.execute(
+            """UPDATE webhook_endpoints
+                  SET consecutive_failures = 9, failing_since = ?
+                WHERE id = ?""",
+            (t0, endpoint["id"]),
+        )
+        conn.execute(
+            """INSERT INTO webhook_events (id, type, body, fanned_out_at)
+               VALUES (?, 'lead.created', '{}', ?)""",
+            ("evt_" + "b1" * 16, t0),
+        )
+        conn.execute(
+            """INSERT INTO webhook_deliveries
+                   (event_id, endpoint_id, status, next_attempt_at)
+               VALUES (?, ?, 'pending', ?)""",
+            ("evt_" + "b1" * 16, endpoint["id"], t24),
+        )
+
+    notif.notify_all_admins.reset_mock()
+    notif.notify_all_admins.side_effect = REAL_NOTIFY_ALL_ADMINS
+    send_500, _ = recording_sender(status=500)
+
+    with caplog.at_level(logging.WARNING):
+        with i18n.use_language("en"):
+            webhooks.tick(now=t24, send=send_500)
+        with i18n.use_language("pl"):
+            webhooks._announce_disabled(endpoint["id"], long_host)
+
+    assert "webhook_disabled_notification_failed" not in caplog.text
+
+    rows = notif.list_notifications(admin_user["id"])
+    assert len(rows) == 2
+    for row in rows:
+        assert len(row["title"]) <= 200
+        assert row["title"].endswith("…")
+        assert row["title_key"] == "ntf_webhook_disabled_title"
+        assert row["body_key"] == "ntf_webhook_disabled_body"
+        assert row["params"] == {"host": long_host}

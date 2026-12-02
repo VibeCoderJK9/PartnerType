@@ -543,7 +543,7 @@ def _announce_disabled(endpoint_id, host):
     try:
         notif.notify_all_admins(
             "warning",
-            t("A webhook address was switched off: {host}", host=host),
+            t("A webhook address was switched off: {host}", host=notif.quoted(host)),
             t(
                 "Deliveries to this address failed for 24 hours. Check the receiver, "
                 "then switch the address on again in Settings, Integrations."
@@ -985,6 +985,9 @@ def _create(user, groups, qs, body):
 
     with get_conn() as conn:
         conn.begin()
+        conn.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended('webhook_endpoints:create', 0))"
+        )
         count = conn.execute(
             "SELECT COUNT(*) AS count FROM webhook_endpoints"
         ).fetchone()["count"]
@@ -1305,12 +1308,29 @@ def _resend(user, groups, qs, body):
 
     with get_conn() as conn:
         conn.begin()
+        lookup = conn.execute(
+            "SELECT endpoint_id FROM webhook_deliveries WHERE id = ?",
+            (delivery_id,),
+        ).fetchone()
+        if lookup is None:
+            raise WebhookError(404, "not_found", not_found)
+
+        # Lock the endpoint row before the delivery row so lock order matches _update().
+        ep_row = conn.execute(
+            """SELECT enabled
+                 FROM webhook_endpoints
+                WHERE id = ?
+                  FOR SHARE""",
+            (lookup["endpoint_id"],),
+        ).fetchone()
+        if ep_row is None:
+            raise WebhookError(404, "not_found", not_found)
+
         row = conn.execute(
             """SELECT d.id, d.event_id, d.endpoint_id, d.status, d.is_test,
-                      e.type, ep.enabled AS endpoint_enabled
+                      e.type
                  FROM webhook_deliveries d
                  JOIN webhook_events e ON e.id = d.event_id
-                 JOIN webhook_endpoints ep ON ep.id = d.endpoint_id
                 WHERE d.id = ?
                   FOR UPDATE OF d""",
             (delivery_id,),
@@ -1323,7 +1343,7 @@ def _resend(user, groups, qs, body):
                 "test_delivery",
                 t("Send a new test from the endpoint instead."),
             )
-        if not row["endpoint_enabled"]:
+        if not ep_row["enabled"]:
             raise WebhookError(
                 409,
                 "endpoint_off",

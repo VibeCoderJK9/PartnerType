@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta, timezone
 import functools
 import json
+import threading
 import uuid
 
 import pytest
@@ -1035,3 +1036,119 @@ def test_audit_writes_nothing_on_refused_requests(
     assert st == 429
 
     assert audit.log.call_count == 0
+
+
+def test_create_serializes_concurrent_requests_at_endpoint_cap(admin_token, call_api):
+    for i in range(9):
+        _create_endpoint(call_api, admin_token, url=f"https://hooks{i}.example.test/in")
+    assert _endpoint_count() == 9
+
+    holder = get_conn()
+    holder.begin()
+    holder.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended('webhook_endpoints:create', 0))"
+    )
+    raw_secret = webhooks.new_secret()
+    holder.execute(
+        """INSERT INTO webhook_endpoints (
+               url, description, events, secret_ciphertext, secret_fingerprint, enabled
+           )
+           VALUES (?, '', ?, ?, ?, FALSE)""",
+        (
+            "https://hooks9.example.test/in",
+            ["lead.created"],
+            webhooks._cipher().encrypt(raw_secret.encode()).decode(),
+            webhooks._fingerprint(raw_secret),
+        ),
+    )
+
+    outcomes = []
+    errors = []
+
+    def create_eleventh():
+        try:
+            outcomes.append(
+                call_api(
+                    "POST",
+                    WEBHOOKS,
+                    token=admin_token,
+                    body={"url": "https://hooks10.example.test/in", "events": ["lead.created"]},
+                )
+            )
+        except Exception as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=create_eleventh)
+    thread.start()
+    try:
+        thread.join(timeout=0.25)
+        assert thread.is_alive()
+        holder.commit()
+    finally:
+        holder.close()
+        thread.join(timeout=10)
+
+    assert errors == []
+    assert len(outcomes) == 1
+    status, body = outcomes[0]
+    assert status == 409, body
+    assert body["code"] == "too_many_endpoints"
+    assert _endpoint_count() == 10
+
+
+def test_resend_waits_for_endpoint_lock_and_refuses_concurrent_switch_off(
+    admin_token, call_api
+):
+    created = _create_endpoint(call_api, admin_token)
+    ep_id = created["endpoint"]["id"]
+    st, _ = call_api(
+        "PATCH", f"{WEBHOOKS}/{ep_id}", token=admin_token, body={"enabled": True}
+    )
+    assert st == 200
+    delivery_id, _, _ = _seed_delivery(ep_id, status="failed")
+
+    holder = get_conn()
+    holder.begin()
+    holder.execute(
+        "SELECT enabled FROM webhook_endpoints WHERE id = ? FOR UPDATE",
+        (ep_id,),
+    )
+    holder.execute(
+        "UPDATE webhook_endpoints SET enabled = FALSE WHERE id = ?",
+        (ep_id,),
+    )
+
+    outcomes = []
+    errors = []
+
+    def resend_delivery():
+        try:
+            outcomes.append(
+                call_api(
+                    "POST",
+                    f"{WEBHOOKS}/deliveries/{delivery_id}/resend",
+                    token=admin_token,
+                    body={},
+                )
+            )
+        except Exception as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=resend_delivery)
+    thread.start()
+    try:
+        thread.join(timeout=0.25)
+        assert thread.is_alive()
+        holder.commit()
+    finally:
+        holder.close()
+        thread.join(timeout=10)
+
+    assert errors == []
+    assert len(outcomes) == 1
+    status, body = outcomes[0]
+    assert status == 409, body
+    assert body["code"] == "endpoint_off"
+
+    row = [r for r in deliveries() if r["id"] == delivery_id][0]
+    assert row["status"] == "failed"
