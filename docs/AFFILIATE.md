@@ -38,8 +38,9 @@ The programme is **off by default**. Nothing is reachable until an administrator
 
 Currency: one per instance, the `currency` setting of the programme (PLN by default). An order in
 another currency is refused with `422` by the generic webhook. The Stripe endpoint receives every
-sale in the account, so it answers such a session with `200` and stores nothing: `ignored` without
-a referral, `unsupported_currency` (and a line in the server log) with one.
+sale in the account, so it answers such a session with `200` and stores nothing: `ignored` when it
+carries neither a referral nor a discount code, `unsupported_currency` (and a line in the server
+log) when it carries a referral, a promotion code or `metadata.pt_coupon`.
 
 ## The code for the shop's pages
 

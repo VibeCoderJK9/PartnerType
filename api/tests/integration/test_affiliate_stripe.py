@@ -138,6 +138,21 @@ def test_a_referral_sale_in_another_currency_is_acknowledged_and_logged(stripe, 
     assert "affiliate_stripe_unsupported_currency" in caplog.text
 
 
+@pytest.mark.parametrize("carrier", ["promotion", "metadata"])
+def test_a_discount_code_sale_in_another_currency_is_acknowledged_and_logged(
+        stripe, partner_user, caplog, carrier):
+    coupon_for(partner_user, promotion_id=PROMOTION)
+    if carrier == "promotion":
+        session = _session(currency="eur", discounts=_promoted())
+    else:
+        session = _session(currency="eur", metadata={"pt_coupon": "SUMMER10"})
+    response = _send(session)
+    assert response.status_code == 200
+    assert response.get_json() == {"status": "unsupported_currency"}
+    assert conversions() == []
+    assert "affiliate_stripe_unsupported_currency" in caplog.text
+
+
 def test_a_wrong_or_old_stripe_signature_is_refused(stripe):
     assert _send(_session(), secret="whsec_other").status_code == 401
     assert _send(_session(), timestamp=int(time.time()) - 600).status_code == 401

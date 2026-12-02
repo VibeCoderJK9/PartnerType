@@ -1251,9 +1251,11 @@ def _stripe_order(obj, currency, body):
     if str(obj.get("currency") or "").upper() != currency:
         # The account sends every sale, so a refusal here would make Stripe
         # retry and in the end disable the endpoint for the sales that count.
-        # Without a referral it is simply not ours; with one it is lost
-        # commission, worth a line in the log.
-        if not ref:
+        # Without a referral or a discount code it is simply not ours; with
+        # either it is lost commission, worth a line in the log.
+        ours = (bool(ref) or _coupon_text(metadata.get("pt_coupon")) is not None
+                or bool(_stripe_promotion_ids(obj)))
+        if not ours:
             return 200, {"status": "ignored"}
         logger.warning("affiliate_stripe_unsupported_currency currency=%s",
                        re.sub(r"[^A-Za-z]", "", str(obj.get("currency")))[:3])
