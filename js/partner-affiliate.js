@@ -54,14 +54,18 @@
     }).format(date);
   }
 
+  // Badges beside the order id: a renewal, and whether a link or a code
+  // brought the order. Nothing else of the item is read.
   function orderCell(item) {
-    if (!item.is_renewal) return item.order_id;
+    const badges = [];
+    if (item.is_renewal) badges.push(App.t('aff_renewal_badge'));
+    if (item.attribution === 'code') badges.push(App.t('aff_attr_code'));
+    else if (item.attribution === 'link') badges.push(App.t('aff_attr_link'));
+    if (badges.length === 0) return item.order_id;
     const wrap = el('div');
     wrap.style.cssText = 'display:flex;gap:6px;align-items:center;flex-wrap:wrap';
-    wrap.append(
-      el('span', '', item.order_id),
-      el('span', 'badge badge-neutral', App.t('aff_renewal_badge')),
-    );
+    wrap.appendChild(el('span', '', item.order_id));
+    for (const label of badges) wrap.appendChild(el('span', 'badge badge-neutral', label));
     return wrap;
   }
 
@@ -175,6 +179,29 @@
     render();
   }
 
+  // The tiles and the recent orders. The clicks tile belongs to a link, so
+  // a partner without one sees the other tiles only.
+  function results(host, withClicks) {
+    const stats = el('div');
+    stats.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));'
+      + 'gap:12px;margin-top:16px';
+    if (withClicks) stats.appendChild(stat('aff_clicks', String(summary.clicks ?? 0), 'affiliate-clicks'));
+    stats.append(
+      stat('aff_purchases', String(summary.purchases ?? 0), 'affiliate-purchases'),
+      stat('aff_pending_commission', money(summary.pending_commission), 'affiliate-pending'),
+      stat('aff_approved_commission', money(summary.approved_commission), 'affiliate-approved'),
+    );
+    if ((summary.renewals || 0) > 0 || (summary.recurring_months || 0) > 0) {
+      stats.appendChild(stat('aff_renewals', String(summary.renewals ?? 0), 'affiliate-renewals'));
+    }
+    host.appendChild(stats);
+    if (Array.isArray(summary.orders) && summary.orders.length > 0) {
+      const heading = el('div', 'text-xs text-tertiary', App.t('aff_recent_orders'));
+      heading.style.marginTop = '16px';
+      host.append(heading, ordersTable(summary.orders));
+    }
+  }
+
   function render() {
     const card = document.getElementById('affiliate-card');
     const host = document.getElementById('affiliate-card-body');
@@ -195,6 +222,11 @@
       create.id = 'affiliate-create-link';
       create.addEventListener('click', () => createLink(create));
       host.appendChild(create);
+      // Sales that discount codes brought show even without a link.
+      if ((summary.purchases || 0) > 0
+        || (Array.isArray(summary.orders) && summary.orders.length > 0)) {
+        results(host, false);
+      }
       return;
     }
     host.appendChild(el('p', 'text-sm text-secondary', App.t('aff_link_hint')));
@@ -212,25 +244,7 @@
     button.addEventListener('click', () => copy(input.value, input));
     row.append(input, button);
     host.appendChild(row);
-
-    const stats = el('div');
-    stats.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));'
-      + 'gap:12px;margin-top:16px';
-    stats.append(
-      stat('aff_clicks', String(summary.clicks ?? 0), 'affiliate-clicks'),
-      stat('aff_purchases', String(summary.purchases ?? 0), 'affiliate-purchases'),
-      stat('aff_pending_commission', money(summary.pending_commission), 'affiliate-pending'),
-      stat('aff_approved_commission', money(summary.approved_commission), 'affiliate-approved'),
-    );
-    if ((summary.renewals || 0) > 0 || (summary.recurring_months || 0) > 0) {
-      stats.appendChild(stat('aff_renewals', String(summary.renewals ?? 0), 'affiliate-renewals'));
-    }
-    host.appendChild(stats);
-    if (Array.isArray(summary.orders) && summary.orders.length > 0) {
-      const heading = el('div', 'text-xs text-tertiary', App.t('aff_recent_orders'));
-      heading.style.marginTop = '16px';
-      host.append(heading, ordersTable(summary.orders));
-    }
+    results(host, true);
   }
 
   async function load() {

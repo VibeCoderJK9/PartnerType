@@ -306,3 +306,83 @@ describe("my discount codes", () => {
   });
 });
 
+describe("sales without a link and the Link or Code badge", () => {
+  const order = (extra) => ({
+    id: 30, order_id: "ORD-30", status: "pending", amount: "100.00", currency: "PLN",
+    occurred_at: "2026-12-01T10:00:00+00:00", commission: "10.00", is_renewal: false, ...extra,
+  });
+  const noLink = { ...SUMMARY, link: null };
+
+  it("shows purchases, commission and recent orders under the link prompt", async () => {
+    const card = await mount({ ...noLink, clicks: 0, purchases: 2, orders: [order({})] });
+    expect(document.getElementById("affiliate-create-link")).not.toBeNull();
+    expect(document.getElementById("affiliate-purchases").textContent).toBe("2");
+    expect(document.getElementById("affiliate-pending").textContent).toBe(money(35));
+    expect(document.getElementById("affiliate-approved").textContent).toBe(money(140));
+    expect(document.getElementById("affiliate-clicks")).toBeNull();
+    expect(card.textContent).toContain(pl.aff_recent_orders);
+    expect(card.querySelectorAll("tbody tr")).toHaveLength(1);
+  });
+
+  it("shows the orders even when the purchase count is zero", async () => {
+    await mount({ ...noLink, clicks: 0, purchases: 0, orders: [order({})] });
+    expect(document.getElementById("affiliate-purchases")).not.toBeNull();
+    expect(document.querySelector("tbody tr")).not.toBeNull();
+  });
+
+  it("shows only the prompt when the partner has no link and no sales", async () => {
+    const card = await mount({ ...noLink, clicks: 0, purchases: 0, orders: [] });
+    expect(document.getElementById("affiliate-create-link")).not.toBeNull();
+    expect(document.getElementById("affiliate-purchases")).toBeNull();
+    expect(document.getElementById("affiliate-pending")).toBeNull();
+    expect(card.querySelector("table")).toBeNull();
+  });
+
+  it("keeps the clicks tile with a link", async () => {
+    await mount(SUMMARY);
+    expect(document.getElementById("affiliate-clicks").textContent).toBe("12");
+  });
+
+  it("marks each order Link or Code and leaves unmarked orders plain", async () => {
+    const card = await mount({
+      ...SUMMARY,
+      orders: [
+        order({ id: 31, order_id: "ORD-CODE", attribution: "code" }),
+        order({ id: 32, order_id: "ORD-LINK", attribution: "link" }),
+        order({ id: 33, order_id: "ORD-NONE", attribution: null }),
+        order({ id: 34, order_id: "ORD-REN", attribution: "code", is_renewal: true }),
+      ],
+    });
+    const rows = card.querySelectorAll("tbody tr");
+    const badges = (row) => [...row.querySelectorAll("td:first-child .badge")].map((b) => b.textContent);
+    expect(badges(rows[0])).toEqual([pl.aff_attr_code]);
+    expect(badges(rows[1])).toEqual([pl.aff_attr_link]);
+    expect(badges(rows[2])).toEqual([]);
+    expect(rows[2].querySelector("td").textContent).toBe("ORD-NONE");
+    expect(badges(rows[3])).toEqual([pl.aff_renewal_badge, pl.aff_attr_code]);
+    expect(rows[0].querySelector("td .badge").className).toContain("badge-neutral");
+  });
+
+  it("never shows another partner's data or the presented code", async () => {
+    const card = await mount({
+      ...SUMMARY,
+      orders: [order({
+        attribution: "code", coupon_ref: "PRESENTED-X", coupon_code: "OTHER-CODE",
+        link_partner_name: "Rival Partner Ltd", link_partner_id: 77,
+      })],
+    });
+    for (const secret of ["PRESENTED-X", "OTHER-CODE", "Rival Partner Ltd", "77"]) {
+      expect(card.textContent).not.toContain(secret);
+    }
+  });
+
+  it("renders a hostile attribution value as nothing", async () => {
+    const card = await mount({
+      ...SUMMARY,
+      orders: [order({ attribution: "<img src=x onerror=alert(1)>" })],
+    });
+    expect(card.querySelector("img")).toBeNull();
+    expect(card.textContent).not.toContain("onerror");
+  });
+});
+
