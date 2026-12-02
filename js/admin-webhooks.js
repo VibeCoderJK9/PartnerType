@@ -46,6 +46,7 @@
   let maxEndpoints = 10;
   let freshSecret = null;
   let formState = null;
+  let confirming = null;
   let rowNotices = {};
   const busyActions = new Set();
   let historyEndpointId = null;
@@ -357,6 +358,7 @@
   }
 
   function openCreateForm() {
+    confirming = null;
     formState = {
       mode: 'create',
       id: null,
@@ -370,6 +372,80 @@
       saving: false,
     };
     render();
+  }
+
+  function edit(ep) {
+    confirming = null;
+    formState = {
+      mode: 'edit',
+      id: ep.id,
+      url: String(ep.url ?? ''),
+      description: String(ep.description ?? ''),
+      events: new Set(Array.isArray(ep.events) ? ep.events : []),
+      urlError: '',
+      descriptionError: '',
+      eventsError: '',
+      formError: '',
+      saving: false,
+    };
+    render();
+  }
+
+  async function rotate(ep, trigger) {
+    const token = `rotate-${ep.id}`;
+    if (confirming !== token) {
+      confirming = token;
+      render();
+      return;
+    }
+    if (busyActions.has(token)) return;
+    confirming = null;
+    busyActions.add(token);
+    if (trigger) trigger.disabled = true;
+    try {
+      const res = await ApiClient.post(`${LIST_URL}/${encodeURIComponent(ep.id)}/secret`, {});
+      freshSecret = typeof res?.secret === 'string' ? res.secret : null;
+      if (typeof res?.secret_fingerprint === 'string' && res.secret_fingerprint) {
+        updateEndpoint({ ...ep, secret_fingerprint: res.secret_fingerprint });
+      }
+      delete rowNotices[ep.id];
+    } catch (error) {
+      rowNotices[ep.id] = { tone: 'error', text: apiErrorText(error) };
+    } finally {
+      busyActions.delete(token);
+      render();
+    }
+  }
+
+  async function remove(ep, trigger) {
+    const token = `delete-${ep.id}`;
+    if (confirming !== token) {
+      confirming = token;
+      render();
+      return;
+    }
+    if (busyActions.has(token)) return;
+    confirming = null;
+    busyActions.add(token);
+    if (trigger) trigger.disabled = true;
+    try {
+      await ApiClient.delete(`${LIST_URL}/${encodeURIComponent(ep.id)}`);
+      endpoints = endpoints.filter((item) => item.id !== ep.id);
+      if (historyEndpointId === ep.id) {
+        historyEndpointId = null;
+        historyItems = null;
+        historyError = false;
+      }
+      if (formState && formState.id === ep.id) {
+        formState = null;
+      }
+      delete rowNotices[ep.id];
+    } catch (error) {
+      rowNotices[ep.id] = { tone: 'error', text: apiErrorText(error) };
+    } finally {
+      busyActions.delete(token);
+      render();
+    }
   }
 
   function renderSecret(body) {
@@ -418,7 +494,11 @@
     const state = formState;
     const wrap = callout(false);
     wrap.id = 'wh-form';
-    wrap.appendChild(el('div', 'font-medium text-primary', App.t('wh_add')));
+    wrap.appendChild(el(
+      'div',
+      'font-medium text-primary',
+      App.t(state.mode === 'edit' ? 'wh_edit_title' : 'wh_add'),
+    ));
 
     const urlGroup = el('div', 'form-group');
     urlGroup.style.marginTop = '12px';
@@ -522,6 +602,21 @@
       saveBtn.disabled = true;
       cancelBtn.disabled = true;
       try {
+        if (state.mode === 'edit') {
+          const updated = await ApiClient.patch(`${LIST_URL}/${encodeURIComponent(state.id)}`, {
+            url: state.url,
+            events: selectedEvents,
+            description: state.description,
+          });
+          if (updated?.endpoint && typeof updated.endpoint === 'object') {
+            updateEndpoint(updated.endpoint);
+          } else {
+            await refreshList();
+          }
+          formState = null;
+          render();
+          return;
+        }
         const created = await ApiClient.post(LIST_URL, {
           url: state.url,
           events: selectedEvents,
@@ -664,7 +759,35 @@
       historyBtn.disabled = busyActions.has(`history-${ep.id}`);
       historyBtn.addEventListener('click', () => openHistory(ep, historyBtn));
 
-      actions.append(testBtn, toggleBtn, historyBtn);
+      const editBtn = button('btn btn-secondary btn-sm', App.t('wh_edit'), null, 'pencil');
+      editBtn.dataset.action = 'edit';
+      editBtn.addEventListener('click', () => edit(ep));
+
+      const rotateToken = `rotate-${ep.id}`;
+      const askingRotate = confirming === rotateToken;
+      const rotateBtn = button(
+        askingRotate ? 'btn btn-danger btn-sm' : 'btn btn-secondary btn-sm',
+        App.t(askingRotate ? 'wh_rotate_confirm' : 'wh_rotate'),
+        null,
+        'key',
+      );
+      rotateBtn.dataset.action = 'rotate';
+      rotateBtn.disabled = busyActions.has(rotateToken);
+      rotateBtn.addEventListener('click', () => rotate(ep, rotateBtn));
+
+      const deleteToken = `delete-${ep.id}`;
+      const askingDelete = confirming === deleteToken;
+      const deleteBtn = button(
+        askingDelete ? 'btn btn-danger btn-sm' : 'btn btn-secondary btn-sm',
+        App.t(askingDelete ? 'wh_delete_confirm' : 'wh_delete'),
+        null,
+        'trash-2',
+      );
+      deleteBtn.dataset.action = 'delete';
+      deleteBtn.disabled = busyActions.has(deleteToken);
+      deleteBtn.addEventListener('click', () => remove(ep, deleteBtn));
+
+      actions.append(testBtn, toggleBtn, historyBtn, editBtn, rotateBtn, deleteBtn);
       card.appendChild(actions);
 
       const notice = rowNotices[ep.id];
@@ -803,6 +926,7 @@
     endpoints = [];
     freshSecret = null;
     formState = null;
+    confirming = null;
     rowNotices = {};
     busyActions.clear();
     historyEndpointId = null;

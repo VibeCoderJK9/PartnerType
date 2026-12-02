@@ -2065,6 +2065,12 @@
     "wh_status_failed": "Błąd",
     "wh_status_pending": "Oczekuje",
     "wh_resend": "Wyślij ponownie",
-    "wh_resend_queued": "Dostawa została dodana do ponownej wysyłki."
+    "wh_resend_queued": "Dostawa została dodana do ponownej wysyłki.",
+    "wh_edit": "Edytuj",
+    "wh_edit_title": "Edytuj adres",
+    "wh_rotate": "Wymień sekret",
+    "wh_rotate_confirm": "Potwierdź wymianę sekretu",
+    "wh_delete": "Usuń",
+    "wh_delete_confirm": "Potwierdź usunięcie"
   }
 }

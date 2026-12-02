@@ -2027,6 +2027,12 @@
     "wh_status_failed": "Failed",
     "wh_status_pending": "Pending",
     "wh_resend": "Send again",
-    "wh_resend_queued": "Delivery queued to be sent again."
+    "wh_resend_queued": "Delivery queued to be sent again.",
+    "wh_edit": "Edit",
+    "wh_edit_title": "Edit address",
+    "wh_rotate": "Replace secret",
+    "wh_rotate_confirm": "Confirm replace secret",
+    "wh_delete": "Delete",
+    "wh_delete_confirm": "Confirm delete"
   }
 }

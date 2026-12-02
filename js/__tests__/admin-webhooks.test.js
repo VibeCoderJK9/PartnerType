@@ -498,4 +498,196 @@ describe("admin webhooks panel — test, switch on/off, history and resend", () 
 
     expect(host.querySelectorAll('[data-action="resend"]')).toHaveLength(0);
   });
+
+  it("shows empty and failure states for delivery history", async () => {
+    const host = await mount([endpoint({ id: 7, enabled: true })]);
+
+    ApiClient.get.mockResolvedValueOnce({ deliveries: [] });
+    host.querySelector('[data-endpoint-id="7"] [data-action="history"]').click();
+    await flush();
+    expect(host.querySelector(".wh-history").textContent).toContain(pl.wh_history_empty);
+
+    // Close and re-open with a rejected request.
+    host.querySelector('[data-endpoint-id="7"] [data-action="history"]').click();
+    ApiClient.get.mockRejectedValueOnce(new Error("down"));
+    host.querySelector('[data-endpoint-id="7"] [data-action="history"]').click();
+    await flush();
+    expect(host.querySelector(".wh-history").textContent).toContain(pl.wh_history_load_failed);
+  });
+
+  it("falls back to manual selection warning when clipboard write fails", async () => {
+    const rawSecret = "ptwh_fallback_copy_secret_value_123456";
+    const host = await mount([endpoint({ id: 7 })]);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: vi.fn().mockRejectedValue(new Error("denied")) },
+      configurable: true,
+    });
+
+    host.querySelector('[data-endpoint-id="7"] [data-action="rotate"]').click();
+    ApiClient.post.mockResolvedValueOnce({
+      secret: rawSecret,
+      secret_fingerprint: rawSecret.slice(0, 12),
+    });
+    host.querySelector('[data-endpoint-id="7"] [data-action="rotate"]').click();
+    await flush();
+
+    host.querySelector("#wh-secret-copy").click();
+    await flush();
+    expect(showToast).toHaveBeenCalledWith("warning", pl.int_copy_failed, "");
+  });
+});
+
+describe("admin webhooks panel — edit, rotate secret, delete, hostile strings and 403", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it("opens the form filled with the endpoint fields on Edit and saves through PATCH", async () => {
+    const original = endpoint({
+      id: 7,
+      url: "https://hooks.example.com/old",
+      description: "Old receiver",
+      events: ["lead.created", "lead.won"],
+    });
+    const host = await mount([original]);
+
+    host.querySelector('[data-endpoint-id="7"] [data-action="edit"]').click();
+
+    expect(host.querySelector("#wh-url").value).toBe("https://hooks.example.com/old");
+    expect(host.querySelector("#wh-description").value).toBe("Old receiver");
+    expect(host.querySelector('input[name="wh-events"][value="lead.created"]').checked).toBe(true);
+    expect(host.querySelector('input[name="wh-events"][value="lead.won"]').checked).toBe(true);
+    expect(host.querySelector('input[name="wh-events"][value="payout.paid"]').checked).toBe(false);
+
+    fillForm(host, {
+      url: "https://hooks.example.com/new",
+      description: "Updated receiver",
+      events: ["lead.won", "payout.paid"],
+    });
+
+    const updated = endpoint({
+      id: 7,
+      url: "https://hooks.example.com/new",
+      description: "Updated receiver",
+      events: ["lead.won", "payout.paid"],
+    });
+    ApiClient.patch.mockResolvedValueOnce({ endpoint: updated });
+
+    host.querySelector("#wh-save").click();
+    await flush();
+
+    expect(ApiClient.patch).toHaveBeenCalledWith("/api/webhooks/7", {
+      url: "https://hooks.example.com/new",
+      events: ["lead.won", "payout.paid"],
+      description: "Updated receiver",
+    });
+    expect(host.querySelector("#wh-form")).toBeNull();
+    const row = host.querySelector('[data-endpoint-id="7"]');
+    expect(row.textContent).toContain("https://hooks.example.com/new");
+    expect(row.textContent).toContain("Updated receiver");
+    expect(row.textContent).toContain(pl.wh_event_payout_paid);
+  });
+
+  it("requires a second click to replace the signing secret and shows the new secret once until Done", async () => {
+    const newSecret = "ptwh_rotated_secret_value_shown_once_only";
+    const host = await mount([endpoint({ id: 7, secret_fingerprint: "ptwh_oldold1" })]);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const firstClick = host.querySelector('[data-endpoint-id="7"] [data-action="rotate"]');
+    expect(firstClick.textContent).toBe(pl.wh_rotate);
+    firstClick.click();
+    expect(ApiClient.post).not.toHaveBeenCalled();
+
+    const confirmBtn = host.querySelector('[data-endpoint-id="7"] [data-action="rotate"]');
+    expect(confirmBtn.textContent).toBe(pl.wh_rotate_confirm);
+    expect(confirmBtn.className).toContain("btn-danger");
+
+    ApiClient.post.mockResolvedValueOnce({
+      secret: newSecret,
+      secret_fingerprint: newSecret.slice(0, 12),
+    });
+    confirmBtn.click();
+    await flush();
+
+    expect(ApiClient.post).toHaveBeenCalledWith("/api/webhooks/7/secret", {});
+    const secretBox = host.querySelector("#wh-secret-box");
+    expect(secretBox).not.toBeNull();
+    expect(secretBox.querySelector("#wh-secret-value").textContent).toBe(newSecret);
+    expect(host.querySelector('[data-endpoint-id="7"]').textContent)
+      .toContain(newSecret.slice(0, 12));
+
+    secretBox.querySelector("#wh-secret-copy").click();
+    await flush();
+    expect(writeText).toHaveBeenCalledWith(newSecret);
+
+    secretBox.querySelector("#wh-secret-done").click();
+    expect(host.querySelector("#wh-secret-box")).toBeNull();
+    expect(document.body.textContent).not.toContain(newSecret);
+    expect(document.body.innerHTML).not.toContain(newSecret);
+  });
+
+  it("requires a second click to delete an address and removes its row", async () => {
+    const host = await mount([
+      endpoint({ id: 7, url: "https://hooks.example.com/first" }),
+      endpoint({ id: 8, url: "https://hooks.example.com/second" }),
+    ]);
+
+    const firstClick = host.querySelector('[data-endpoint-id="7"] [data-action="delete"]');
+    expect(firstClick.textContent).toBe(pl.wh_delete);
+    firstClick.click();
+    expect(ApiClient.delete).not.toHaveBeenCalled();
+
+    const confirmBtn = host.querySelector('[data-endpoint-id="7"] [data-action="delete"]');
+    expect(confirmBtn.textContent).toBe(pl.wh_delete_confirm);
+    expect(confirmBtn.className).toContain("btn-danger");
+
+    ApiClient.delete.mockResolvedValueOnce({ deleted: true });
+    confirmBtn.click();
+    await flush();
+
+    expect(ApiClient.delete).toHaveBeenCalledWith("/api/webhooks/7");
+    expect(host.querySelector('[data-endpoint-id="7"]')).toBeNull();
+    expect(host.querySelector('[data-endpoint-id="8"]')).not.toBeNull();
+  });
+
+  it("draws hostile HTML strings in address and description as literal text with zero injected elements", async () => {
+    const payload = "<img src=x onerror=alert(1)>";
+    const host = await mount([
+      endpoint({
+        id: 7,
+        url: `https://hooks.example.com/${payload}`,
+        description: payload,
+      }),
+    ]);
+
+    expect(host.textContent).toContain(payload);
+    expect(document.querySelectorAll("#int-webhooks img")).toHaveLength(0);
+    expect(document.querySelectorAll("#int-webhooks script")).toHaveLength(0);
+  });
+
+  it("leaves #int-webhooks empty and makes no other request when GET /api/webhooks rejects with 403", async () => {
+    document.body.innerHTML = '<div id="int-webhooks"></div>';
+    const forbidden = new Error("Forbidden");
+    forbidden.status = 403;
+    ApiClient.get.mockReset().mockRejectedValueOnce(forbidden);
+    ApiClient.post.mockReset();
+    ApiClient.patch.mockReset();
+    ApiClient.delete.mockReset();
+
+    await AdminWebhooks.load();
+
+    const host = document.getElementById("int-webhooks");
+    expect(host.childNodes).toHaveLength(0);
+    expect(host.textContent).toBe("");
+    expect(ApiClient.get).toHaveBeenCalledTimes(1);
+    expect(ApiClient.get).toHaveBeenCalledWith("/api/webhooks");
+    expect(ApiClient.post).not.toHaveBeenCalled();
+    expect(ApiClient.patch).not.toHaveBeenCalled();
+    expect(ApiClient.delete).not.toHaveBeenCalled();
+  });
 });

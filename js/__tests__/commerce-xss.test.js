@@ -159,9 +159,9 @@ describe("commerce entry points", () => {
     expect(orderedScripts("pages/admin/settings.html")).toEqual([
       // js/admin-products.js loads the Products tab's catalogue controller,
       // right after admin-shell.js and before settings.js; js/admin-blocks.js
-      // draws the Blocks tab right after it, and js/admin-integrations.js the
-      // Integrations tab after that.
-      "js/theme-boot.js", "js/icons.js", "js/dropdown.js", "js/datepicker.js", "js/api.js", "js/app.js", "js/utils.js", "js/admin-shell.js", "js/admin-products.js", "js/admin-blocks.js", "js/admin-integrations.js", "js/charts.js", "js/notifications.js", "js/settings.js", "js/agent.js", "js/branding.js",
+      // draws the Blocks tab right after it, js/admin-integrations.js the
+      // Integrations tab, and js/admin-webhooks.js its Webhooks panel.
+      "js/theme-boot.js", "js/icons.js", "js/dropdown.js", "js/datepicker.js", "js/api.js", "js/app.js", "js/utils.js", "js/admin-shell.js", "js/admin-products.js", "js/admin-blocks.js", "js/admin-integrations.js", "js/admin-webhooks.js", "js/charts.js", "js/notifications.js", "js/settings.js", "js/agent.js", "js/branding.js",
     ]);
   });
 });
