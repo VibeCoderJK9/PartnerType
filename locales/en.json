@@ -1944,7 +1944,7 @@
     "aff_code_status_live": "Active",
     "aff_code_status_revoked": "Revoked",
     "aff_code_revoke": "Revoke",
-    "aff_code_revoke_q": "Revoke the discount code {code}? From then on the referral link alone decides new orders that carry it, and the code text stays reserved.",
+    "aff_code_revoke_q": "Revoke the discount code {code}? New orders with this code stop counting for the partner. Renewals of subscriptions started with it keep counting for the partner; deactivating the partner stops them. The code text stays reserved.",
     "aff_code_revoked": "Discount code revoked",
     "aff_code_partner_inactive": "The partner is inactive, so orders with this code go to the sales list for you to assign.",
     "aff_attr_link": "Link",

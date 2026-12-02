@@ -1982,7 +1982,7 @@
     "aff_code_status_live": "Aktywny",
     "aff_code_status_revoked": "Unieważniony",
     "aff_code_revoke": "Unieważnij",
-    "aff_code_revoke_q": "Unieważnić kod rabatowy {code}? Od tej chwili o nowych zamówieniach z tym kodem decyduje tylko link polecający, a tekst kodu pozostaje zarezerwowany.",
+    "aff_code_revoke_q": "Unieważnić kod rabatowy {code}? Nowe zamówienia z tym kodem przestaną liczyć się partnerowi. Odnowienia subskrypcji, które zaczęły się z tym kodem, dalej liczą się partnerowi. Te odnowienia zatrzymasz, dezaktywując partnera. Tekst kodu pozostaje zarezerwowany.",
     "aff_code_revoked": "Unieważniono kod rabatowy",
     "aff_code_partner_inactive": "Partner jest nieaktywny, więc zamówienia z tym kodem trafiają na listę sprzedaży do przypisania.",
     "aff_attr_link": "Link",
