@@ -170,7 +170,8 @@
   function partnerCell(item) {
     const name = item.partner_name || App.t('aff_no_partner');
     if (item.status !== 'live' || item.partner_active !== false) return name;
-    // Orders with this code cannot be approved for an inactive partner.
+    // An inactive partner's code is ignored: a live referral link decides the
+    // order, and an order with only the code waits to be assigned by hand.
     const wrap = el('div');
     wrap.append(
       el('div', '', name),
