@@ -5,11 +5,26 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-Partner discount codes. Database migration `0023_affiliate_coupons` is applied automatically on
-start.
+Partner discount codes and outgoing webhooks. Database migrations `0023_affiliate_coupons` and
+`0024_webhooks` are applied automatically on start; webhooks start once an administrator adds and
+switches on an address.
 
 ### Added
 
+- Outgoing webhooks: administrators configure up to 10 public `https://` receiver addresses in
+  **Settings › Integrations › Webhooks** (off by default, with a signing secret shown once, a
+  synchronous test button, 30-day delivery history and manual resend, all recorded in the audit
+  log). Nine events (`lead.created`, `lead.stage_changed`, `lead.won`, `lead.lost`,
+  `affiliate.conversion_created`, `affiliate.conversion_approved`,
+  `affiliate.conversion_reversed`, `payout.paid`, `partner.activated`) are appended in-transaction
+  to a database outbox with identifiers, stages, amounts and currency only, signed with
+  `PartnerType-Signature: t=...,v1=...` (matching incoming shop webhooks), delivered by a
+  background worker with retries over about 45 hours, and switched off automatically after 10
+  consecutive failures spanning at least 24 hours with an administrator notice and audit entry.
+  Every attempt resolves and checks addresses against public IP ranges only, pins the TLS
+  connection, treats redirects as failures and discards response bodies after 4 KiB. Data lives in
+  `webhook_endpoints`, `webhook_events` and `webhook_deliveries` under forced row-level security.
+  See `docs/WEBHOOKS.md`.
 - Affiliate discount codes: the administrator assigns a discount code from the shop or from Stripe
   to a partner and can revoke it. An order that carries the code goes to that partner, also without
   a click on his link, and the code wins over another partner's link; both are recorded so the

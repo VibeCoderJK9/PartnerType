@@ -42,6 +42,11 @@ See `docs/AGENT-LOCAL-SETUP.md`.
 - The audit log is append-only: no role updates it, and only the instance itself prunes it
   (migration 0020).
 - The external gateway (`/mcp`, `/api/v1`) is read-only. See `docs/MCP.md`.
+- Outgoing webhooks are the one channel that sends data out on its own. Domain functions append
+  events to `webhook_events` inside their own transaction through `api/webhooks.py`; the worker
+  thread delivers them through `api/webhook_http.py`, the only module that opens outbound webhook
+  connections, and it checks every resolved address at every attempt. Events carry identifiers,
+  stages, amounts and currency. See `docs/WEBHOOKS.md`.
 
 ## Row-level security (migration 0016)
 
@@ -78,6 +83,14 @@ context in `api/postgres.py`; with no context, protected tables return nothing (
 - Discount codes live in `affiliate_coupons` (forced row-level security, writes by the administrator
   only, no delete so a code text stays reserved). Both shop doors resolve the partner through one
   resolver in `api/affiliate.py`, where a live discount code wins over the link.
+
+## Outgoing webhooks (migration 0024)
+
+Webhook addresses, queued events and delivery history live in `webhook_endpoints`, `webhook_events`
+and `webhook_deliveries`, all under forced row-level security. Every signed-in role appends events
+to `webhook_events` inside its own transaction (checking subscriptions through `webhooks_wanted`),
+while only the administrator and the instance read events or access endpoints and deliveries.
+Signing secrets are stored encrypted with Fernet derived from the session secret.
 
 ## Language
 
