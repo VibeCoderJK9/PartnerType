@@ -1,6 +1,8 @@
 """The outgoing webhook sender: which addresses it accepts, which it refuses, and how it connects."""
 import socket
 import ssl
+import threading
+import time
 
 import pytest
 
@@ -41,6 +43,10 @@ ACCEPTED_URLS = [
         ("xn--bcher-kva.example", 443, "/x"),
     ),
     (
+        "https://hooks.xn--p1ai/x",
+        ("hooks.xn--p1ai", 443, "/x"),
+    ),
+    (
         "https://hooks.example.com",
         ("hooks.example.com", 443, "/"),
     ),
@@ -57,6 +63,10 @@ REFUSED_URLS = [
     "https://127.0.0.1/x",
     "https://127.1/x",
     "https://0x7f.1/x",
+    "https://0x7f.0x0.0x0.0x1/x",
+    "https://127.0.0.0x1/x",
+    "https://0177.0.0.0x1/x",
+    "https://1.1.1.0x1/x",
     "https://0x7f000001/x",
     "https://2130706433/x",
     "https://[::1]/x",
@@ -388,3 +398,88 @@ def test_the_signature_matches_the_documented_example():
         "v1=c3260e51227ea4f78d6a56b20c5d8c037177d9c154c813978f5944b0cd8e2e67"
     )
     assert affiliate.sign("ptwh_example_secret", body, 1700000000) == expected
+
+
+def test_slow_dns_exceeding_deadline_returns_timeout_without_connecting(mocker):
+    def slow_resolver(host, port, type=0):
+        time.sleep(0.2)
+        return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", port))]
+
+    connect_mock = mocker.patch("api.webhook_http.socket.create_connection")
+    sign_mock = mocker.Mock(return_value="t=1,v1=abc")
+
+    result = send(
+        SECRET_URL,
+        b"{}",
+        {},
+        sign_mock,
+        resolver=slow_resolver,
+        deadline=0.05,
+    )
+
+    assert result == SendResult(False, None, "timeout")
+    assert connect_mock.call_count == 0
+    assert sign_mock.call_count == 0
+
+
+def test_slow_drip_tls_handshake_aborts_within_total_deadline():
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(4)
+    port = listener.getsockname()[1]
+    stop = threading.Event()
+
+    def serve_slow_tls():
+        listener.settimeout(0.2)
+        while not stop.is_set():
+            try:
+                client, _ = listener.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            try:
+                client.settimeout(1.0)
+                client.recv(4096)
+                # Send a TLS 1.2 handshake record header promising 500 bytes,
+                # then trickle 1 byte every 80ms so the per-read idle timeout never fires.
+                client.sendall(b"\x16\x03\x03\x01\xf4")
+                for _ in range(50):
+                    if stop.wait(0.08):
+                        break
+                    client.sendall(b"\x00")
+            except OSError:
+                pass
+            finally:
+                try:
+                    client.close()
+                except OSError:
+                    pass
+
+    thread = threading.Thread(target=serve_slow_tls, daemon=True)
+    thread.start()
+    try:
+        resolver = fake_resolver({"hooks.example.test": ["127.0.0.1"]})
+        started = time.monotonic()
+        result = send(
+            f"https://hooks.example.test:{port}/in",
+            b"{}",
+            {},
+            lambda _body: "t=1,v1=abc",
+            resolver=resolver,
+            policy=lambda ip: ip == "127.0.0.1",
+            deadline=0.5,
+            connect_timeout=0.35,
+        )
+        elapsed = time.monotonic() - started
+    finally:
+        stop.set()
+        try:
+            listener.close()
+        except OSError:
+            pass
+        thread.join(timeout=2.0)
+
+    assert result == SendResult(False, None, "timeout")
+    assert elapsed < 1.5

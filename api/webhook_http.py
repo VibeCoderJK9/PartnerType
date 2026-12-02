@@ -68,7 +68,16 @@ _DENY = tuple(ipaddress.ip_network(n) for n in (
 ))
 
 _LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_TLD = re.compile(r"^(?:[a-z]{2,63}|xn--[a-z0-9]{1,59}(?:-[a-z0-9]+)*)$")
 _BLOCKED_TLDS = ("localhost", "local", "internal", "localdomain", "home", "lan")
+
+
+def _is_ipv4_literal(host):
+    try:
+        socket.inet_aton(host)
+        return True
+    except OSError:
+        return False
 
 
 class SendResult(NamedTuple):
@@ -130,8 +139,8 @@ def parse_webhook_url(value):
     if (
         len(labels) < 2
         or not all(_LABEL.match(label) for label in labels)
-        or labels[-1].isdigit()
-        or not re.search(r"[a-z]", labels[-1])
+        or not _TLD.match(labels[-1])
+        or _is_ipv4_literal(host)
         or labels[-1] in _BLOCKED_TLDS
     ):
         raise ValueError("url")
@@ -142,19 +151,61 @@ def parse_webhook_url(value):
 class PinnedHTTPSConnection(http.client.HTTPSConnection):
     """Connect to a vetted literal IP while keeping TLS SNI and verification on `host`."""
 
-    def __init__(self, host, port, pinned_ip, *, timeout, context):
+    def __init__(
+        self,
+        host,
+        port,
+        pinned_ip,
+        *,
+        timeout,
+        context,
+        state_lock=None,
+        timed_out=None,
+    ):
         super().__init__(host, port, timeout=timeout, context=context)
         self._pinned_ip = pinned_ip
+        self._state_lock = state_lock
+        self._timed_out = timed_out
+
+    def _set_sock(self, sock):
+        if self._state_lock is None:
+            self.sock = sock
+            return
+        with self._state_lock:
+            self.sock = sock
 
     def connect(self):
         sock = socket.create_connection((self._pinned_ip, self.port), self.timeout)
-        self.sock = sock
+        if self._state_lock is not None:
+            with self._state_lock:
+                if self._timed_out is not None and self._timed_out.is_set():
+                    sock.close()
+                    raise TimeoutError("deadline exceeded")
+                self.sock = sock
+        else:
+            if self._timed_out is not None and self._timed_out.is_set():
+                sock.close()
+                raise TimeoutError("deadline exceeded")
+            self.sock = sock
         try:
-            self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+            tls_sock = self._context.wrap_socket(sock, server_hostname=self.host)
         except Exception:
-            self.sock = None
+            self._set_sock(None)
             sock.close()
             raise
+        if self._state_lock is not None:
+            with self._state_lock:
+                if self._timed_out is not None and self._timed_out.is_set():
+                    self.sock = None
+                    tls_sock.close()
+                    raise TimeoutError("deadline exceeded")
+                self.sock = tls_sock
+        else:
+            if self._timed_out is not None and self._timed_out.is_set():
+                self.sock = None
+                tls_sock.close()
+                raise TimeoutError("deadline exceeded")
+            self.sock = tls_sock
 
 
 def send(
@@ -179,6 +230,8 @@ def send(
     except ValueError:
         return SendResult(False, None, "invalid_url")
 
+    end = time.monotonic() + deadline
+
     resolve = resolver or socket.getaddrinfo
     try:
         infos = resolve(host, port, type=socket.SOCK_STREAM)
@@ -196,58 +249,25 @@ def send(
         if ip not in addresses:
             addresses.append(ip)
 
+    remaining = end - time.monotonic()
+    if remaining <= 0:
+        return SendResult(False, None, "timeout")
+
     if context is None:
         tls_context = ssl.create_default_context()
         tls_context.minimum_version = ssl.TLSVersion.TLSv1_2
     else:
         tls_context = context
 
-    end = time.monotonic() + deadline
-    conn = None
-    last_connect_error = "connect"
-
-    for ip in addresses:
-        remaining = end - time.monotonic()
-        if remaining <= 0:
-            return SendResult(False, None, "timeout")
-        candidate = PinnedHTTPSConnection(
-            host,
-            port,
-            ip,
-            timeout=min(connect_timeout, remaining),
-            context=tls_context,
-        )
-        try:
-            candidate.connect()
-        except ssl.SSLError:
-            candidate.close()
-            return SendResult(False, None, "tls")
-        except (socket.timeout, TimeoutError):
-            candidate.close()
-            last_connect_error = "timeout"
-            continue
-        except OSError:
-            candidate.close()
-            last_connect_error = "connect"
-            continue
-        conn = candidate
-        break
-
-    if conn is None:
-        return SendResult(False, None, last_connect_error)
-
-    remaining = end - time.monotonic()
-    if remaining <= 0:
-        conn.close()
-        return SendResult(False, None, "timeout")
-    if conn.sock is not None:
-        conn.sock.settimeout(remaining)
-
     timed_out = threading.Event()
+    state_lock = threading.Lock()
+    active_conn = [None]
 
     def _abort():
-        timed_out.set()
-        sock = conn.sock
+        with state_lock:
+            timed_out.set()
+            current = active_conn[0]
+            sock = current.sock if current is not None else None
         if sock is not None:
             try:
                 sock.shutdown(socket.SHUT_RDWR)
@@ -257,36 +277,93 @@ def send(
     timer = threading.Timer(remaining, _abort)
     timer.daemon = True
     timer.start()
+    conn = None
+    last_connect_error = "connect"
+
     try:
-        req_headers = {
-            "Content-Type": "application/json",
-            "User-Agent": USER_AGENT,
-            "Connection": "close",
-        }
-        if headers:
-            req_headers.update(headers)
-        req_headers["PartnerType-Signature"] = sign(body)
-        conn.request("POST", path_and_query, body=body, headers=req_headers)
-        resp = conn.getresponse()
-        status = resp.status
-        resp.read(RESPONSE_CAP)
-    except (socket.timeout, TimeoutError):
-        return SendResult(False, None, "timeout")
-    except ssl.SSLError:
-        if timed_out.is_set():
+        for ip in addresses:
+            remaining = end - time.monotonic()
+            if remaining <= 0 or timed_out.is_set():
+                return SendResult(False, None, "timeout")
+            candidate = PinnedHTTPSConnection(
+                host,
+                port,
+                ip,
+                timeout=min(connect_timeout, remaining),
+                context=tls_context,
+                state_lock=state_lock,
+                timed_out=timed_out,
+            )
+            with state_lock:
+                if timed_out.is_set():
+                    return SendResult(False, None, "timeout")
+                active_conn[0] = candidate
+            try:
+                candidate.connect()
+            except ssl.SSLError:
+                candidate.close()
+                return SendResult(False, None, "timeout" if timed_out.is_set() else "tls")
+            except (socket.timeout, TimeoutError):
+                candidate.close()
+                if timed_out.is_set():
+                    return SendResult(False, None, "timeout")
+                last_connect_error = "timeout"
+                continue
+            except OSError:
+                candidate.close()
+                if timed_out.is_set():
+                    return SendResult(False, None, "timeout")
+                last_connect_error = "connect"
+                continue
+            conn = candidate
+            break
+
+        if conn is None:
+            if timed_out.is_set():
+                return SendResult(False, None, "timeout")
+            return SendResult(False, None, last_connect_error)
+
+        remaining = end - time.monotonic()
+        if remaining <= 0 or timed_out.is_set():
             return SendResult(False, None, "timeout")
-        return SendResult(False, None, "tls")
-    except http.client.HTTPException:
-        if timed_out.is_set():
+
+        try:
+            with state_lock:
+                sock = conn.sock
+            if sock is not None:
+                sock.settimeout(remaining)
+            req_headers = {
+                "Content-Type": "application/json",
+                "User-Agent": USER_AGENT,
+                "Connection": "close",
+            }
+            if headers:
+                req_headers.update(headers)
+            req_headers["PartnerType-Signature"] = sign(body)
+            conn.request("POST", path_and_query, body=body, headers=req_headers)
+            resp = conn.getresponse()
+            status = resp.status
+            resp.read(RESPONSE_CAP)
+        except (socket.timeout, TimeoutError):
             return SendResult(False, None, "timeout")
-        return SendResult(False, None, "bad_response")
-    except OSError:
-        if timed_out.is_set():
-            return SendResult(False, None, "timeout")
-        return SendResult(False, None, "connect")
+        except ssl.SSLError:
+            if timed_out.is_set():
+                return SendResult(False, None, "timeout")
+            return SendResult(False, None, "tls")
+        except http.client.HTTPException:
+            if timed_out.is_set():
+                return SendResult(False, None, "timeout")
+            return SendResult(False, None, "bad_response")
+        except OSError:
+            if timed_out.is_set():
+                return SendResult(False, None, "timeout")
+            return SendResult(False, None, "connect")
     finally:
         timer.cancel()
-        conn.close()
+        with state_lock:
+            active_conn[0] = None
+        if conn is not None:
+            conn.close()
 
     if timed_out.is_set():
         return SendResult(False, None, "timeout")
