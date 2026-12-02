@@ -171,6 +171,7 @@ from api.gateway.admin_api import (
     handle_admin_usage        as integrations_admin_usage,
 )
 from api.affiliate import handle_route as affiliate_route
+from api.webhooks import handle_route as webhooks_route
 from api.http_security import (
     DEFAULT_ALLOWED_ORIGINS,
     MAX_JSON_BODY_BYTES,
@@ -585,6 +586,10 @@ ROUTES = [
     ("GET",    r"^/api/affiliate/coupons$",                        "is_staff", "affiliate_coupons"),
     ("POST",   r"^/api/affiliate/coupons$",                        "can_pay_commission", "affiliate_coupon_create"),
     ("POST",   r"^/api/affiliate/coupons/(?P<id>\d+)/revoke$",     "can_pay_commission", "affiliate_coupon_revoke"),
+
+    # Outgoing webhooks: the administrator's endpoints, tests and delivery history.
+    ("POST",   r"^/api/webhooks$",                                 "can_manage_integrations", "webhooks_create"),
+    ("POST",   r"^/api/webhooks/(?P<id>\d+)/test$",                "can_manage_integrations", "webhooks_test"),
 ]
 
 
@@ -1034,6 +1039,9 @@ def _dispatch(handler, method: str, path: str):
 
                 elif action.startswith("affiliate_"):
                     status, data = affiliate_route(action, user, groups, qs, body)
+
+                elif action.startswith("webhooks_"):
+                    status, data = webhooks_route(action, user, groups, qs, body)
 
                 else:
                     status, data = 404, {"error": t("Not found")}

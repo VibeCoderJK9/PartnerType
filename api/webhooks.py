@@ -56,6 +56,11 @@ SEND_THREADS = 4
 MAX_PENDING_PER_ENDPOINT = 1000
 DISABLE_AFTER_FAILURES = 10
 DISABLE_AFTER_SECONDS = 24 * 3600
+MAX_ENDPOINTS = 10
+MIN_URL = 12
+MAX_DESCRIPTION = 100
+TEST_RATE_LIMIT = 5
+TEST_RATE_WINDOW = 60
 POLL_SECONDS = 3.0
 SWEEP_EVERY_SECONDS = 3600
 RETENTION_DAYS = 30
@@ -739,3 +744,287 @@ def stop_worker(timeout=2.0):
     with _worker_lock:
         if _worker is thread and (thread is None or not thread.is_alive()):
             _worker = None
+
+
+# ─── ADMIN API ───────────────────────────────────────────────────────────────
+
+class WebhookError(Exception):
+    """A refusal with the HTTP status, a stable code and optional retry delay."""
+
+    def __init__(self, status, code, message, *, retry_after=None):
+        super().__init__(message)
+        self.status = status
+        self.code = code
+        self.message = message
+        self.retry_after = retry_after
+
+
+def _require_admin(user):
+    from api.authz import can_manage_integrations
+    if not can_manage_integrations(user):
+        raise PermissionError(t("Only the administrator manages webhooks."))
+
+
+def _parse_id(raw, *, not_found_message=None):
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        raise WebhookError(404, "not_found", not_found_message or t("Webhook address not found."))
+    if value <= 0:
+        raise WebhookError(404, "not_found", not_found_message or t("Webhook address not found."))
+    return value
+
+
+def _require_body(body, allowed_fields):
+    if not isinstance(body, dict):
+        raise WebhookError(
+            400,
+            "invalid_field",
+            t("Field '{field}' must be an object.", field="body"),
+        )
+    unknown = sorted(set(body) - set(allowed_fields))
+    if unknown:
+        raise WebhookError(
+            400,
+            "invalid_field",
+            t("Unknown fields: {fields}", fields=", ".join(unknown)),
+        )
+    return body
+
+
+def _clean_url(value):
+    message = t(
+        "Enter an https address with a host name, for example https://hooks.example.com/partnertype."
+    )
+    if not isinstance(value, str):
+        raise WebhookError(400, "invalid_url", message)
+    cleaned = value.strip(" ")
+    if len(cleaned) < MIN_URL:
+        raise WebhookError(400, "invalid_url", message)
+    try:
+        webhook_http.parse_webhook_url(cleaned)
+    except ValueError:
+        raise WebhookError(400, "invalid_url", message)
+    return cleaned
+
+
+def _clean_events(value):
+    message = t("Choose one or more events from the list.")
+    if not isinstance(value, list) or not value:
+        raise WebhookError(400, "invalid_events", message)
+    seen = set()
+    cleaned = []
+    for item in value:
+        if not isinstance(item, str) or item not in EVENTS or item in seen:
+            raise WebhookError(400, "invalid_events", message)
+        seen.add(item)
+        cleaned.append(item)
+    return cleaned
+
+
+def _clean_description(value):
+    if value is None:
+        return ""
+    message = t("Enter a short description of up to 100 characters.")
+    if not isinstance(value, str):
+        raise WebhookError(400, "invalid_description", message)
+    if any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in value):
+        raise WebhookError(400, "invalid_description", message)
+    cleaned = value.strip(" ")
+    if len(cleaned) > MAX_DESCRIPTION:
+        raise WebhookError(400, "invalid_description", message)
+    return cleaned
+
+
+def _iso(value):
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return _utc_iso(value)
+    return str(value)
+
+
+def _endpoint_view(row, pending=0):
+    return {
+        "id": row["id"],
+        "url": row["url"],
+        "description": row["description"],
+        "events": list(row["events"]),
+        "enabled": bool(row["enabled"]),
+        "secret_fingerprint": row["secret_fingerprint"],
+        "disabled_reason": row["disabled_reason"],
+        "disabled_at": _iso(row["disabled_at"]),
+        "consecutive_failures": int(row["consecutive_failures"]),
+        "last_success_at": _iso(row["last_success_at"]),
+        "created_at": _iso(row["created_at"]),
+        "pending": int(pending),
+    }
+
+
+def _create(user, groups, qs, body):
+    _require_admin(user)
+    payload = _require_body(body, {"url", "events", "description"})
+    url = _clean_url(payload.get("url"))
+    events = _clean_events(payload.get("events"))
+    description = _clean_description(payload.get("description", ""))
+
+    raw_secret = new_secret()
+    ciphertext = _cipher().encrypt(raw_secret.encode()).decode()
+    fingerprint = _fingerprint(raw_secret)
+
+    with get_conn() as conn:
+        conn.begin()
+        count = conn.execute(
+            "SELECT COUNT(*) AS count FROM webhook_endpoints"
+        ).fetchone()["count"]
+        if count >= MAX_ENDPOINTS:
+            raise WebhookError(
+                409,
+                "too_many_endpoints",
+                t("At most {count} webhook addresses are allowed.", count=MAX_ENDPOINTS),
+            )
+        row = conn.execute(
+            """INSERT INTO webhook_endpoints (
+                   url, description, events, secret_ciphertext,
+                   secret_fingerprint, enabled, created_by
+               )
+               VALUES (?, ?, ?, ?, ?, FALSE, ?)
+               RETURNING id, url, description, events, enabled, secret_fingerprint,
+                         disabled_reason, disabled_at, consecutive_failures,
+                         last_success_at, created_at""",
+            (url, description, events, ciphertext, fingerprint, user.get("id")),
+        ).fetchone()
+    return 201, {"endpoint": _endpoint_view(row, 0), "secret": raw_secret}
+
+
+def _test(user, groups, qs, body):
+    from api import affiliate
+    from api.gateway import limits
+
+    _require_admin(user)
+    endpoint_id = _parse_id(groups["id"])
+
+    with get_conn() as conn:
+        endpoint = conn.execute(
+            "SELECT id, url, secret_ciphertext FROM webhook_endpoints WHERE id = ?",
+            (endpoint_id,),
+        ).fetchone()
+    if endpoint is None:
+        raise WebhookError(404, "not_found", t("Webhook address not found."))
+
+    allowed, retry_after = limits.consume(
+        f"webhooks:test:{endpoint_id}",
+        TEST_RATE_LIMIT,
+        TEST_RATE_WINDOW,
+    )
+    if not allowed:
+        raise WebhookError(
+            429,
+            "rate_limited",
+            t("Too many requests. Try again shortly."),
+            retry_after=retry_after,
+        )
+
+    now = datetime.now(timezone.utc)
+    event_id = "evt_" + uuid.uuid4().hex
+    event_body = json.dumps(
+        {
+            "id": event_id,
+            "type": TEST_EVENT,
+            "api_version": API_VERSION,
+            "created": _utc_iso(now),
+            "data": {"endpoint_id": endpoint_id},
+        },
+        separators=(",", ":"),
+        sort_keys=True,
+    )
+
+    with get_conn() as conn:
+        conn.begin()
+        conn.execute(
+            """INSERT INTO webhook_events (id, type, body, fanned_out_at)
+               VALUES (?, ?, ?, ?)""",
+            (event_id, TEST_EVENT, event_body, now),
+        )
+        delivery_row = conn.execute(
+            """INSERT INTO webhook_deliveries (
+                   event_id, endpoint_id, status, attempts,
+                   next_attempt_at, last_attempt_at, is_test
+               )
+               VALUES (?, ?, 'pending', 1, ?, ?, TRUE)
+               RETURNING id""",
+            (event_id, endpoint_id, now, now),
+        ).fetchone()
+        delivery_id = delivery_row["id"]
+
+    try:
+        raw_secret = _cipher().decrypt(endpoint["secret_ciphertext"].encode()).decode()
+    except InvalidToken:
+        result = webhook_http.SendResult(False, None, "secret_unreadable")
+    else:
+        headers = {
+            "PartnerType-Event-Id": event_id,
+            "PartnerType-Event-Type": TEST_EVENT,
+            "PartnerType-Delivery-Attempt": "1",
+        }
+        try:
+            result = webhook_http.send(
+                endpoint["url"],
+                event_body.encode("utf-8"),
+                headers,
+                lambda raw, s=raw_secret: affiliate.sign(s, raw),
+            )
+        except Exception:
+            result = webhook_http.SendResult(False, None, "connect")
+
+    finished_at = datetime.now(timezone.utc)
+    with get_conn() as conn:
+        conn.begin()
+        if result.ok:
+            conn.execute(
+                """UPDATE webhook_deliveries
+                      SET status = 'delivered',
+                          delivered_at = ?,
+                          last_status = ?,
+                          last_error = NULL
+                    WHERE id = ?""",
+                (finished_at, result.status, delivery_id),
+            )
+        else:
+            conn.execute(
+                """UPDATE webhook_deliveries
+                      SET status = 'failed',
+                          last_status = ?,
+                          last_error = ?
+                    WHERE id = ?""",
+                (result.status, result.error, delivery_id),
+            )
+
+    return 200, {
+        "delivered": bool(result.ok),
+        "status": result.status,
+        "error": result.error,
+        "delivery_id": delivery_id,
+        "event_id": event_id,
+    }
+
+
+_ROUTES = {
+    "webhooks_create": _create,
+    "webhooks_test": _test,
+}
+
+
+def handle_route(action, user, groups, qs, body):
+    """Run one routed webhook action; refusals become their status codes."""
+    try:
+        return _ROUTES[action](user, groups, qs, body)
+    except WebhookError as exc:
+        payload = {"error": exc.message, "code": exc.code}
+        if exc.retry_after is not None:
+            payload["retry_after"] = exc.retry_after
+        return exc.status, payload
+    except PermissionError as exc:
+        return 403, {"error": str(exc)}
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
