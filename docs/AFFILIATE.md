@@ -274,8 +274,8 @@ revokes; managers see the list. Codes can be prepared while the programme is sti
   buyer presented stays visible on the order.
 - The code is checked when the order arrives; an order already stored keeps its partner when the
   code is revoked later.
-- A code text stays reserved after it is revoked. Issue a new code instead of assigning the old
-  text again.
+- A code text stays reserved after it is revoked, and so does its Stripe promotion code id. Issue
+  a new code (and, for Stripe, a new promotion code) instead of assigning the old one again.
 - Renewals of a subscription started with a code stay with that partner after the code is revoked
   and stop when the partner is deactivated.
 - An order that a discount makes free (`"0.00"` and no `subscription_id` on the generic webhook) is
@@ -292,7 +292,7 @@ promotion code id of the session).
 | Request | Who | Notes |
 |---|---|---|
 | `GET /api/affiliate/coupons` | staff | filters `status` (`live` or `revoked`), `partner_id`, `page` (50 per page); live codes first |
-| `POST /api/affiliate/coupons` | administrator | `partner_id`, `code`, optional `stripe_promotion_code_id`; `201` with the code; `409 code_taken` when the text is in use (any letter case, any partner, also revoked); `409 promotion_taken` when the promotion code id is in use |
+| `POST /api/affiliate/coupons` | administrator | `partner_id`, `code`, optional `stripe_promotion_code_id`; `201` with the code; `409 code_taken` when the text is in use (any letter case, any partner, also revoked); `409 promotion_taken` when the promotion code id belongs to any code, also a revoked one (create a new promotion code in Stripe) |
 | `POST /api/affiliate/coupons/<id>/revoke` | administrator | `200`; `409 already_revoked`; a revoked code stays revoked and stays in the list |
 
 ## Approving and paying
