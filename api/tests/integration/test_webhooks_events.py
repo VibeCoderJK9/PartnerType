@@ -1,15 +1,22 @@
 """Outgoing webhooks: the outbox, its database guarantees and the events the domain writes."""
+from datetime import datetime, timedelta, timezone
 import json
 import logging
 import re
+import time
 
 import pytest
 from psycopg import errors
 
-from api import leads, webhooks
+from api import affiliate, lead_fields, leads, payouts, webhooks
+from api.agent_actions import confirm_action
+from api.agent_tools import execute_tool
 from api.db import get_conn
 from api.postgres import IntegrityError, user_context
-from api.tests.integration.affiliate_helpers import login
+from api.tests.integration.affiliate_helpers import (
+    ORDER, client, enable, link_for, login, post_webhook, set_affiliate_settings,
+)
+from api.tests.integration.conftest import lead_payload
 from api.tests.integration.webhook_helpers import endpoint_for, outbox, recording_sender
 
 
@@ -510,4 +517,658 @@ def test_moving_an_accepted_lead_to_a_lose_stage_emits_stage_changed_and_lost(
         "value": "5000.00",
         "currency": "PLN",
         "source": "partner",
+    }
+
+
+def _progress_stages():
+    with get_conn() as conn:
+        rows = conn.execute(
+            """SELECT key FROM lead_stages
+                WHERE kind = 'progress' AND active = 1
+                ORDER BY sort_order ASC, id ASC"""
+        ).fetchall()
+    return [row["key"] for row in rows]
+
+
+def _days_ago(days):
+    return (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+
+
+def _backdate_conversion(conversion_id, days):
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE affiliate_conversions SET received_at = now() - make_interval(days => ?) WHERE id = ?",
+            (days, conversion_id),
+        )
+
+
+def _post_stripe_event(secret, event):
+    body = json.dumps(event).encode("utf-8")
+    header = affiliate.sign(secret, body, int(time.time()))
+    return client().post(
+        "/api/affiliate/stripe",
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "Stripe-Signature": header + ",v0=ignored",
+        },
+    )
+
+
+def _stripe_checkout_session(ref=None, session_id="cs_wh_1", total=24600, tax=4600, currency="pln"):
+    return {
+        "id": f"evt_{session_id}",
+        "type": "checkout.session.completed",
+        "data": {
+            "object": {
+                "id": session_id,
+                "object": "checkout.session",
+                "client_reference_id": ref,
+                "metadata": {},
+                "amount_total": total,
+                "total_details": {"amount_tax": tax},
+                "currency": currency,
+                "payment_intent": f"pi_{session_id}",
+                "payment_status": "paid",
+                "created": int(time.time()) - 60,
+                "customer_details": {"email": "buyer@example.test", "name": "Buyer Example"},
+            }
+        },
+    }
+
+
+def test_assigning_a_lead_emits_lead_created_and_stage_changed(
+    call_api, admin_user, partner_user,
+):
+    endpoint_for(events=webhooks.EVENTS, enabled=True)
+    admin_token = login(call_api, admin_user)
+    first_progress = _stage_key("progress")
+
+    payload = lead_payload(
+        client_name="Klient Przypisany",
+        client_email="klient.przypisany@test.pl",
+        company="Firma Przypisana",
+        nip="5252248481",
+        website="klient-przypisany.pl",
+    )
+    payload.update({
+        "partner_id": partner_user["id"],
+        "schema_revision": lead_fields.schema_version(),
+        "confirm_accept": True,
+        "operation_id": "op-assign-wh-1",
+    })
+    status, body = call_api("POST", "/api/leads/assign", token=admin_token, body=payload)
+    assert status == 201, body
+    lead_id = body["lead"]["id"]
+
+    stored = outbox()
+    assert [e["type"] for e in stored] == ["lead.created", "lead.stage_changed"]
+    created_data = _assert_event(stored[0])
+    assert created_data == {
+        "lead_id": lead_id,
+        "partner_id": partner_user["id"],
+        "stage": first_progress,
+        "registration_status": "accepted",
+        "source": "partner",
+        "value": "10000.00",
+        "currency": "PLN",
+        "product_id": 1,
+    }
+    stage_data = _assert_event(stored[1])
+    assert stage_data == {
+        "lead_id": lead_id,
+        "partner_id": partner_user["id"],
+        "from_stage": None,
+        "to_stage": first_progress,
+        "kind": "progress",
+        "source": "partner",
+    }
+
+    status, replay = call_api("POST", "/api/leads/assign", token=admin_token, body=payload)
+    assert status == 201, replay
+    assert len(outbox()) == 2
+
+
+def test_partner_stage_move_emits_stage_changed_from_partner_context(
+    call_api, admin_user, partner_user, sample_lead,
+):
+    admin_token = login(call_api, admin_user)
+    partner_token = login(call_api, partner_user)
+    progress = _progress_stages()
+    assert len(progress) >= 2
+    first_progress, second_progress = progress[0], progress[1]
+
+    status, body = _accept_lead(call_api, admin_token, sample_lead["id"])
+    assert status == 200, body
+
+    endpoint_for(events=("lead.stage_changed",), enabled=True)
+
+    status, body = call_api(
+        "PATCH",
+        f"/api/leads/{sample_lead['id']}/stage",
+        token=partner_token,
+        body={
+            "target_stage": second_progress,
+            "expected_revision": _lead_revision(sample_lead["id"]),
+            "operation_id": "op-partner-move-1",
+        },
+    )
+    assert status == 200, body
+
+    stored = outbox()
+    assert [e["type"] for e in stored] == ["lead.stage_changed"]
+    assert _assert_event(stored[0]) == {
+        "lead_id": sample_lead["id"],
+        "partner_id": partner_user["id"],
+        "from_stage": first_progress,
+        "to_stage": second_progress,
+        "kind": "progress",
+        "source": "partner",
+    }
+
+
+def test_bulk_accept_emits_stage_changed_per_lead(call_api, admin_user, partner_user):
+    lead_a = leads.create_lead(partner_user, _lead_payload("bulk-a"))
+    lead_b = leads.create_lead(partner_user, _lead_payload("bulk-b"))
+    admin_token = login(call_api, admin_user)
+    first_progress = _stage_key("progress")
+
+    endpoint_for(events=("lead.stage_changed",), enabled=True)
+
+    status, body = call_api(
+        "POST",
+        "/api/leads/bulk",
+        token=admin_token,
+        body={
+            "action": "accept",
+            "items": [
+                {
+                    "id": lead_a["id"],
+                    "expected_revision": _lead_revision(lead_a["id"]),
+                    "operation_id": f"op-bulk-{lead_a['id']}",
+                },
+                {
+                    "id": lead_b["id"],
+                    "expected_revision": _lead_revision(lead_b["id"]),
+                    "operation_id": f"op-bulk-{lead_b['id']}",
+                },
+            ],
+        },
+    )
+    assert status == 200, body
+    assert body["error"] == []
+
+    stored = outbox()
+    assert [e["type"] for e in stored] == ["lead.stage_changed", "lead.stage_changed"]
+    emitted_by_lead = {
+        _assert_event(e)["lead_id"]: _assert_event(e) for e in stored
+    }
+    assert set(emitted_by_lead.keys()) == {lead_a["id"], lead_b["id"]}
+    for lead_id, data in emitted_by_lead.items():
+        assert data == {
+            "lead_id": lead_id,
+            "partner_id": partner_user["id"],
+            "from_stage": None,
+            "to_stage": first_progress,
+            "kind": "progress",
+            "source": "partner",
+        }
+
+
+def test_reopening_a_won_lead_emits_stage_changed_only(
+    call_api, admin_user, sample_lead,
+):
+    admin_token = login(call_api, admin_user)
+    first_progress = _stage_key("progress")
+    first_win = _stage_key("win")
+
+    assert _accept_lead(call_api, admin_token, sample_lead["id"])[0] == 200
+    status, body = call_api(
+        "PATCH",
+        f"/api/leads/{sample_lead['id']}",
+        token=admin_token,
+        body={"status": first_win},
+    )
+    assert status == 200, body
+    status, body = call_api(
+        "POST",
+        f"/api/leads/{sample_lead['id']}/reopen-eligibility",
+        token=admin_token,
+        body={
+            "result": "unpaid",
+            "reason": "Zweryfikowano brak rozliczenia",
+            "confirmed": True,
+            "expected_revision": _lead_revision(sample_lead["id"]),
+            "operation_id": "op-review-reopen-wh",
+        },
+    )
+    assert status == 200, body
+
+    endpoint_for(events=("lead.stage_changed", "lead.won", "lead.lost"), enabled=True)
+
+    status, body = call_api(
+        "POST",
+        f"/api/leads/{sample_lead['id']}/reopen",
+        token=admin_token,
+        body={
+            "target_stage": first_progress,
+            "reason": "Korekta etapu",
+            "confirmed": True,
+            "expected_revision": _lead_revision(sample_lead["id"]),
+            "operation_id": "op-reopen-wh",
+        },
+    )
+    assert status == 200, body
+
+    stored = outbox()
+    assert [e["type"] for e in stored] == ["lead.stage_changed"]
+    assert _assert_event(stored[0]) == {
+        "lead_id": sample_lead["id"],
+        "partner_id": sample_lead["partner_id"],
+        "from_stage": first_win,
+        "to_stage": first_progress,
+        "kind": "progress",
+        "source": "partner",
+    }
+
+
+def test_ai_confirmed_stage_change_emits_stage_changed(
+    call_api, admin_user, sample_lead,
+):
+    admin_token = login(call_api, admin_user)
+    progress = _progress_stages()
+    assert len(progress) >= 2
+    first_progress, second_progress = progress[0], progress[1]
+
+    assert _accept_lead(call_api, admin_token, sample_lead["id"])[0] == 200
+    endpoint_for(events=("lead.stage_changed",), enabled=True)
+
+    prepared = execute_tool(
+        admin_user,
+        "prepare_update_lead_status",
+        {"lead_id": sample_lead["id"], "new_status": second_progress},
+    )
+    assert prepared["action"] is not None
+    assert outbox() == []
+
+    confirm_action(admin_user, prepared["action"]["id"])
+
+    stored = outbox()
+    assert [e["type"] for e in stored] == ["lead.stage_changed"]
+    assert _assert_event(stored[0]) == {
+        "lead_id": sample_lead["id"],
+        "partner_id": sample_lead["partner_id"],
+        "from_stage": first_progress,
+        "to_stage": second_progress,
+        "kind": "progress",
+        "source": "partner",
+    }
+
+
+def test_non_stage_writes_and_replays_emit_no_stage_changed(
+    call_api, admin_user, partner_user,
+):
+    lead_reject = leads.create_lead(partner_user, _lead_payload("reject"))
+    lead_info = leads.create_lead(partner_user, _lead_payload("info"))
+    lead_patch = leads.create_lead(partner_user, _lead_payload("patch"))
+    admin_token = login(call_api, admin_user)
+    progress = _progress_stages()
+    assert len(progress) >= 2
+    second_progress = progress[1]
+
+    assert _accept_lead(call_api, admin_token, lead_patch["id"])[0] == 200
+    endpoint_for(events=("lead.stage_changed", "lead.won", "lead.lost"), enabled=True)
+
+    status, body = call_api(
+        "POST",
+        f"/api/leads/{lead_reject['id']}/registration",
+        token=admin_token,
+        body={
+            "action": "reject",
+            "message": "Brak dopasowania.",
+            "expected_revision": _lead_revision(lead_reject["id"]),
+            "operation_id": "op-reject-wh",
+        },
+    )
+    assert status == 200, body
+
+    status, body = call_api(
+        "POST",
+        f"/api/leads/{lead_info['id']}/registration",
+        token=admin_token,
+        body={
+            "action": "request_info",
+            "message": "Uzupełnij zakres projektu.",
+            "expected_revision": _lead_revision(lead_info["id"]),
+            "operation_id": "op-info-wh",
+        },
+    )
+    assert status == 200, body
+
+    status, body = call_api(
+        "PATCH",
+        f"/api/leads/{lead_patch['id']}",
+        token=admin_token,
+        body={"value": 12500},
+    )
+    assert status == 200, body
+    assert outbox() == []
+
+    rev_before = _lead_revision(lead_patch["id"])
+    move_body = {
+        "status": second_progress,
+        "expected_revision": rev_before,
+        "operation_id": "op-replay-patch-1",
+    }
+    status, body = call_api(
+        "PATCH", f"/api/leads/{lead_patch['id']}", token=admin_token, body=move_body,
+    )
+    assert status == 200, body
+    assert len(outbox()) == 1
+
+    status, replay_body = call_api(
+        "PATCH", f"/api/leads/{lead_patch['id']}", token=admin_token, body=move_body,
+    )
+    assert status == 200, replay_body
+    assert len(outbox()) == 1
+
+
+def test_shop_orders_emit_conversion_created_once_across_webhook_and_stripe(
+    call_api, admin_user, partner_user,
+):
+    secret = enable(admin_user)
+    stripe_secret = "whsec_" + "test" * 7
+    status, body = call_api(
+        "PUT",
+        "/api/affiliate/stripe-secret",
+        token=login(call_api, admin_user),
+        body={"secret": stripe_secret},
+    )
+    assert status == 200, body
+
+    link = link_for(partner_user)
+    endpoint_for(events=("affiliate.conversion_created",), enabled=True)
+
+    attributed_payload = {**ORDER, "order_id": "ORD-ATTR-1", "ref": link["code"]}
+    first_resp = post_webhook(secret, attributed_payload)
+    assert first_resp.status_code == 200
+    first_id = first_resp.get_json()["conversion_id"]
+
+    retry_resp = post_webhook(secret, attributed_payload)
+    assert retry_resp.status_code == 200
+
+    unattributed_resp = post_webhook(secret, {**ORDER, "order_id": "ORD-UNATTR-1"})
+    assert unattributed_resp.status_code == 200
+    unattributed_id = unattributed_resp.get_json()["conversion_id"]
+
+    stripe_event = _stripe_checkout_session(ref=link["code"], session_id="cs_wh_order_1")
+    stripe_resp = _post_stripe_event(stripe_secret, stripe_event)
+    assert stripe_resp.status_code == 200
+    stripe_id = stripe_resp.get_json()["conversion_id"]
+    assert _post_stripe_event(stripe_secret, stripe_event).status_code == 200
+
+    stored = outbox()
+    assert [e["type"] for e in stored] == [
+        "affiliate.conversion_created",
+        "affiliate.conversion_created",
+        "affiliate.conversion_created",
+    ]
+    assert _assert_event(stored[0]) == {
+        "conversion_id": first_id,
+        "status": "pending",
+        "partner_id": partner_user["id"],
+        "amount": "1000.00",
+        "currency": "PLN",
+        "is_renewal": False,
+        "source": "webhook",
+        "attribution": "link",
+        "order_id": "ORD-ATTR-1",
+    }
+    assert _assert_event(stored[1]) == {
+        "conversion_id": unattributed_id,
+        "status": "unattributed",
+        "partner_id": None,
+        "amount": "1000.00",
+        "currency": "PLN",
+        "is_renewal": False,
+        "source": "webhook",
+        "attribution": None,
+        "order_id": "ORD-UNATTR-1",
+    }
+    assert _assert_event(stored[2]) == {
+        "conversion_id": stripe_id,
+        "status": "pending",
+        "partner_id": partner_user["id"],
+        "amount": "200.00",
+        "currency": "PLN",
+        "is_renewal": False,
+        "source": "stripe",
+        "attribution": "link",
+        "order_id": "cs_wh_order_1",
+    }
+
+
+def test_approving_and_auto_approving_orders_emit_lead_events_and_conversion_approved(
+    call_api, admin_user, partner_user,
+):
+    secret = enable(admin_user)
+    set_affiliate_settings(auto_approve="1", auto_approve_days="14")
+    link = link_for(partner_user)
+    first_win = _stage_key("win")
+
+    manual_id = post_webhook(
+        secret, {**ORDER, "order_id": "ORD-MAN-1", "ref": link["code"]},
+    ).get_json()["conversion_id"]
+    auto_id = post_webhook(
+        secret,
+        {**ORDER, "order_id": "ORD-AUTO-1", "ref": link["code"], "occurred_at": _days_ago(20)},
+    ).get_json()["conversion_id"]
+    _backdate_conversion(auto_id, 20)
+
+    endpoint_for(events=webhooks.EVENTS, enabled=True)
+
+    status, body = call_api(
+        "POST",
+        "/api/affiliate/conversions/approve",
+        token=login(call_api, admin_user),
+        body={"ids": [manual_id]},
+    )
+    assert status == 200, body
+    manual_lead_id = body["results"][0]["lead_id"]
+
+    after_manual = outbox()
+    assert [e["type"] for e in after_manual] == [
+        "lead.created",
+        "lead.stage_changed",
+        "lead.won",
+        "affiliate.conversion_approved",
+    ]
+    assert _assert_event(after_manual[0]) == {
+        "lead_id": manual_lead_id,
+        "partner_id": partner_user["id"],
+        "stage": first_win,
+        "registration_status": "accepted",
+        "source": "affiliate",
+        "value": "1000.00",
+        "currency": "PLN",
+        "product_id": None,
+    }
+    assert _assert_event(after_manual[1]) == {
+        "lead_id": manual_lead_id,
+        "partner_id": partner_user["id"],
+        "from_stage": None,
+        "to_stage": first_win,
+        "kind": "win",
+        "source": "affiliate",
+    }
+    won_data = _assert_event(after_manual[2])
+    assert won_data["lead_id"] == manual_lead_id
+    assert won_data["partner_id"] == partner_user["id"]
+    assert won_data["stage"] == first_win
+    assert won_data["value"] == "1000.00"
+    assert _MONEY_RE.match(won_data["commission"])
+    assert won_data["currency"] == "PLN"
+    assert won_data["source"] == "affiliate"
+
+    approved_data = _assert_event(after_manual[3])
+    assert approved_data == {
+        "conversion_id": manual_id,
+        "partner_id": partner_user["id"],
+        "lead_id": manual_lead_id,
+        "amount": "1000.00",
+        "currency": "PLN",
+        "commission": won_data["commission"],
+        "is_renewal": False,
+        "order_id": "ORD-MAN-1",
+        "automatic": False,
+    }
+
+    assert affiliate.auto_approve() == 1
+    after_auto = outbox()[4:]
+    assert [e["type"] for e in after_auto] == [
+        "lead.created",
+        "lead.stage_changed",
+        "lead.won",
+        "affiliate.conversion_approved",
+    ]
+    auto_approved = _assert_event(after_auto[3])
+    assert auto_approved["conversion_id"] == auto_id
+    assert auto_approved["automatic"] is True
+    assert auto_approved["order_id"] == "ORD-AUTO-1"
+    assert _MONEY_RE.match(auto_approved["commission"])
+
+
+def test_reversing_a_refunded_order_emits_stage_changed_lost_and_conversion_reversed(
+    call_api, admin_user, partner_user,
+):
+    secret = enable(admin_user)
+    link = link_for(partner_user)
+    first_win = _stage_key("win")
+    first_lose = _stage_key("lose")
+
+    conv_id = post_webhook(
+        secret, {**ORDER, "order_id": "ORD-REV-1", "ref": link["code"]},
+    ).get_json()["conversion_id"]
+    [approved] = affiliate.approve(admin_user, [conv_id])
+    prior_commission = str(affiliate.money(approved["commission"]))
+    refund_resp = post_webhook(
+        secret, {"event": "order.refunded", "order_id": "ORD-REV-1"},
+    )
+    assert refund_resp.status_code == 200
+    assert refund_resp.get_json()["status"] == "refund_after_approval"
+
+    endpoint_for(events=webhooks.EVENTS, enabled=True)
+
+    status, body = call_api(
+        "POST",
+        f"/api/affiliate/conversions/{conv_id}/reverse",
+        token=login(call_api, admin_user),
+        body={},
+    )
+    assert status == 200, body
+
+    stored = outbox()
+    assert [e["type"] for e in stored] == [
+        "lead.stage_changed",
+        "lead.lost",
+        "affiliate.conversion_reversed",
+    ]
+    assert _assert_event(stored[0]) == {
+        "lead_id": approved["lead_id"],
+        "partner_id": partner_user["id"],
+        "from_stage": first_win,
+        "to_stage": first_lose,
+        "kind": "lose",
+        "source": "affiliate",
+    }
+    assert _assert_event(stored[1]) == {
+        "lead_id": approved["lead_id"],
+        "partner_id": partner_user["id"],
+        "stage": first_lose,
+        "value": "1000.00",
+        "currency": "PLN",
+        "source": "affiliate",
+    }
+    assert _assert_event(stored[2]) == {
+        "conversion_id": conv_id,
+        "partner_id": partner_user["id"],
+        "lead_id": approved["lead_id"],
+        "amount": "1000.00",
+        "currency": "PLN",
+        "commission": prior_commission,
+        "order_id": "ORD-REV-1",
+    }
+
+
+def test_order_id_with_at_sign_is_nulled_in_conversion_created_and_conversion_approved(
+    admin_user, partner_user,
+):
+    secret = enable(admin_user)
+    link = link_for(partner_user)
+    endpoint_for(
+        events=(
+            "affiliate.conversion_created",
+            "affiliate.conversion_approved",
+            "affiliate.conversion_reversed",
+        ),
+        enabled=True,
+    )
+
+    conv_id = post_webhook(
+        secret, {**ORDER, "order_id": "buyer@example.test", "ref": link["code"]},
+    ).get_json()["conversion_id"]
+    affiliate.approve(admin_user, [conv_id])
+    post_webhook(secret, {"event": "order.refunded", "order_id": "buyer@example.test"})
+    affiliate.reverse(admin_user, conv_id)
+
+    stored = outbox()
+    assert [e["type"] for e in stored] == [
+        "affiliate.conversion_created",
+        "affiliate.conversion_approved",
+        "affiliate.conversion_reversed",
+    ]
+    for event_row in stored:
+        data = _assert_event(event_row)
+        assert data["order_id"] is None
+        assert "buyer@example.test" not in event_row["body"]
+
+
+def test_recording_a_payout_emits_payout_paid(call_api, admin_user, partner_user):
+    secret = enable(admin_user)
+    link = link_for(partner_user)
+    conv_id = post_webhook(
+        secret, {**ORDER, "order_id": "ORD-PAY-1", "ref": link["code"]},
+    ).get_json()["conversion_id"]
+    [approved] = affiliate.approve(admin_user, [conv_id])
+    expected_amount = str(affiliate.money(approved["commission"]))
+    with get_conn() as conn:
+        won_at = conn.execute(
+            "SELECT won_at FROM leads WHERE id = ?", (approved["lead_id"],),
+        ).fetchone()["won_at"]
+    period_key = payouts.month_key(won_at)
+
+    endpoint_for(events=webhooks.EVENTS, enabled=True)
+
+    status, body = call_api(
+        "POST",
+        "/api/payouts",
+        token=login(call_api, admin_user),
+        body={
+            "partner_id": partner_user["id"],
+            "period_type": "month",
+            "period_key": period_key,
+        },
+    )
+    assert status == 201, body
+
+    stored = outbox()
+    assert [e["type"] for e in stored] == ["payout.paid"]
+    assert _assert_event(stored[0]) == {
+        "payout_id": body["payout"]["id"],
+        "partner_id": partner_user["id"],
+        "period_type": "month",
+        "period_key": period_key,
+        "amount": expected_amount,
+        "currency": "PLN",
+        "lead_count": 1,
     }

@@ -1141,6 +1141,8 @@ def create_assigned_lead(user: dict, data: dict):
             _record_lead_event(conn, new_id, user["id"], "registration.accept", {
                 "from": None, "to": "accepted", "assigned": True,
             })
+            webhooks.on_lead_created(conn, new_id)
+            webhooks.on_lead_stage(conn, new_id, None)
             result = _read_lead_for_result(conn, new_id)
             conn.execute(
                 """INSERT INTO lead_workflow_operations
@@ -1246,6 +1248,8 @@ def create_affiliate_lead(conn, *, partner_id, order_id, value, actor_id):
         _record_lead_event(conn, lead_id, actor_id, "affiliate.approve", {
             "order_id": order_id, "stage": stage["key"], "commission": commission,
         })
+    webhooks.on_lead_created(conn, lead_id)
+    webhooks.on_lead_stage(conn, lead_id, None)
     return lead_id, commission
 
 
@@ -1282,6 +1286,7 @@ def reverse_affiliate_lead(conn, lead_id, actor_id):
     _record_lead_event(conn, lead_id, actor_id, "affiliate.reverse", {
         "from": row["status"], "to": stage["key"], "prior_commission": row["commission"],
     })
+    webhooks.on_lead_stage(conn, lead_id, row["status"])
     return row["partner_id"], row["commission"]
 
 

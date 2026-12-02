@@ -105,6 +105,12 @@ def _instance_currency(conn):
     return (value or "PLN").strip().upper()
 
 
+def _safe_order_id(value):
+    if value is None or "@" in str(value):
+        return None
+    return value
+
+
 # ─── OUTBOX ──────────────────────────────────────────────────────────────────
 
 def emit(conn, event_types, build):
@@ -235,6 +241,121 @@ def on_lead_stage(conn, lead_id, from_stage):
         return events
 
     emit(conn, ("lead.stage_changed", "lead.won", "lead.lost"), _build)
+
+
+def on_conversion_created(conn, conversion_id):
+    """Append affiliate.conversion_created inside the caller's transaction."""
+    def _build(c):
+        row = c.execute(
+            """SELECT id, status, partner_id, amount, currency, is_renewal,
+                      source, attribution, order_id
+                 FROM affiliate_conversions
+                WHERE id = ?""",
+            (conversion_id,),
+        ).fetchone()
+        if row is None:
+            return []
+        return [(
+            "affiliate.conversion_created",
+            {
+                "conversion_id": row["id"],
+                "status": row["status"],
+                "partner_id": row["partner_id"],
+                "amount": _money(row["amount"]),
+                "currency": row["currency"],
+                "is_renewal": bool(row["is_renewal"]),
+                "source": row["source"],
+                "attribution": row["attribution"],
+                "order_id": _safe_order_id(row["order_id"]),
+            },
+        )]
+
+    emit(conn, ("affiliate.conversion_created",), _build)
+
+
+def on_conversion_approved(conn, conversion_id, automatic):
+    """Append affiliate.conversion_approved inside the caller's transaction."""
+    def _build(c):
+        row = c.execute(
+            """SELECT c.id, c.partner_id, c.lead_id, c.amount, c.currency,
+                      c.is_renewal, c.order_id, l.commission
+                 FROM affiliate_conversions c
+                 LEFT JOIN leads l ON l.id = c.lead_id
+                WHERE c.id = ?""",
+            (conversion_id,),
+        ).fetchone()
+        if row is None:
+            return []
+        return [(
+            "affiliate.conversion_approved",
+            {
+                "conversion_id": row["id"],
+                "partner_id": row["partner_id"],
+                "lead_id": row["lead_id"],
+                "amount": _money(row["amount"]),
+                "currency": row["currency"],
+                "commission": _money(row["commission"]),
+                "is_renewal": bool(row["is_renewal"]),
+                "order_id": _safe_order_id(row["order_id"]),
+                "automatic": bool(automatic),
+            },
+        )]
+
+    emit(conn, ("affiliate.conversion_approved",), _build)
+
+
+def on_conversion_reversed(conn, conversion_id, commission):
+    """Append affiliate.conversion_reversed inside the caller's transaction."""
+    def _build(c):
+        row = c.execute(
+            """SELECT id, partner_id, lead_id, amount, currency, order_id
+                 FROM affiliate_conversions
+                WHERE id = ?""",
+            (conversion_id,),
+        ).fetchone()
+        if row is None:
+            return []
+        return [(
+            "affiliate.conversion_reversed",
+            {
+                "conversion_id": row["id"],
+                "partner_id": row["partner_id"],
+                "lead_id": row["lead_id"],
+                "amount": _money(row["amount"]),
+                "currency": row["currency"],
+                "commission": _money(commission),
+                "order_id": _safe_order_id(row["order_id"]),
+            },
+        )]
+
+    emit(conn, ("affiliate.conversion_reversed",), _build)
+
+
+def on_payout_paid(conn, payout_id):
+    """Append payout.paid inside the caller's transaction."""
+    def _build(c):
+        row = c.execute(
+            """SELECT id, partner_id, period_type, period_key, amount, lead_count
+                 FROM commission_payouts
+                WHERE id = ?""",
+            (payout_id,),
+        ).fetchone()
+        if row is None:
+            return []
+        return [(
+            "payout.paid",
+            {
+                "payout_id": row["id"],
+                "partner_id": row["partner_id"],
+                "period_type": row["period_type"],
+                "period_key": row["period_key"],
+                "amount": _money(row["amount"]),
+                "currency": _instance_currency(c),
+                "lead_count": row["lead_count"],
+            },
+        )]
+
+    emit(conn, ("payout.paid",), _build)
 
 
 # ─── DELIVERY LOOP ───────────────────────────────────────────────────────────

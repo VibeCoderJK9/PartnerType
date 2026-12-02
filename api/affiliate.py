@@ -36,6 +36,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from cryptography.fernet import Fernet, InvalidToken
 
 from api import audit
+from api import webhooks
 from api.config import secret as config_secret
 from api.db import get_conn
 from api.i18n import N_, t
@@ -942,6 +943,7 @@ def record_order(event, body_sha256, source="webhook", payment_ref=None, other_r
              body_sha256, payment_ref, refunded, refunded_at, sub_row_id, is_renewal,
              external_sub, attribution, coupon_id, coupon_ref, link_partner_id),
         ).fetchone()
+        webhooks.on_conversion_created(conn, row["id"])
         conn.commit()
         return 200, _conversion_result(row)
     except Exception:
@@ -1609,6 +1611,7 @@ def _approve(conn, ids, actor_id, automatic=False):
                 WHERE id = ?""",
             (lead_id, actor_id, conversion_id),
         )
+        webhooks.on_conversion_approved(conn, conversion_id, automatic)
         results.append({"id": conversion_id, "result": "approved", "lead_id": lead_id,
                         "commission": commission, "partner_id": row["partner_id"],
                         "order_id": row["order_id"]})
@@ -1891,6 +1894,7 @@ def reverse(user, conversion_id):
                   SET status = 'reversed', decided_at = now(), decided_by = ?
                 WHERE id = ?""",
             (user["id"], conversion_id))
+        webhooks.on_conversion_reversed(conn, conversion_id, commission)
         conn.commit()
     except Exception:
         conn.rollback()
