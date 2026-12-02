@@ -101,6 +101,10 @@ STRIPE_REFUND_EVENT = "charge.refunded"
 STRIPE_ZERO_DECIMAL = frozenset(
     "BIF CLP DJF GNF JPY KMF KRW MGA PYG RWF UGX VND VUV XAF XOF XPF".split())
 _STRIPE_SECRET_RE = re.compile(r"^whsec_[A-Za-z0-9+/=_-]{8,200}$")
+# A Stripe promotion code id, the same shape the coupon table accepts.
+_PROMO_RE = re.compile(r"^promo_[A-Za-z0-9_]{1,122}$")
+# Most discount entries read from one Checkout session.
+MAX_STRIPE_DISCOUNTS = 10
 
 ORDER_PAID = "order.paid"
 ORDER_REFUNDED = "order.refunded"
@@ -108,6 +112,7 @@ PING = "ping"
 EVENTS = (ORDER_PAID, ORDER_REFUNDED, PING)
 _EVENT_FIELDS = {
     "event", "order_id", "amount", "currency", "ref", "occurred_at", "subscription_id",
+    "coupon",
 }
 
 _ORDER_ID_RE = re.compile(r"^[\x21-\x7e]{1,128}$")
@@ -560,12 +565,17 @@ def parse_event(body, currency, now=None):
                        max=MAX_ORDER_ID)
     else:
         sub_id = None
+    # Junk is dropped, not refused: a 400 would make the shop retry a paid
+    # order for good and lose its link commission too. A value that is not
+    # text (a number, list, object or bool) is junk as well.
+    coupon = _coupon_text(body.get("coupon"))
     return {
         "event": event,
         "order_id": order_id,
         "amount": amount,
         "currency": currency,
         "ref": ref,
+        "coupon": coupon,
         "subscription_id": sub_id,
         "occurred_at": _parse_time(body.get("occurred_at"), now),
     }
@@ -598,6 +608,76 @@ def _attribution(conn, ref):
     if partner is None or not partner["active"] or partner["role"] != "partner":
         return None, None, None
     return row["partner_id"], row["link_id"], row["click_id"]
+
+
+def _coupon_text(value):
+    """The discount code text a buyer typed, trimmed, or None.
+
+    A code typed by a buyer may be anything. Text outside the allowed
+    characters can never match an issued code and is dropped so it is never
+    stored (an e-mail typed into the code box contains "@" and ".").
+    """
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    return text if _REF_RE.fullmatch(text) else None
+
+
+def _coupon_attribution(conn, coupon, promotion_ids):
+    """(coupon_id, partner_id, matched_value) of a live discount code, or Nones.
+
+    Stripe promotion code ids are tried first, then the code text, which the
+    case-insensitive column matches in any letter case. A revoked code, a code
+    without a partner and a code of an inactive partner count as no code, just
+    as a revoked link does.
+    """
+    candidates = [
+        ("SELECT id, partner_id FROM affiliate_coupons "
+         "WHERE stripe_promotion_code_id = ? AND revoked_at IS NULL", promotion_id)
+        for promotion_id in promotion_ids
+    ]
+    if coupon:
+        candidates.append((
+            "SELECT id, partner_id FROM affiliate_coupons "
+            "WHERE code = ? AND revoked_at IS NULL", coupon))
+    for sql, value in candidates:
+        row = conn.execute(sql, (value,)).fetchone()
+        if (row is not None and row["partner_id"] is not None
+                and _partner_is_active(conn, row["partner_id"])):
+            return row["id"], row["partner_id"], value
+    return None, None, None
+
+
+def _resolve_attribution(conn, event):
+    """Who gets an order: a live discount code first, a live link second.
+
+    Returns a dict with partner_id, link_id, click_id, attribution, coupon_id,
+    coupon_ref and link_partner_id. When the code and the link belong to
+    different partners the code's partner gets the order; the link's ids stay
+    empty so per-link numbers never count an order that went elsewhere, and
+    link_partner_id records whose link it was. A dead code lets a live link
+    decide. The presented code text is always kept.
+    """
+    coupon = event.get("coupon")
+    promotion_ids = event.get("promotion_ids") or ()
+    coupon_id, coupon_partner, matched = _coupon_attribution(conn, coupon, promotion_ids)
+    link_partner, link_id, click_id = _attribution(conn, event.get("ref"))
+    result = {
+        "partner_id": None, "link_id": None, "click_id": None, "attribution": None,
+        "coupon_id": None,
+        "coupon_ref": matched or coupon or (promotion_ids[0] if promotion_ids else None),
+        "link_partner_id": None,
+    }
+    if coupon_partner is not None:
+        result.update(partner_id=coupon_partner, attribution="code", coupon_id=coupon_id)
+        if link_partner == coupon_partner:
+            result.update(link_id=link_id, click_id=click_id)
+        elif link_partner is not None:
+            result["link_partner_id"] = link_partner
+    elif link_partner is not None:
+        result.update(
+            partner_id=link_partner, link_id=link_id, click_id=click_id, attribution="link")
+    return result
 
 
 def _conversion_result(row):
@@ -677,22 +757,30 @@ def _add_months(moment, months):
 
 def _find_subscription(conn, source, external_id):
     return conn.execute(
-        """SELECT id, source, subscription_id, partner_id, link_id, click_id, started_at
+        """SELECT id, source, subscription_id, partner_id, link_id, click_id, started_at,
+                  attribution, coupon_id
              FROM affiliate_subscriptions
             WHERE source = ? AND subscription_id = ?""",
         (source, external_id),
     ).fetchone()
 
 
-def _ensure_subscription(conn, source, external_id, partner_id, link_id, click_id, started_at):
-    """Record a subscription once and return its row id."""
+def _ensure_subscription(conn, source, external_id, partner_id, link_id, click_id, started_at,
+                         attribution=None, coupon_id=None):
+    """Record a subscription once and return its row id.
+
+    `attribution` and `coupon_id` say how the first order found its partner;
+    a subscription assigned by hand leaves both empty.
+    """
     row = conn.execute(
         """INSERT INTO affiliate_subscriptions
-                  (source, subscription_id, partner_id, link_id, click_id, started_at)
-           VALUES (?, ?, ?, ?, ?, ?)
+                  (source, subscription_id, partner_id, link_id, click_id, started_at,
+                   attribution, coupon_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (source, subscription_id) DO NOTHING
            RETURNING id""",
-        (source, external_id, partner_id, link_id, click_id, started_at),
+        (source, external_id, partner_id, link_id, click_id, started_at,
+         attribution, coupon_id),
     ).fetchone()
     if row is not None:
         return row["id"]
@@ -778,6 +866,7 @@ def record_order(event, body_sha256, source="webhook", payment_ref=None, other_r
                 return 200, _conversion_result(by_payment)
         sub_row_id = None
         is_renewal = False
+        attribution = coupon_id = coupon_ref = link_partner_id = None
         if external_sub is not None:
             sub = _find_subscription(conn, source, external_sub)
             if sub is not None:
@@ -804,16 +893,22 @@ def record_order(event, body_sha256, source="webhook", payment_ref=None, other_r
                     conn.rollback()
                     return 200, {"status": "ignored"}
                 partner_id, link_id, click_id = sub["partner_id"], sub["link_id"], sub["click_id"]
+                attribution, coupon_id = sub["attribution"], sub["coupon_id"]
                 sub_row_id = sub["id"]
             elif require_subscription:
                 conn.rollback()
                 return 200, {"status": "ignored"}
             else:
-                partner_id, link_id, click_id = _attribution(conn, event["ref"])
+                resolved = _resolve_attribution(conn, event)
+                partner_id, link_id, click_id = (
+                    resolved["partner_id"], resolved["link_id"], resolved["click_id"])
+                attribution, coupon_id = resolved["attribution"], resolved["coupon_id"]
+                coupon_ref, link_partner_id = resolved["coupon_ref"], resolved["link_partner_id"]
                 if partner_id is not None:
                     sub_row_id = _ensure_subscription(
                         conn, source, external_sub, partner_id, link_id, click_id,
                         event["occurred_at"],
+                        attribution=resolved["attribution"], coupon_id=resolved["coupon_id"],
                     )
                     if event["amount"] == 0:
                         conn.commit()
@@ -822,7 +917,11 @@ def record_order(event, body_sha256, source="webhook", payment_ref=None, other_r
                     conn.rollback()
                     return 200, {"status": "ignored"}
         else:
-            partner_id, link_id, click_id = _attribution(conn, event["ref"])
+            resolved = _resolve_attribution(conn, event)
+            partner_id, link_id, click_id = (
+                resolved["partner_id"], resolved["link_id"], resolved["click_id"])
+            attribution, coupon_id = resolved["attribution"], resolved["coupon_id"]
+            coupon_ref, link_partner_id = resolved["coupon_ref"], resolved["link_partner_id"]
         status = "pending" if partner_id else "unattributed"
         refunded, refunded_at = _take_held_refund(
             conn, source, [event["order_id"]] if source == "webhook" else payment_refs,
@@ -834,13 +933,14 @@ def record_order(event, body_sha256, source="webhook", payment_ref=None, other_r
                       (order_id, source, status, amount, currency, occurred_at, ref,
                        partner_id, link_id, click_id, body_sha256, payment_ref,
                        refunded_amount, refunded_at, subscription_id, is_renewal,
-                       external_subscription_id)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       external_subscription_id, attribution, coupon_id, coupon_ref,
+                       link_partner_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                RETURNING id, status""",
             (event["order_id"], source, status, event["amount"], event["currency"],
              event["occurred_at"], event["ref"], partner_id, link_id, click_id,
              body_sha256, payment_ref, refunded, refunded_at, sub_row_id, is_renewal,
-             external_sub),
+             external_sub, attribution, coupon_id, coupon_ref, link_partner_id),
         ).fetchone()
         conn.commit()
         return 200, _conversion_result(row)
@@ -1112,6 +1212,31 @@ def _stripe_timestamp(raw, now):
     return max(occurred, now - timedelta(days=MAX_ORDER_AGE_DAYS))
 
 
+def _stripe_promotion_ids(obj):
+    """Promotion code ids on a Checkout session, in order and without repeats.
+
+    A Checkout session lists the promotion codes used by id only (API version
+    2025-01-27.acacia and newer), so no Stripe call is needed. Anything of the
+    wrong shape is skipped. The coupon behind a promotion code is ignored: one
+    coupon can sit behind many promotion codes, each given to a different
+    partner.
+    """
+    discounts = obj.get("discounts")
+    if not isinstance(discounts, list):
+        return ()
+    found = []
+    for entry in discounts[:MAX_STRIPE_DISCOUNTS]:
+        if not isinstance(entry, dict):
+            continue
+        promotion = entry.get("promotion_code")
+        if isinstance(promotion, dict):
+            promotion = promotion.get("id")
+        if (isinstance(promotion, str) and _PROMO_RE.fullmatch(promotion)
+                and promotion not in found):
+            found.append(promotion)
+    return tuple(found)
+
+
 def _stripe_order(obj, currency, body):
     """A paid Checkout session (or free-trial subscription checkout); an unpaid
     session waits for its async event."""
@@ -1126,9 +1251,11 @@ def _stripe_order(obj, currency, body):
     if str(obj.get("currency") or "").upper() != currency:
         # The account sends every sale, so a refusal here would make Stripe
         # retry and in the end disable the endpoint for the sales that count.
-        # Without a referral it is simply not ours; with one it is lost
-        # commission, worth a line in the log.
-        if not ref:
+        # Without a referral or a discount code it is simply not ours; with
+        # either it is lost commission, worth a line in the log.
+        ours = (bool(ref) or _coupon_text(metadata.get("pt_coupon")) is not None
+                or bool(_stripe_promotion_ids(obj)))
+        if not ours:
             return 200, {"status": "ignored"}
         logger.warning("affiliate_stripe_unsupported_currency currency=%s",
                        re.sub(r"[^A-Za-z]", "", str(obj.get("currency")))[:3])
@@ -1153,6 +1280,8 @@ def _stripe_order(obj, currency, body):
         "amount": net,
         "currency": currency,
         "ref": ref if isinstance(ref, str) and _REF_RE.fullmatch(ref) else None,
+        "coupon": _coupon_text(metadata.get("pt_coupon")),
+        "promotion_ids": _stripe_promotion_ids(obj),
         "occurred_at": _stripe_timestamp(obj.get("created"), now),
     }
     # A subscription session has no payment intent of its own; its first
@@ -1851,6 +1980,11 @@ def my_summary(user):
                 WHERE c.partner_id = ?
                   AND c.status IN ('pending', 'approved', 'refund_after_approval')""",
             (user["id"],)).fetchall()
+        # RLS already limits a partner to his own rows; the WHERE is belt and braces.
+        coupons = conn.execute(
+            """SELECT id, code, created_at FROM affiliate_coupons
+                WHERE partner_id = ? AND revoked_at IS NULL ORDER BY id""",
+            (user["id"],)).fetchall()
     finally:
         conn.close()
     pending = [row for row in rows if row["status"] == "pending"]
@@ -1868,6 +2002,8 @@ def my_summary(user):
     return {
         "enabled": settings[KEY_ENABLED] == "1",
         "link": link,
+        "coupons": [{"id": c["id"], "code": str(c["code"]),
+                     "created_at": _iso(c["created_at"])} for c in coupons],
         "clicks": clicks,
         "purchases": len(rows) - renewals,
         "renewals": renewals,
@@ -1931,9 +2067,13 @@ def list_conversions(user, filters):
                        u.name AS partner_name, u.email AS partner_email,
                        (u.active = 1 AND u.role = 'partner') AS partner_active,
                        c.lead_id, c.decided_at,
+                       c.attribution, c.coupon_id, c.coupon_ref,
+                       k.code AS coupon_code, lp.name AS link_partner_name,
                        l.commission, l.commission_paid_at
                   FROM affiliate_conversions c
                   LEFT JOIN users u ON u.id = c.partner_id
+                  LEFT JOIN affiliate_coupons k ON k.id = c.coupon_id
+                  LEFT JOIN users lp ON lp.id = c.link_partner_id
                   LEFT JOIN leads l ON l.id = c.lead_id
                   {clause}
                  ORDER BY c.received_at DESC, c.id DESC
@@ -1987,6 +2127,184 @@ def list_conversions(user, filters):
     }
 
 
+# ─── DISCOUNT CODES ──────────────────────────────────────────────────────────
+
+_COUPON_CODE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{2,39}$")
+_COUPON_FIELDS = {"partner_id", "code", "stripe_promotion_code_id"}
+
+
+def _require_coupon_admin(user):
+    from api.authz import can_pay_commission
+    if not can_pay_commission(user):
+        raise PermissionError(t("Only the administrator assigns and revokes discount codes."))
+
+
+def _coupon_view(row):
+    view = {
+        "id": row["id"],
+        "code": str(row["code"]),
+        "partner_id": row["partner_id"],
+        "stripe_promotion_code_id": row["stripe_promotion_code_id"],
+        "created_at": _iso(row["created_at"]),
+        "revoked_at": _iso(row["revoked_at"]),
+        "status": "revoked" if row["revoked_at"] is not None else "live",
+    }
+    keys = row.keys() if hasattr(row, "keys") else row
+    if "partner_name" in keys:
+        view["partner_name"] = row["partner_name"]
+    if "partner_active" in keys:
+        view["partner_active"] = bool(row["partner_active"])
+    return view
+
+
+def create_coupon(user, data):
+    """Give a partner a discount code. Only the administrator does this; the
+    code text stays reserved for good, also after it is revoked."""
+    _require_coupon_admin(user)
+    if not isinstance(data, dict):
+        data = {}
+    unknown = sorted(set(data) - _COUPON_FIELDS)
+    if unknown:
+        raise ValueError(t("Unknown field: {field}.", field=str(unknown[0])[:40]))
+    partner_id = data.get("partner_id")
+    if isinstance(partner_id, bool) or not isinstance(partner_id, int) or partner_id <= 0:
+        raise ValueError(t("Choose an active partner."))
+    code = data.get("code")
+    code = code.strip() if isinstance(code, str) else None
+    if code is None or not _COUPON_CODE_RE.match(code):
+        raise ValueError(t("A discount code has 3 to 40 letters, digits, dashes or "
+                           "underscores and starts with a letter or a digit."))
+    promotion_id = data.get("stripe_promotion_code_id")
+    if promotion_id is None or (isinstance(promotion_id, str) and not promotion_id.strip()):
+        promotion_id = None
+    else:
+        promotion_id = promotion_id.strip() if isinstance(promotion_id, str) else None
+        if promotion_id is None or not _PROMO_RE.match(promotion_id):
+            raise ValueError(t("A Stripe promotion code id starts with promo_ followed by "
+                               "letters, digits or underscores."))
+    conn = get_conn()
+    try:
+        conn.begin()
+        partner = conn.execute(
+            "SELECT id, active, role FROM users WHERE id = ?", (partner_id,)).fetchone()
+        if partner is None or not partner["active"] or partner["role"] != "partner":
+            raise ValueError(t("Choose an active partner."))
+        try:
+            row = conn.execute(
+                """INSERT INTO affiliate_coupons
+                          (code, partner_id, stripe_promotion_code_id, created_by)
+                   VALUES (?, ?, ?, ?)
+                RETURNING id, code, partner_id, stripe_promotion_code_id,
+                          created_at, revoked_at""",
+                (code, partner_id, promotion_id, user["id"])).fetchone()
+        except IntegrityError as exc:
+            conn.rollback()
+            constraint = getattr(exc.diag, "constraint_name", None)
+            if constraint == "affiliate_coupons_code_key":
+                raise AffiliateError(
+                    409, "code_taken",
+                    t("This discount code is taken. A code stays reserved after it is "
+                      "revoked, so choose another text."))
+            if constraint == "affiliate_coupons_promo_idx":
+                raise AffiliateError(
+                    409, "promotion_taken",
+                    t("This Stripe promotion code id already belongs to another "
+                      "discount code."))
+            raise
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    audit.log(user, "affiliate.coupon_create", "affiliate_coupon", row["id"],
+              f"{code} → {partner_id}")
+    return _coupon_view(row)
+
+
+def list_coupons(user, filters):
+    """Discount codes for the producer's staff: live ones first, newest first."""
+    from api.authz import is_staff
+    if not is_staff(user):
+        raise PermissionError(t("Access denied."))
+    status = filters.get("status")
+    if status is not None and status not in ("live", "revoked"):
+        raise ValueError(t("Unknown discount code status."))
+    partner_id = filters.get("partner_id")
+    if partner_id is not None:
+        partner_id = _positive_int(partner_id)
+        if partner_id is None:
+            raise ValueError(t("Invalid partner."))
+    page = filters.get("page") or "1"
+    page = int(page) if str(page).isdigit() and 0 < int(page) <= 10000 else 1
+    where, params = [], []
+    if status == "live":
+        where.append("k.revoked_at IS NULL")
+    elif status == "revoked":
+        where.append("k.revoked_at IS NOT NULL")
+    if partner_id:
+        where.append("k.partner_id = ?")
+        params.append(partner_id)
+    clause = ("WHERE " + " AND ".join(where)) if where else ""
+    conn = get_conn()
+    try:
+        total = conn.execute(
+            f"SELECT count(*) AS n FROM affiliate_coupons k {clause}", params
+        ).fetchone()["n"]
+        rows = conn.execute(
+            f"""SELECT k.id, k.code, k.partner_id, k.stripe_promotion_code_id,
+                       k.created_at, k.revoked_at, u.name AS partner_name,
+                       (u.active = 1 AND u.role = 'partner') AS partner_active
+                  FROM affiliate_coupons k
+                  LEFT JOIN users u ON u.id = k.partner_id
+                  {clause}
+                 ORDER BY (k.revoked_at IS NULL) DESC, k.id DESC
+                 LIMIT ? OFFSET ?""",
+            params + [PAGE_SIZE, (page - 1) * PAGE_SIZE],
+        ).fetchall()
+    finally:
+        conn.close()
+    return {
+        "items": [_coupon_view(row) for row in rows],
+        "page": page,
+        "per_page": PAGE_SIZE,
+        "total": total,
+    }
+
+
+def revoke_coupon(user, coupon_id):
+    """Stop a discount code for good. There is no way back and no delete: the
+    text stays reserved, so a new code is issued instead."""
+    _require_coupon_admin(user)
+    coupon_id = _positive_int(coupon_id)
+    if coupon_id is None:
+        raise ValueError(t("Invalid discount code."))
+    conn = get_conn()
+    try:
+        conn.begin()
+        row = conn.execute(
+            """UPDATE affiliate_coupons SET revoked_at = now(), revoked_by = ?
+                WHERE id = ? AND revoked_at IS NULL
+            RETURNING id, code, revoked_at""",
+            (user["id"], coupon_id)).fetchone()
+        if row is None:
+            exists = conn.execute(
+                "SELECT 1 FROM affiliate_coupons WHERE id = ?", (coupon_id,)).fetchone()
+            if exists is None:
+                raise AffiliateError(404, "not_found", t("Discount code not found."))
+            raise AffiliateError(409, "already_revoked",
+                                 t("This discount code is already revoked."))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    audit.log(user, "affiliate.coupon_revoke", "affiliate_coupon", coupon_id, str(row["code"]))
+    return {"id": row["id"], "code": str(row["code"]), "status": "revoked",
+            "revoked_at": _iso(row["revoked_at"])}
+
+
 def _route_my_link(user, groups, qs, body):
     ensure_link(user)
     return 200, my_summary(user)
@@ -2015,7 +2333,7 @@ def read_orders(user, status=None, limit=20):
     try:
         rows = conn.execute(
             f"""SELECT c.id, c.order_id, c.status, c.amount, c.refunded_amount, c.currency,
-                       c.occurred_at, c.is_renewal, l.commission
+                       c.occurred_at, c.is_renewal, c.attribution, l.commission
                   FROM affiliate_conversions c
                   LEFT JOIN leads l ON l.id = c.lead_id
                   {where}
@@ -2034,6 +2352,7 @@ def read_orders(user, status=None, limit=20):
             "occurred_at": _iso(row["occurred_at"]),
             "commission": None if commission is None else f"{money(commission):.2f}",
             "is_renewal": bool(row["is_renewal"]),
+            "attribution": row["attribution"],
         })
     return items
 
@@ -2066,6 +2385,18 @@ def _route_reverse(user, groups, qs, body):
     return 200, reverse(user, groups["id"])
 
 
+def _route_coupons(user, groups, qs, body):
+    return 200, list_coupons(user, _first(qs))
+
+
+def _route_coupon_create(user, groups, qs, body):
+    return 201, create_coupon(user, body)
+
+
+def _route_coupon_revoke(user, groups, qs, body):
+    return 200, revoke_coupon(user, groups["id"])
+
+
 def _route_settings(user, groups, qs, body):
     return 200, settings_view(user)
 
@@ -2095,6 +2426,9 @@ _ROUTES = {
     "affiliate_reject": _route_reject,
     "affiliate_assign": _route_assign,
     "affiliate_reverse": _route_reverse,
+    "affiliate_coupons": _route_coupons,
+    "affiliate_coupon_create": _route_coupon_create,
+    "affiliate_coupon_revoke": _route_coupon_revoke,
 }
 
 

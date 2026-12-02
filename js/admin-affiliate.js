@@ -192,14 +192,35 @@
     return Boolean(item.is_renewal && data && data.recurring_months === 0);
   }
 
+  /**
+   * The order id with how the order came to the partner: a Link or Code badge,
+   * the code that decided it, a presented code that did not count and, when a
+   * code won, the partner whose link lost.
+   */
   function orderCell(item) {
-    if (!item.is_renewal) return item.order_id;
+    const badges = [];
+    if (item.is_renewal) badges.push(el('span', 'badge badge-neutral', App.t('aff_renewal_badge')));
+    if (item.attribution === 'link') {
+      badges.push(el('span', 'badge badge-neutral', App.t('aff_attr_link')));
+    } else if (item.attribution === 'code') {
+      badges.push(el('span', 'badge badge-neutral', App.t('aff_attr_code')));
+    }
+    const lines = [];
+    const codeDecided = item.attribution === 'code' && Boolean(item.coupon_code);
+    if (codeDecided) lines.push(App.t('aff_code_used', { code: item.coupon_code }));
+    else if (item.coupon_ref) lines.push(App.t('aff_code_given', { code: item.coupon_ref }));
+    if (item.link_partner_name) {
+      lines.push(App.t('aff_link_overridden', { partner: item.link_partner_name }));
+    }
+    if (!badges.length && !lines.length) return item.order_id;
     const wrap = el('div');
     wrap.style.cssText = 'display:flex;gap:6px;align-items:center;flex-wrap:wrap';
-    wrap.append(
-      el('span', '', item.order_id),
-      el('span', 'badge badge-neutral', App.t('aff_renewal_badge')),
-    );
+    wrap.append(el('span', '', item.order_id), ...badges);
+    for (const line of lines) {
+      const note = el('div', 'text-xs text-tertiary', line);
+      note.style.flexBasis = '100%';
+      wrap.appendChild(note);
+    }
     return wrap;
   }
 

@@ -95,7 +95,7 @@
       <div class="page-header">
         <div>
           <h1 data-i18n="aff_title" class="page-heading">Affiliate programme</h1>
-          <p data-i18n="aff_page_sub" class="page-subheading">Orders from partners' referral links and the programme's settings</p>
+          <p data-i18n="aff_page_sub" class="page-subheading">Orders from partners' referral links and discount codes, and the programme's settings</p>
         </div>
       </div>
 
@@ -106,10 +106,14 @@
             <div data-i18n="aff_sales_title" class="panel-title">Sales from referrals</div>
           </div>
           <div class="panel-body">
-            <div class="form-hint" style="margin:0 0 16px" data-i18n="aff_sales_intro">Orders the shop reported from partners' links. Approving one records it as the partner's won lead, so it reaches payouts.</div>
+            <div class="form-hint" style="margin:0 0 16px" data-i18n="aff_sales_intro">Orders the shop reported from partners' links and discount codes. Approving one records it as the partner's won lead, so it reaches payouts.</div>
             <div id="affiliate-sales"></div>
           </div>
         </div>
+
+        <!-- Discount codes assigned to partners, drawn by js/admin-affiliate-codes.js;
+             staff read, the administrator assigns and revokes. -->
+        <div id="affiliate-codes"></div>
 
         <!-- The programme's settings, drawn by js/admin-affiliate-settings.js
              for the administrator only; empty for anyone the API refuses. -->
@@ -130,6 +134,7 @@
 <script src="../../js/admin-shell.js"></script>
 <script src="../../js/notifications.js"></script>
 <script src="../../js/admin-affiliate.js"></script>
+<script src="../../js/admin-affiliate-codes.js"></script>
 <script src="../../js/admin-affiliate-settings.js"></script>
 <script src="../../js/agent.js"></script>
 <script src="../../js/branding.js"></script>

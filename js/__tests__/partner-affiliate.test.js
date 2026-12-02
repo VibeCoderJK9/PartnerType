@@ -26,7 +26,8 @@ const SUMMARY = {
 
 async function mount(summary) {
   document.body.innerHTML = '<p id="affiliate-off" hidden></p>'
-    + '<div id="affiliate-card" hidden><div id="affiliate-card-body"></div></div>';
+    + '<div id="affiliate-card" hidden><div id="affiliate-card-body"></div></div>'
+    + '<div id="affiliate-codes-card" hidden><div id="affiliate-codes-body"></div></div>';
   ApiClient.get.mockReset();
   if (summary instanceof Error) ApiClient.get.mockRejectedValue(summary);
   else ApiClient.get.mockResolvedValue(structuredClone(summary));
@@ -224,3 +225,164 @@ describe("my referral link", () => {
     expect(card.querySelectorAll("tbody tr")).toHaveLength(2);
   });
 });
+
+describe("my discount codes", () => {
+  const CODE = { id: 4, code: "SUMMER10", created_at: "2026-12-02T10:00:00+00:00" };
+  const codesCard = () => document.getElementById("affiliate-codes-card");
+
+  it("lists each live code in a read-only field with a copy button", async () => {
+    await mount({ ...SUMMARY, coupons: [CODE, { ...CODE, id: 9, code: "WINTER-20" }] });
+    expect(codesCard().hidden).toBe(false);
+    expect(codesCard().textContent).toContain(pl.aff_codes_hint);
+    const input = document.getElementById("affiliate-code-4");
+    expect(input.value).toBe("SUMMER10");
+    expect(input.readOnly).toBe(true);
+    expect(input.getAttribute("aria-label")).toBe(pl.aff_my_codes);
+    expect(document.getElementById("affiliate-code-copy-4").textContent).toBe(pl.int_copy);
+    expect(document.getElementById("affiliate-code-9").value).toBe("WINTER-20");
+  });
+
+  it("copies the code and confirms with its own message", async () => {
+    await mount({ ...SUMMARY, coupons: [CODE] });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(window.navigator, "clipboard", { value: { writeText }, configurable: true });
+    document.getElementById("affiliate-code-copy-4").click();
+    await flush();
+    expect(writeText).toHaveBeenCalledWith("SUMMER10");
+    expect(showToast).toHaveBeenCalledWith("success", pl.aff_code_copied, "");
+  });
+
+  it("keeps the link copy message for the link button", async () => {
+    await mount({ ...SUMMARY, coupons: [CODE] });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(window.navigator, "clipboard", { value: { writeText }, configurable: true });
+    document.getElementById("affiliate-copy").click();
+    await flush();
+    expect(writeText).toHaveBeenCalledWith(SUMMARY.link.url);
+    expect(showToast).toHaveBeenCalledWith("success", pl.aff_link_copied, "");
+  });
+
+  it("selects the code for a manual copy without a clipboard", async () => {
+    await mount({ ...SUMMARY, coupons: [CODE] });
+    Object.defineProperty(window.navigator, "clipboard", { value: undefined, configurable: true });
+    document.getElementById("affiliate-code-copy-4").click();
+    await flush();
+    expect(showToast).toHaveBeenCalledWith("warning", pl.int_copy_failed, "");
+  });
+
+  it("draws the link prompt and the codes together when there is no link", async () => {
+    await mount({ ...SUMMARY, link: null, clicks: 0, purchases: 0, coupons: [CODE] });
+    expect(document.getElementById("affiliate-card").textContent).toContain(pl.aff_no_link_yet);
+    expect(document.getElementById("affiliate-create-link")).not.toBeNull();
+    expect(codesCard().hidden).toBe(false);
+    expect(document.getElementById("affiliate-code-4").value).toBe("SUMMER10");
+  });
+
+  it("stays hidden without live codes", async () => {
+    await mount({ ...SUMMARY, coupons: [] });
+    expect(codesCard().hidden).toBe(true);
+    await mount(SUMMARY);
+    expect(codesCard().hidden).toBe(true);
+    expect(document.getElementById("affiliate-codes-body").children).toHaveLength(0);
+  });
+
+  it("stays hidden while the programme is off", async () => {
+    await mount({ ...SUMMARY, enabled: false, coupons: [CODE] });
+    expect(codesCard().hidden).toBe(true);
+    expect(document.getElementById("affiliate-code-4")).toBeNull();
+  });
+
+  it("stays hidden when the summary cannot be read", async () => {
+    await mount(new Error("offline"));
+    expect(codesCard().hidden).toBe(true);
+  });
+
+  it("renders a hostile code strictly as the field value", async () => {
+    const hostile = "<img src=x onerror=alert(1)>";
+    await mount({ ...SUMMARY, coupons: [{ ...CODE, code: hostile }] });
+    expect(document.getElementById("affiliate-code-4").value).toBe(hostile);
+    expect(codesCard().querySelector("img, script")).toBeNull();
+    expect(codesCard().textContent).not.toContain(hostile);
+  });
+});
+
+describe("sales without a link and the Link or Code badge", () => {
+  const order = (extra) => ({
+    id: 30, order_id: "ORD-30", status: "pending", amount: "100.00", currency: "PLN",
+    occurred_at: "2026-12-01T10:00:00+00:00", commission: "10.00", is_renewal: false, ...extra,
+  });
+  const noLink = { ...SUMMARY, link: null };
+
+  it("shows purchases, commission and recent orders under the link prompt", async () => {
+    const card = await mount({ ...noLink, clicks: 0, purchases: 2, orders: [order({})] });
+    expect(document.getElementById("affiliate-create-link")).not.toBeNull();
+    expect(document.getElementById("affiliate-purchases").textContent).toBe("2");
+    expect(document.getElementById("affiliate-pending").textContent).toBe(money(35));
+    expect(document.getElementById("affiliate-approved").textContent).toBe(money(140));
+    expect(document.getElementById("affiliate-clicks")).toBeNull();
+    expect(card.textContent).toContain(pl.aff_recent_orders);
+    expect(card.querySelectorAll("tbody tr")).toHaveLength(1);
+  });
+
+  it("shows the orders even when the purchase count is zero", async () => {
+    await mount({ ...noLink, clicks: 0, purchases: 0, orders: [order({})] });
+    expect(document.getElementById("affiliate-purchases")).not.toBeNull();
+    expect(document.querySelector("tbody tr")).not.toBeNull();
+  });
+
+  it("shows only the prompt when the partner has no link and no sales", async () => {
+    const card = await mount({ ...noLink, clicks: 0, purchases: 0, orders: [] });
+    expect(document.getElementById("affiliate-create-link")).not.toBeNull();
+    expect(document.getElementById("affiliate-purchases")).toBeNull();
+    expect(document.getElementById("affiliate-pending")).toBeNull();
+    expect(card.querySelector("table")).toBeNull();
+  });
+
+  it("keeps the clicks tile with a link", async () => {
+    await mount(SUMMARY);
+    expect(document.getElementById("affiliate-clicks").textContent).toBe("12");
+  });
+
+  it("marks each order Link or Code and leaves unmarked orders plain", async () => {
+    const card = await mount({
+      ...SUMMARY,
+      orders: [
+        order({ id: 31, order_id: "ORD-CODE", attribution: "code" }),
+        order({ id: 32, order_id: "ORD-LINK", attribution: "link" }),
+        order({ id: 33, order_id: "ORD-NONE", attribution: null }),
+        order({ id: 34, order_id: "ORD-REN", attribution: "code", is_renewal: true }),
+      ],
+    });
+    const rows = card.querySelectorAll("tbody tr");
+    const badges = (row) => [...row.querySelectorAll("td:first-child .badge")].map((b) => b.textContent);
+    expect(badges(rows[0])).toEqual([pl.aff_attr_code]);
+    expect(badges(rows[1])).toEqual([pl.aff_attr_link]);
+    expect(badges(rows[2])).toEqual([]);
+    expect(rows[2].querySelector("td").textContent).toBe("ORD-NONE");
+    expect(badges(rows[3])).toEqual([pl.aff_renewal_badge, pl.aff_attr_code]);
+    expect(rows[0].querySelector("td .badge").className).toContain("badge-neutral");
+  });
+
+  it("never shows another partner's data or the presented code", async () => {
+    const card = await mount({
+      ...SUMMARY,
+      orders: [order({
+        attribution: "code", coupon_ref: "PRESENTED-X", coupon_code: "OTHER-CODE",
+        link_partner_name: "Rival Partner Ltd", link_partner_id: 77,
+      })],
+    });
+    for (const secret of ["PRESENTED-X", "OTHER-CODE", "Rival Partner Ltd", "77"]) {
+      expect(card.textContent).not.toContain(secret);
+    }
+  });
+
+  it("renders a hostile attribution value as nothing", async () => {
+    const card = await mount({
+      ...SUMMARY,
+      orders: [order({ attribution: "<img src=x onerror=alert(1)>" })],
+    });
+    expect(card.querySelector("img")).toBeNull();
+    expect(card.textContent).not.toContain("onerror");
+  });
+});
+

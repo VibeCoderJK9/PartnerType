@@ -100,6 +100,7 @@ def export_person(email: str, actor=None):
             "audit_entries": [],
             "login_attempts": [],
             "affiliate_links": [],
+            "affiliate_coupons": [],
             "affiliate_clicks": [],
             "affiliate_subscriptions": [],
             "affiliate_orders": [],
@@ -130,6 +131,10 @@ def export_person(email: str, actor=None):
             document["affiliate_links"] = [dict(r) for r in conn.execute(
                 "SELECT id, code, created_at, revoked_at FROM affiliate_links "
                 "WHERE partner_id = ? ORDER BY id", (account["id"],)).fetchall()]
+            document["affiliate_coupons"] = [dict(r) for r in conn.execute(
+                "SELECT id, code, stripe_promotion_code_id, created_at, revoked_at "
+                "FROM affiliate_coupons WHERE partner_id = ? ORDER BY id",
+                (account["id"],)).fetchall()]
             document["affiliate_clicks"] = [dict(r) for r in conn.execute(
                 "SELECT click_id, link_id, created_at FROM affiliate_clicks "
                 "WHERE partner_id = ? ORDER BY id", (account["id"],)).fetchall()]
@@ -263,15 +268,18 @@ def erase_person(email: str, actor=None, confirm: bool = False):
             # An open invitation would let its holder set a password on the
             # anonymised account and sign in again.
             conn.execute("DELETE FROM partner_invitations WHERE user_id = ?", (account["id"],))
-            # His referral link stops, his clicks go and his subscriptions are
-            # detached; the orders stay, like settled leads, because they are
-            # the record of commission.
+            # His referral link and discount codes stop (the rows stay, so a
+            # code's text stays reserved), his clicks go and his subscriptions
+            # are detached; the orders stay, like settled leads, because they
+            # are the record of commission.
             conn.execute("UPDATE affiliate_links SET revoked_at = now() "
+                         "WHERE partner_id = ? AND revoked_at IS NULL", (account["id"],))
+            conn.execute("UPDATE affiliate_coupons SET revoked_at = now() "
                          "WHERE partner_id = ? AND revoked_at IS NULL", (account["id"],))
             conn.execute("DELETE FROM affiliate_clicks WHERE partner_id = ?", (account["id"],))
             conn.execute(
                 "UPDATE affiliate_subscriptions "
-                "SET partner_id = NULL, link_id = NULL, click_id = NULL "
+                "SET partner_id = NULL, link_id = NULL, click_id = NULL, coupon_id = NULL "
                 "WHERE partner_id = ?", (account["id"],))
             removed["account_anonymised"] = True
         conn.commit()

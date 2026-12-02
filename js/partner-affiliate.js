@@ -3,7 +3,8 @@
    The partner's personal link to the producer's shop, with what it
    brought: clicks, purchases, pending and approved commission.
    While the producer has the programme switched off, or the summary
-   cannot be read, the card stays hidden and a notice says why.
+   cannot be read, the card stays hidden and a notice says why. A second
+   panel lists the partner's live discount codes, each with a copy button.
    ============================================================ */
 
 (function initPartnerAffiliate(global) {
@@ -53,14 +54,18 @@
     }).format(date);
   }
 
+  // Badges beside the order id: a renewal, and whether a link or a code
+  // brought the order. Nothing else of the item is read.
   function orderCell(item) {
-    if (!item.is_renewal) return item.order_id;
+    const badges = [];
+    if (item.is_renewal) badges.push(App.t('aff_renewal_badge'));
+    if (item.attribution === 'code') badges.push(App.t('aff_attr_code'));
+    else if (item.attribution === 'link') badges.push(App.t('aff_attr_link'));
+    if (badges.length === 0) return item.order_id;
     const wrap = el('div');
     wrap.style.cssText = 'display:flex;gap:6px;align-items:center;flex-wrap:wrap';
-    wrap.append(
-      el('span', '', item.order_id),
-      el('span', 'badge badge-neutral', App.t('aff_renewal_badge')),
-    );
+    wrap.appendChild(el('span', '', item.order_id));
+    for (const label of badges) wrap.appendChild(el('span', 'badge badge-neutral', label));
     return wrap;
   }
 
@@ -100,11 +105,11 @@
     return wrap;
   }
 
-  async function copy(text, input) {
+  async function copy(text, input, toastKey = 'aff_link_copied') {
     if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
       try {
         await navigator.clipboard.writeText(text);
-        showToast('success', App.t('aff_link_copied'), '');
+        showToast('success', App.t(toastKey), '');
         return;
       } catch {
         // Falls through to selecting the text for a manual copy.
@@ -132,6 +137,38 @@
     node.textContent = key ? App.t(key) : '';
   }
 
+  // The partner's live discount codes, each with a copy button. The panel
+  // stays hidden unless the programme is on and at least one code is live.
+  function renderCodes() {
+    const card = document.getElementById('affiliate-codes-card');
+    const host = document.getElementById('affiliate-codes-body');
+    if (!card || !host) return;
+    host.textContent = '';
+    const codes = summary && summary.enabled ? summary.coupons : null;
+    if (!Array.isArray(codes) || codes.length === 0) {
+      card.hidden = true;
+      return;
+    }
+    card.hidden = false;
+    host.appendChild(el('p', 'text-sm text-secondary', App.t('aff_codes_hint')));
+    for (const item of codes) {
+      const row = el('div');
+      row.style.cssText = 'display:flex;gap:8px;align-items:center;margin-top:8px';
+      const input = document.createElement('input');
+      input.className = 'form-input';
+      input.id = `affiliate-code-${item.id}`;
+      input.readOnly = true;
+      input.value = item.code;
+      input.setAttribute('aria-label', App.t('aff_my_codes'));
+      const button = el('button', 'btn btn-secondary btn-sm', App.t('int_copy'));
+      button.type = 'button';
+      button.id = `affiliate-code-copy-${item.id}`;
+      button.addEventListener('click', () => copy(input.value, input, 'aff_code_copied'));
+      row.append(input, button);
+      host.appendChild(row);
+    }
+  }
+
   async function createLink(trigger) {
     trigger.disabled = true;
     try {
@@ -142,10 +179,34 @@
     render();
   }
 
+  // The tiles and the recent orders. The clicks tile belongs to a link, so
+  // a partner without one sees the other tiles only.
+  function results(host, withClicks) {
+    const stats = el('div');
+    stats.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));'
+      + 'gap:12px;margin-top:16px';
+    if (withClicks) stats.appendChild(stat('aff_clicks', String(summary.clicks ?? 0), 'affiliate-clicks'));
+    stats.append(
+      stat('aff_purchases', String(summary.purchases ?? 0), 'affiliate-purchases'),
+      stat('aff_pending_commission', money(summary.pending_commission), 'affiliate-pending'),
+      stat('aff_approved_commission', money(summary.approved_commission), 'affiliate-approved'),
+    );
+    if ((summary.renewals || 0) > 0 || (summary.recurring_months || 0) > 0) {
+      stats.appendChild(stat('aff_renewals', String(summary.renewals ?? 0), 'affiliate-renewals'));
+    }
+    host.appendChild(stats);
+    if (Array.isArray(summary.orders) && summary.orders.length > 0) {
+      const heading = el('div', 'text-xs text-tertiary', App.t('aff_recent_orders'));
+      heading.style.marginTop = '16px';
+      host.append(heading, ordersTable(summary.orders));
+    }
+  }
+
   function render() {
     const card = document.getElementById('affiliate-card');
     const host = document.getElementById('affiliate-card-body');
     if (!card || !host) return;
+    renderCodes();
     if (!summary || !summary.enabled) {
       card.hidden = true;
       notice(summary ? 'aff_partner_off' : 'aff_partner_failed');
@@ -161,6 +222,11 @@
       create.id = 'affiliate-create-link';
       create.addEventListener('click', () => createLink(create));
       host.appendChild(create);
+      // Sales that discount codes brought show even without a link.
+      if ((summary.purchases || 0) > 0
+        || (Array.isArray(summary.orders) && summary.orders.length > 0)) {
+        results(host, false);
+      }
       return;
     }
     host.appendChild(el('p', 'text-sm text-secondary', App.t('aff_link_hint')));
@@ -178,25 +244,7 @@
     button.addEventListener('click', () => copy(input.value, input));
     row.append(input, button);
     host.appendChild(row);
-
-    const stats = el('div');
-    stats.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));'
-      + 'gap:12px;margin-top:16px';
-    stats.append(
-      stat('aff_clicks', String(summary.clicks ?? 0), 'affiliate-clicks'),
-      stat('aff_purchases', String(summary.purchases ?? 0), 'affiliate-purchases'),
-      stat('aff_pending_commission', money(summary.pending_commission), 'affiliate-pending'),
-      stat('aff_approved_commission', money(summary.approved_commission), 'affiliate-approved'),
-    );
-    if ((summary.renewals || 0) > 0 || (summary.recurring_months || 0) > 0) {
-      stats.appendChild(stat('aff_renewals', String(summary.renewals ?? 0), 'affiliate-renewals'));
-    }
-    host.appendChild(stats);
-    if (Array.isArray(summary.orders) && summary.orders.length > 0) {
-      const heading = el('div', 'text-xs text-tertiary', App.t('aff_recent_orders'));
-      heading.style.marginTop = '16px';
-      host.append(heading, ordersTable(summary.orders));
-    }
+    results(host, true);
   }
 
   async function load() {

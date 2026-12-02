@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 
 const PROJECT_ROOT = path.resolve(import.meta.dirname, "..", "..");
 const ADMIN_PAGES = Object.freeze({
-  "affiliate.html": ["theme-boot.js", "icons.js", "dropdown.js", "datepicker.js", "api.js", "app.js", "utils.js", "admin-shell.js", "notifications.js", "admin-affiliate.js", "admin-affiliate-settings.js", "agent.js", "branding.js"],
+  "affiliate.html": ["theme-boot.js", "icons.js", "dropdown.js", "datepicker.js", "api.js", "app.js", "utils.js", "admin-shell.js", "notifications.js", "admin-affiliate.js", "admin-affiliate-codes.js", "admin-affiliate-settings.js", "agent.js", "branding.js"],
   "analytics.html": ["theme-boot.js", "icons.js", "dropdown.js", "datepicker.js", "api.js", "app.js", "utils.js", "admin-shell.js", "charts.js", "notifications.js", "analytics.js", "agent.js", "analytics-empty-states.js", "branding.js"],
   "audit.html": ["theme-boot.js", "icons.js", "dropdown.js", "datepicker.js", "api.js", "app.js", "utils.js", "admin-shell.js", "notifications.js", "audit.js", "agent.js", "branding.js"],
   "commissions.html": ["theme-boot.js", "icons.js", "dropdown.js", "datepicker.js", "api.js", "app.js", "utils.js", "admin-shell.js", "notifications.js", "commissions.js", "agent.js", "branding.js"],
