@@ -762,22 +762,30 @@ def _add_months(moment, months):
 
 def _find_subscription(conn, source, external_id):
     return conn.execute(
-        """SELECT id, source, subscription_id, partner_id, link_id, click_id, started_at
+        """SELECT id, source, subscription_id, partner_id, link_id, click_id, started_at,
+                  attribution, coupon_id
              FROM affiliate_subscriptions
             WHERE source = ? AND subscription_id = ?""",
         (source, external_id),
     ).fetchone()
 
 
-def _ensure_subscription(conn, source, external_id, partner_id, link_id, click_id, started_at):
-    """Record a subscription once and return its row id."""
+def _ensure_subscription(conn, source, external_id, partner_id, link_id, click_id, started_at,
+                         attribution=None, coupon_id=None):
+    """Record a subscription once and return its row id.
+
+    `attribution` and `coupon_id` say how the first order found its partner;
+    a subscription assigned by hand leaves both empty.
+    """
     row = conn.execute(
         """INSERT INTO affiliate_subscriptions
-                  (source, subscription_id, partner_id, link_id, click_id, started_at)
-           VALUES (?, ?, ?, ?, ?, ?)
+                  (source, subscription_id, partner_id, link_id, click_id, started_at,
+                   attribution, coupon_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (source, subscription_id) DO NOTHING
            RETURNING id""",
-        (source, external_id, partner_id, link_id, click_id, started_at),
+        (source, external_id, partner_id, link_id, click_id, started_at,
+         attribution, coupon_id),
     ).fetchone()
     if row is not None:
         return row["id"]
@@ -890,6 +898,7 @@ def record_order(event, body_sha256, source="webhook", payment_ref=None, other_r
                     conn.rollback()
                     return 200, {"status": "ignored"}
                 partner_id, link_id, click_id = sub["partner_id"], sub["link_id"], sub["click_id"]
+                attribution, coupon_id = sub["attribution"], sub["coupon_id"]
                 sub_row_id = sub["id"]
             elif require_subscription:
                 conn.rollback()
@@ -904,6 +913,7 @@ def record_order(event, body_sha256, source="webhook", payment_ref=None, other_r
                     sub_row_id = _ensure_subscription(
                         conn, source, external_sub, partner_id, link_id, click_id,
                         event["occurred_at"],
+                        attribution=resolved["attribution"], coupon_id=resolved["coupon_id"],
                     )
                     if event["amount"] == 0:
                         conn.commit()

@@ -1090,3 +1090,192 @@ def test_assigning_unattributed_stripe_checkout_subscription_attributes_future_r
     assert (rows[1]["order_id"], rows[1]["partner_id"], rows[1]["is_renewal"],
             rows[1]["subscription_id"]) == (
         "in_assign_st_1", partner_user["id"], True, sub["id"])
+
+
+def _revoke_coupon(coupon):
+    with get_conn() as conn:
+        conn.execute("UPDATE affiliate_coupons SET revoked_at = now() WHERE id = ?",
+                     (coupon["id"],))
+
+
+def test_the_discount_code_text_in_metadata_maps_when_there_is_no_promotion_code(
+        stripe, partner_user):
+    coupon = coupon_for(partner_user, discount_code="SUMMER10")
+    response = _send(_session(metadata={"pt_coupon": "summer10"}))
+    assert response.get_json()["status"] == "pending"
+    [row] = conversions()
+    assert (row["partner_id"], row["attribution"], row["coupon_id"], row["coupon_ref"]) == (
+        partner_user["id"], "code", coupon["id"], "summer10")
+
+
+def test_a_promotion_code_wins_over_the_metadata_discount_code(
+        stripe, partner_user, partner_user_bronze):
+    mapped = coupon_for(partner_user, discount_code="SUMMER10", promotion_id=PROMOTION)
+    coupon_for(partner_user_bronze, discount_code="WINTER10")
+    _send(_session(discounts=_promoted(), metadata={"pt_coupon": "WINTER10"}))
+    [row] = conversions()
+    assert (row["partner_id"], row["coupon_id"]) == (partner_user["id"], mapped["id"])
+
+
+def test_an_async_payment_with_a_promotion_code_is_pending_for_the_code_partner(
+        stripe, partner_user):
+    coupon_for(partner_user, discount_code="SUMMER10", promotion_id=PROMOTION)
+    assert _send(_session(discounts=_promoted(), paid="unpaid")).get_json() == {
+        "status": "ignored"}
+    response = _send(_session(discounts=_promoted(), event_type=(
+        "checkout.session.async_payment_succeeded")))
+    assert response.get_json()["status"] == "pending"
+    [row] = conversions()
+    assert (row["partner_id"], row["attribution"]) == (partner_user["id"], "code")
+
+
+def test_the_first_mapped_promotion_code_of_several_decides(
+        stripe, partner_user, partner_user_bronze):
+    coupon_for(partner_user, discount_code="SUMMER10", promotion_id="promo_first")
+    coupon_for(partner_user_bronze, discount_code="WINTER10", promotion_id="promo_second")
+    discounts = [
+        {"coupon": None, "promotion_code": "promo_unknown"},
+        {"coupon": None, "promotion_code": "promo_second"},
+        {"coupon": None, "promotion_code": "promo_first"},
+    ]
+    _send(_session(discounts=discounts))
+    [row] = conversions()
+    assert row["partner_id"] == partner_user_bronze["id"]
+    assert row["coupon_ref"] == "promo_second"
+
+
+@pytest.mark.parametrize("discounts", [
+    None,
+    "promo_1MiM6KLkdIwHu7ixrIaX4wgn",
+    {"promotion_code": PROMOTION},
+    7,
+    [None, "promo_x", {}, {"promotion_code": None}, {"promotion_code": 7}],
+    [{"promotion_code": "promo bad"}, {"promotion_code": "promo_"}, {"promotion_code": ""},
+     {"promotion_code": "promo_" + "a" * 123}, {"promotion_code": ["promo_x"]},
+     {"promotion_code": {"id": 5}}, {"coupon": PROMOTION}],
+])
+def test_malformed_discounts_never_raise_and_store_nothing(stripe, partner_user, discounts):
+    coupon_for(partner_user, discount_code="SUMMER10", promotion_id=PROMOTION)
+    event = _session()
+    event["data"]["object"]["discounts"] = discounts
+    response = _send(event)
+    assert response.status_code == 200
+    assert response.get_json()["status"] == "unattributed"
+    [row] = conversions()
+    assert (row["partner_id"], row["attribution"], row["coupon_id"], row["coupon_ref"]) == (
+        None, None, None, None)
+
+
+def test_only_the_first_ten_discounts_are_read(stripe, partner_user):
+    coupon_for(partner_user, discount_code="SUMMER10", promotion_id="promo_late")
+    discounts = [{"promotion_code": f"promo_n{index}"} for index in range(10)]
+    discounts.append({"promotion_code": "promo_late"})
+    _send(_session(discounts=discounts))
+    [row] = conversions()
+    assert row["partner_id"] is None
+
+
+def test_an_expanded_promotion_code_object_maps_by_its_id(stripe, partner_user):
+    coupon = coupon_for(partner_user, discount_code="SUMMER10", promotion_id=PROMOTION)
+    discounts = [{"coupon": {"id": "co_1"}, "promotion_code": {"id": PROMOTION, "code": "X"}}]
+    _send(_session(discounts=discounts))
+    [row] = conversions()
+    assert (row["partner_id"], row["coupon_id"], row["coupon_ref"]) == (
+        partner_user["id"], coupon["id"], PROMOTION)
+
+
+def test_the_stripe_coupon_behind_a_promotion_code_is_not_used_for_attribution(
+        stripe, partner_user):
+    coupon_for(partner_user, discount_code="SUMMER10", promotion_id=PROMOTION)
+    discounts = [{"coupon": {"id": PROMOTION}, "promotion_code": None}]
+    _send(_session(discounts=discounts))
+    [row] = conversions()
+    assert row["partner_id"] is None
+
+
+def test_a_revoked_promotion_code_leaves_the_order_unattributed_and_keeps_the_id(
+        stripe, partner_user):
+    _revoke_coupon(coupon_for(partner_user, discount_code="SUMMER10", promotion_id=PROMOTION))
+    response = _send(_session(discounts=_promoted()))
+    assert response.get_json()["status"] == "unattributed"
+    [row] = conversions()
+    assert (row["partner_id"], row["attribution"], row["coupon_id"], row["coupon_ref"]) == (
+        None, None, None, PROMOTION)
+
+
+def test_a_promotion_code_of_an_inactive_partner_leaves_the_order_unattributed(
+        stripe, partner_user):
+    coupon_for(partner_user, discount_code="SUMMER10", promotion_id=PROMOTION)
+    with get_conn() as conn:
+        conn.execute("UPDATE users SET active = 0 WHERE id = ?", (partner_user["id"],))
+    assert _send(_session(discounts=_promoted())).get_json()["status"] == "unattributed"
+    [row] = conversions()
+    assert (row["partner_id"], row["coupon_ref"]) == (None, PROMOTION)
+
+
+def test_a_revoked_promotion_code_lets_a_live_link_decide(
+        stripe, partner_user, partner_user_bronze):
+    _revoke_coupon(coupon_for(partner_user, discount_code="SUMMER10", promotion_id=PROMOTION))
+    link = link_for(partner_user_bronze)
+    response = _send(_session(ref=link["code"], discounts=_promoted()))
+    assert response.get_json()["status"] == "pending"
+    [row] = conversions()
+    assert (row["partner_id"], row["attribution"], row["link_id"], row["coupon_ref"]) == (
+        partner_user_bronze["id"], "link", link["id"], PROMOTION)
+
+
+def test_a_promotion_code_beats_another_partners_link(
+        stripe, partner_user, partner_user_bronze):
+    coupon = coupon_for(partner_user, discount_code="SUMMER10", promotion_id=PROMOTION)
+    link = link_for(partner_user_bronze)
+    _send(_session(ref=link["code"], discounts=_promoted()))
+    [row] = conversions()
+    assert row["partner_id"] == partner_user["id"]
+    assert (row["attribution"], row["coupon_id"]) == ("code", coupon["id"])
+    assert row["link_id"] is None
+    assert row["link_partner_id"] == partner_user_bronze["id"]
+
+
+def test_a_subscription_started_with_a_promotion_code_renews_for_the_same_partner(
+        stripe, partner_user):
+    set_affiliate_settings(recurring_months="12")
+    coupon = coupon_for(partner_user, discount_code="SUMMER10", promotion_id=PROMOTION)
+    event = _subscription(session_id="cs_sub_code", sub_id="sub_code", invoice_id="in_code_1")
+    event["data"]["object"]["discounts"] = _promoted()
+    assert _send(event).get_json()["status"] == "pending"
+    [sub] = _subscriptions()
+    assert (sub["partner_id"], sub["attribution"], sub["coupon_id"]) == (
+        partner_user["id"], "code", coupon["id"])
+
+    renewal = _send(_invoice_basil(sub_id="sub_code", invoice_id="in_code_2"))
+    assert renewal.get_json()["status"] == "pending"
+    first, second = conversions()
+    assert first["is_renewal"] is False and second["is_renewal"] is True
+    for row in (first, second):
+        assert (row["partner_id"], row["attribution"], row["coupon_id"]) == (
+            partner_user["id"], "code", coupon["id"])
+
+
+def test_a_stripe_renewal_still_arrives_after_its_code_is_revoked(stripe, partner_user):
+    set_affiliate_settings(recurring_months="12")
+    coupon = coupon_for(partner_user, discount_code="SUMMER10", promotion_id=PROMOTION)
+    event = _subscription(session_id="cs_sub_rev", sub_id="sub_rev", invoice_id="in_rev_1")
+    event["data"]["object"]["discounts"] = _promoted()
+    assert _send(event).get_json()["status"] == "pending"
+    _revoke_coupon(coupon)
+    renewal = _send(_invoice_basil(sub_id="sub_rev", invoice_id="in_rev_2"))
+    assert renewal.get_json()["status"] == "pending"
+    assert conversions()[-1]["partner_id"] == partner_user["id"]
+
+
+def test_a_free_trial_started_with_a_promotion_code_marks_the_subscription(
+        stripe, partner_user):
+    set_affiliate_settings(recurring_months="12")
+    coupon = coupon_for(partner_user, discount_code="SUMMER10", promotion_id=PROMOTION)
+    event = _subscription(session_id="cs_trial_code", sub_id="sub_trial_code",
+                          invoice_id="in_trial_code", total=0, tax=0, paid="no_payment_required")
+    event["data"]["object"]["discounts"] = _promoted()
+    assert _send(event).get_json() == {"status": "subscription_recorded"}
+    [sub] = _subscriptions()
+    assert (sub["partner_id"], sub["attribution"], sub["coupon_id"]) == (
+        partner_user["id"], "code", coupon["id"])

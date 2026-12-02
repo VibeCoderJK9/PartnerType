@@ -1126,3 +1126,130 @@ def test_assigning_unattributed_first_subscription_order_records_subscription_fo
     assert (rows[1]["order_id"], rows[1]["partner_id"], rows[1]["is_renewal"],
             rows[1]["subscription_id"]) == (
         "UNATTR-SUB-2", partner_user["id"], True, sub["id"])
+
+
+def _sub_event(order_id, subscription, **extra):
+    return {**ORDER, "order_id": order_id, "subscription_id": subscription, **extra}
+
+
+def _subscription(subscription_id):
+    return next(row for row in _subscriptions() if row["subscription_id"] == subscription_id)
+
+
+def _conversion_of(order_id):
+    return next(row for row in conversions() if row["order_id"] == order_id)
+
+
+def test_a_discount_code_subscription_keeps_its_partner_and_marker_for_renewals(
+        secret, partner_user):
+    set_affiliate_settings(recurring_months="12")
+    coupon = coupon_for(partner_user, discount_code="SUMMER10")
+    first = post_webhook(secret, _sub_event("DC-1", "sub-code-1", coupon="SUMMER10"))
+    assert first.get_json()["status"] == "pending"
+    sub = _subscription("sub-code-1")
+    assert (sub["partner_id"], sub["attribution"], sub["coupon_id"]) == (
+        partner_user["id"], "code", coupon["id"])
+
+    renewal = post_webhook(secret, _sub_event("DC-2", "sub-code-1"))
+    assert renewal.get_json()["status"] == "pending"
+    first_row, renewal_row = _conversion_of("DC-1"), _conversion_of("DC-2")
+    assert first_row["is_renewal"] is False
+    assert renewal_row["is_renewal"] is True
+    for row in (first_row, renewal_row):
+        assert (row["partner_id"], row["attribution"], row["coupon_id"]) == (
+            partner_user["id"], "code", coupon["id"])
+    assert renewal_row["coupon_ref"] is None
+
+
+def test_a_discount_code_free_trial_marks_the_subscription_and_the_first_payment(
+        secret, partner_user):
+    coupon = coupon_for(partner_user, discount_code="SUMMER10")
+    trial = post_webhook(secret, _sub_event(
+        "DT-0", "sub-code-trial", amount="0.00", coupon="SUMMER10"))
+    assert trial.get_json() == {"status": "subscription_recorded"}
+    assert conversions() == []
+    sub = _subscription("sub-code-trial")
+    assert (sub["attribution"], sub["coupon_id"]) == ("code", coupon["id"])
+
+    paid = post_webhook(secret, _sub_event("DT-1", "sub-code-trial", amount="150.00"))
+    assert paid.get_json()["status"] == "pending"
+    row = _conversion_of("DT-1")
+    assert (row["partner_id"], row["is_renewal"], row["attribution"], row["coupon_id"]) == (
+        partner_user["id"], False, "code", coupon["id"])
+
+
+def test_revoking_a_discount_code_does_not_stop_renewals_it_started(secret, partner_user):
+    set_affiliate_settings(recurring_months="12")
+    coupon = coupon_for(partner_user, discount_code="SUMMER10")
+    assert post_webhook(secret, _sub_event(
+        "DR-1", "sub-code-revoke", coupon="SUMMER10")).get_json()["status"] == "pending"
+    with get_conn() as conn:
+        conn.execute("UPDATE affiliate_coupons SET revoked_at = now() WHERE id = ?",
+                     (coupon["id"],))
+
+    renewal = post_webhook(secret, _sub_event("DR-2", "sub-code-revoke"))
+    assert renewal.get_json()["status"] == "pending"
+    row = _conversion_of("DR-2")
+    assert (row["partner_id"], row["attribution"], row["coupon_id"], row["is_renewal"]) == (
+        partner_user["id"], "code", coupon["id"], True)
+
+
+def test_deactivating_the_partner_still_stops_discount_code_renewals(secret, partner_user):
+    set_affiliate_settings(recurring_months="12")
+    coupon_for(partner_user, discount_code="SUMMER10")
+    assert post_webhook(secret, _sub_event(
+        "DA-1", "sub-code-off", coupon="SUMMER10")).get_json()["status"] == "pending"
+    with get_conn() as conn:
+        conn.execute("UPDATE users SET active = 0 WHERE id = ?", (partner_user["id"],))
+
+    renewal = post_webhook(secret, _sub_event("DA-2", "sub-code-off"))
+    assert renewal.status_code == 200
+    assert renewal.get_json() == {"status": "ignored"}
+    assert [row["order_id"] for row in conversions()] == ["DA-1"]
+
+
+def test_a_renewal_carrying_another_partners_discount_code_keeps_the_subscriptions_partner(
+        secret, partner_user, partner_user_bronze):
+    set_affiliate_settings(recurring_months="12")
+    first = coupon_for(partner_user, discount_code="SUMMER10")
+    coupon_for(partner_user_bronze, discount_code="WINTER10")
+    link = link_for(partner_user_bronze)
+    assert post_webhook(secret, _sub_event(
+        "DO-1", "sub-code-own", coupon="SUMMER10")).get_json()["status"] == "pending"
+
+    renewal = post_webhook(secret, _sub_event(
+        "DO-2", "sub-code-own", coupon="WINTER10", ref=link["code"]))
+    assert renewal.get_json()["status"] == "pending"
+    row = _conversion_of("DO-2")
+    assert (row["partner_id"], row["attribution"], row["coupon_id"]) == (
+        partner_user["id"], "code", first["id"])
+    assert row["coupon_ref"] is None and row["link_partner_id"] is None
+
+
+def test_a_link_started_subscription_and_its_renewal_are_marked_as_link(secret, partner_user):
+    set_affiliate_settings(recurring_months="12")
+    link = link_for(partner_user)
+    assert post_webhook(secret, _sub_event(
+        "DL-1", "sub-link", ref=link["code"])).get_json()["status"] == "pending"
+    sub = _subscription("sub-link")
+    assert (sub["attribution"], sub["coupon_id"]) == ("link", None)
+
+    assert post_webhook(secret, _sub_event("DL-2", "sub-link")).get_json()["status"] == "pending"
+    row = _conversion_of("DL-2")
+    assert (row["attribution"], row["coupon_id"], row["is_renewal"]) == ("link", None, True)
+
+
+def test_assigning_a_subscription_order_by_hand_leaves_the_marker_empty(
+        secret, admin_user, partner_user):
+    set_affiliate_settings(recurring_months="12")
+    conversion_id = post_webhook(secret, _sub_event(
+        "DM-1", "sub-manual")).get_json()["conversion_id"]
+    affiliate.assign(admin_user, conversion_id, partner_user["id"])
+    sub = _subscription("sub-manual")
+    assert (sub["partner_id"], sub["attribution"], sub["coupon_id"]) == (
+        partner_user["id"], None, None)
+
+    assert post_webhook(secret, _sub_event("DM-2", "sub-manual")).get_json()["status"] == "pending"
+    row = _conversion_of("DM-2")
+    assert (row["partner_id"], row["attribution"], row["coupon_id"]) == (
+        partner_user["id"], None, None)
