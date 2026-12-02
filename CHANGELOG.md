@@ -16,7 +16,7 @@ start.
   administrator sees what happened. The generic webhook accepts an optional `coupon` field. For
   Stripe, the promotion code id of a Checkout session (webhook API `2025-01-27.acacia` or newer)
   or `metadata[pt_coupon]` selects the code. A subscription started with a code keeps its partner
-  for every renewal, and a revoked code text stays reserved. Partners see their codes with a copy
+  for its renewals within the configured number of months, and a revoked code text stays reserved. Partners see their codes with a copy
   button, and every order says whether a link or a code brought it. Codes live in
   `affiliate_coupons` under row-level security, are part of the GDPR export and erasure, and
   assigning and revoking are audited. See `docs/AFFILIATE.md`.
