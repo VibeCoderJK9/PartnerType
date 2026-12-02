@@ -101,6 +101,10 @@ STRIPE_REFUND_EVENT = "charge.refunded"
 STRIPE_ZERO_DECIMAL = frozenset(
     "BIF CLP DJF GNF JPY KMF KRW MGA PYG RWF UGX VND VUV XAF XOF XPF".split())
 _STRIPE_SECRET_RE = re.compile(r"^whsec_[A-Za-z0-9+/=_-]{8,200}$")
+# A Stripe promotion code id, the same shape the coupon table accepts.
+_PROMO_RE = re.compile(r"^promo_[A-Za-z0-9_]{1,122}$")
+# Most discount entries read from one Checkout session.
+MAX_STRIPE_DISCOUNTS = 10
 
 ORDER_PAID = "order.paid"
 ORDER_REFUNDED = "order.refunded"
@@ -1203,6 +1207,31 @@ def _stripe_timestamp(raw, now):
     return max(occurred, now - timedelta(days=MAX_ORDER_AGE_DAYS))
 
 
+def _stripe_promotion_ids(obj):
+    """Promotion code ids on a Checkout session, in order and without repeats.
+
+    A Checkout session lists the promotion codes used by id only (API version
+    2025-01-27.acacia and newer), so no Stripe call is needed. Anything of the
+    wrong shape is skipped. The coupon behind a promotion code is ignored: one
+    coupon can sit behind many promotion codes, each given to a different
+    partner.
+    """
+    discounts = obj.get("discounts")
+    if not isinstance(discounts, list):
+        return ()
+    found = []
+    for entry in discounts[:MAX_STRIPE_DISCOUNTS]:
+        if not isinstance(entry, dict):
+            continue
+        promotion = entry.get("promotion_code")
+        if isinstance(promotion, dict):
+            promotion = promotion.get("id")
+        if (isinstance(promotion, str) and _PROMO_RE.fullmatch(promotion)
+                and promotion not in found):
+            found.append(promotion)
+    return tuple(found)
+
+
 def _stripe_order(obj, currency, body):
     """A paid Checkout session (or free-trial subscription checkout); an unpaid
     session waits for its async event."""
@@ -1244,6 +1273,8 @@ def _stripe_order(obj, currency, body):
         "amount": net,
         "currency": currency,
         "ref": ref if isinstance(ref, str) and _REF_RE.fullmatch(ref) else None,
+        "coupon": _coupon_text(metadata.get("pt_coupon")),
+        "promotion_ids": _stripe_promotion_ids(obj),
         "occurred_at": _stripe_timestamp(obj.get("created"), now),
     }
     # A subscription session has no payment intent of its own; its first

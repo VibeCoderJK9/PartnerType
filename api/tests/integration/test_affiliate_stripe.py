@@ -7,7 +7,7 @@ import pytest
 from api import affiliate
 from api.db import get_conn
 from api.tests.integration.affiliate_helpers import (
-    client, conversions, link_for, login, set_affiliate_settings,
+    client, conversions, coupon_for, link_for, login, set_affiliate_settings,
 )
 
 STRIPE_SECRET = "whsec_" + "test" * 7  # a made-up fixture, built so scanners do not flag it
@@ -29,8 +29,9 @@ def _send(event, secret=STRIPE_SECRET, timestamp=None):
 
 
 def _session(ref=None, session_id="cs_test_1", total=24600, tax=4600, currency="pln",
-             paid="paid", event_type="checkout.session.completed", metadata=None):
-    return {
+             paid="paid", event_type="checkout.session.completed", metadata=None,
+             discounts=None):
+    event = {
         "id": "evt_1", "type": event_type,
         "data": {"object": {
             "id": session_id, "object": "checkout.session", "client_reference_id": ref,
@@ -41,6 +42,16 @@ def _session(ref=None, session_id="cs_test_1", total=24600, tax=4600, currency="
             "customer_details": {"email": "buyer@example.test", "name": "Buyer Example"},
         }},
     }
+    if discounts is not None:
+        event["data"]["object"]["discounts"] = discounts
+    return event
+
+
+PROMOTION = "promo_1MiM6KLkdIwHu7ixrIaX4wgn"
+
+
+def _promoted(promotion_id=PROMOTION):
+    return [{"coupon": None, "promotion_code": promotion_id}]
 
 
 def _refund(session_id="cs_test_1", refunded=24600, amount=24600):
@@ -59,6 +70,18 @@ def test_a_paid_session_with_a_reference_is_pending(stripe, partner_user):
         "cs_test_1", "stripe", "pi_cs_test_1")
     assert row["amount"] == 200
     assert row["partner_id"] == partner_user["id"]
+
+def test_a_session_with_a_mapped_promotion_code_goes_to_the_code_partner(stripe, partner_user):
+    coupon = coupon_for(partner_user, discount_code="SUMMER10", promotion_id=PROMOTION)
+    response = _send(_session(ref=None, discounts=_promoted()))
+    assert response.status_code == 200
+    assert response.get_json()["status"] == "pending"
+    [row] = conversions()
+    assert row["partner_id"] == partner_user["id"]
+    assert row["attribution"] == "code"
+    assert row["coupon_id"] == coupon["id"]
+    assert row["coupon_ref"] == PROMOTION
+    assert row["amount"] == 200
 
 
 def test_the_buyer_details_in_the_event_are_not_kept(stripe):
