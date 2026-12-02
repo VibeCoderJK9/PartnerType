@@ -1,11 +1,13 @@
 """Outgoing webhooks: the outbox, its database guarantees and the events the domain writes."""
+import logging
+
 import pytest
 from psycopg import errors
 
-from api import webhooks
+from api import leads, webhooks
 from api.db import get_conn
-from api.postgres import IntegrityError
-from api.tests.integration.webhook_helpers import endpoint_for
+from api.postgres import IntegrityError, user_context
+from api.tests.integration.webhook_helpers import endpoint_for, outbox
 
 
 def _insert_event(conn, event_id=None, event_type="lead.created", body="{}"):
@@ -162,3 +164,147 @@ def test_deleting_an_event_cascades_to_its_deliveries():
         assert conn.execute(
             "SELECT count(*) FROM webhook_endpoints WHERE id = ?", (ep["id"],)
         ).fetchone()[0] == 1
+
+
+# ─── OUTBOX GUARANTEES ───────────────────────────────────────────────────────
+
+def _lead_payload(suffix="1"):
+    return {
+        "client_name": f"Client {suffix}",
+        "client_email": f"client{suffix}@test.pl",
+        "company": f"Co {suffix}",
+        "value": 5000,
+    }
+
+
+def test_the_outbox_writes_only_what_an_enabled_endpoint_wants(partner_user):
+    leads.create_lead(partner_user, _lead_payload("none"))
+    assert outbox() == []
+
+    endpoint_for(events=("lead.created",), enabled=False)
+    leads.create_lead(partner_user, _lead_payload("disabled"))
+    assert outbox() == []
+
+    endpoint_for(events=("payout.paid",), enabled=True)
+    leads.create_lead(partner_user, _lead_payload("other"))
+    assert outbox() == []
+
+    built = []
+    with get_conn() as conn:
+        webhooks.emit(conn, ("lead.created",), lambda _c: built.append(1) or [])
+    assert built == []
+
+    endpoint_for(events=("lead.created",), enabled=True)
+    leads.create_lead(partner_user, _lead_payload("enabled"))
+    events = outbox()
+    assert len(events) == 1
+    assert events[0]["type"] == "lead.created"
+
+
+def test_the_outbox_isolates_a_failing_enqueue_and_logs_the_type_only(caplog):
+    endpoint_for(events=("lead.created",), enabled=True)
+    with caplog.at_level(logging.WARNING, logger="api.webhooks"):
+        with get_conn() as conn:
+            conn.begin()
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('outbox_isolation', 'kept')"
+            )
+            webhooks.enqueue(conn, "lead.created", {"blob": "a" * 20000})
+            conn.commit()
+
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT value FROM settings WHERE key = 'outbox_isolation'"
+        ).fetchone()
+    assert row["value"] == "kept"
+    assert outbox() == []
+
+    records = [r for r in caplog.records if r.name == "api.webhooks"]
+    assert len(records) == 1
+    assert records[0].getMessage() == "webhook_enqueue_failed type=CheckViolation"
+    assert all("aaaa" not in r.getMessage() for r in caplog.records)
+
+
+def test_the_outbox_isolates_a_raising_builder_and_logs_the_type_only(caplog):
+    endpoint_for(events=("lead.created",), enabled=True)
+
+    def broken_builder(_conn):
+        raise RuntimeError("Zofia Prywatna")
+
+    with caplog.at_level(logging.WARNING, logger="api.webhooks"):
+        with get_conn() as conn:
+            conn.begin()
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('outbox_builder', 'kept')"
+            )
+            webhooks.emit(conn, ("lead.created",), broken_builder)
+            conn.commit()
+
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT value FROM settings WHERE key = 'outbox_builder'"
+        ).fetchone()
+    assert row["value"] == "kept"
+    assert outbox() == []
+
+    records = [r for r in caplog.records if r.name == "api.webhooks"]
+    assert len(records) == 1
+    assert records[0].getMessage() == "webhook_enqueue_failed type=RuntimeError"
+    assert all("Zofia" not in r.getMessage() for r in caplog.records)
+
+
+def test_the_outbox_rolls_back_with_its_write(partner_user):
+    endpoint_for(events=("lead.created",), enabled=True)
+    clean = leads._validate_lead_create(_lead_payload("rollback"))
+    clean.pop("lead_field_values", None)
+    clean.pop("lead_fields_version", None)
+
+    conn = get_conn()
+    try:
+        conn.begin()
+        new_id, _ = leads._insert_lead_in_transaction(
+            conn,
+            clean,
+            owner_id=partner_user["id"],
+            prepared_field_values={},
+            status=None,
+            registration_status="pending",
+        )
+        webhooks.on_lead_created(conn, new_id)
+        assert conn.execute("SELECT count(*) FROM webhook_events").fetchone()[0] == 1
+        conn.rollback()
+    finally:
+        conn.close()
+
+    assert outbox() == []
+    with get_conn() as conn:
+        assert conn.execute(
+            "SELECT count(*) FROM leads WHERE id = ?", (new_id,)
+        ).fetchone()[0] == 0
+
+
+def test_the_outbox_opens_a_transaction_when_none_is_open():
+    endpoint_for(events=("lead.created",), enabled=True)
+    conn = get_conn()
+    try:
+        assert not conn.in_transaction
+        webhooks.enqueue(conn, "lead.created", {"lead_id": "LD-IDLE"})
+        assert conn.in_transaction
+        conn.commit()
+    finally:
+        conn.close()
+
+    events = outbox()
+    assert len(events) == 1
+    assert events[0]["type"] == "lead.created"
+
+
+def test_a_partners_write_appends_to_the_outbox(partner_user):
+    endpoint_for(events=("lead.created",), enabled=True)
+    with user_context(partner_user):
+        lead = leads.create_lead(partner_user, _lead_payload("partner"))
+
+    events = outbox()
+    assert len(events) == 1
+    assert events[0]["type"] == "lead.created"
+    assert lead["id"] in events[0]["body"]
