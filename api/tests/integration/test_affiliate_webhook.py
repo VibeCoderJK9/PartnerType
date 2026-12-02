@@ -214,6 +214,175 @@ def test_an_inactive_partner_or_a_revoked_link_attributes_nothing(secret, partne
         assert response.get_json()["status"] == "unattributed"
 
 
+def _click_of(link, partner, click_id="click-0123456789abcdef"):
+    with get_conn() as conn:
+        conn.execute("INSERT INTO affiliate_clicks (click_id, link_id, partner_id) "
+                     "VALUES (?, ?, ?)", (click_id, link["id"], partner["id"]))
+    return click_id
+
+
+def test_a_discount_code_is_matched_in_any_letter_case_with_spaces_trimmed(secret, partner_user):
+    coupon = coupon_for(partner_user, discount_code="SUMMER10")
+    response = post_webhook(secret, {**ORDER, "coupon": "  summer10 "})
+    assert response.status_code == 200
+    assert response.get_json()["status"] == "pending"
+    [row] = conversions()
+    assert row["partner_id"] == partner_user["id"]
+    assert row["coupon_id"] == coupon["id"]
+    assert row["coupon_ref"] == "summer10"
+
+
+@pytest.mark.parametrize("by_click", [False, True])
+def test_a_discount_code_and_a_link_of_the_same_partner_keep_the_link(
+        secret, partner_user, by_click):
+    link = link_for(partner_user)
+    coupon = coupon_for(partner_user)
+    ref = _click_of(link, partner_user) if by_click else link["code"]
+    assert post_webhook(secret, {**ORDER, "ref": ref, "coupon": "SUMMER10"}).status_code == 200
+    [row] = conversions()
+    assert row["partner_id"] == partner_user["id"]
+    assert row["attribution"] == "code"
+    assert row["coupon_id"] == coupon["id"]
+    assert row["link_id"] == link["id"]
+    assert row["click_id"] == (ref if by_click else None)
+    assert row["link_partner_id"] is None
+
+
+@pytest.mark.parametrize("by_click", [False, True])
+def test_a_discount_code_wins_over_another_partners_link(
+        secret, partner_user, partner_user_bronze, by_click):
+    coupon = coupon_for(partner_user)
+    link = link_for(partner_user_bronze)
+    ref = _click_of(link, partner_user_bronze) if by_click else link["code"]
+    assert post_webhook(secret, {**ORDER, "ref": ref, "coupon": "SUMMER10"}).status_code == 200
+    [row] = conversions()
+    assert row["partner_id"] == partner_user["id"]
+    assert row["attribution"] == "code"
+    assert row["coupon_id"] == coupon["id"]
+    assert row["coupon_ref"] == "SUMMER10"
+    assert row["link_id"] is None
+    assert row["click_id"] is None
+    assert row["link_partner_id"] == partner_user_bronze["id"]
+    assert row["ref"] == ref
+
+
+def _kill_discount_code(how, coupon, partner):
+    """Make the code dead in one of the four ways the rules name."""
+    with get_conn() as conn:
+        if how == "revoked":
+            conn.execute("UPDATE affiliate_coupons SET revoked_at = now() WHERE id = ?",
+                         (coupon["id"],))
+        elif how == "inactive":
+            conn.execute("UPDATE users SET active = 0 WHERE id = ?", (partner["id"],))
+        elif how == "not_a_partner":
+            conn.execute("UPDATE users SET role = 'manager' WHERE id = ?", (partner["id"],))
+
+
+@pytest.mark.parametrize("how", ["revoked", "unknown", "inactive", "not_a_partner"])
+def test_a_dead_discount_code_lets_the_live_link_decide(
+        secret, partner_user, partner_user_bronze, how):
+    coupon = coupon_for(partner_user, discount_code="SUMMER10")
+    link = link_for(partner_user_bronze)
+    _kill_discount_code(how, coupon, partner_user)
+    presented = "NOSUCH10" if how == "unknown" else "SUMMER10"
+    assert post_webhook(
+        secret, {**ORDER, "ref": link["code"], "coupon": presented}).status_code == 200
+    [row] = conversions()
+    assert row["status"] == "pending"
+    assert row["partner_id"] == partner_user_bronze["id"]
+    assert row["attribution"] == "link"
+    assert row["link_id"] == link["id"]
+    assert row["coupon_id"] is None
+    assert row["coupon_ref"] == presented
+    assert row["link_partner_id"] is None
+
+
+@pytest.mark.parametrize("how", ["revoked", "unknown", "inactive", "not_a_partner"])
+def test_a_dead_discount_code_alone_leaves_the_order_unattributed(secret, partner_user, how):
+    coupon = coupon_for(partner_user, discount_code="SUMMER10")
+    _kill_discount_code(how, coupon, partner_user)
+    presented = "NOSUCH10" if how == "unknown" else "SUMMER10"
+    response = post_webhook(secret, {**ORDER, "coupon": presented})
+    assert response.status_code == 200
+    assert response.get_json()["status"] == "unattributed"
+    [row] = conversions()
+    assert row["partner_id"] is None
+    assert row["attribution"] is None
+    assert row["coupon_id"] is None
+    assert row["coupon_ref"] == presented
+
+
+@pytest.mark.parametrize("value", [123, True, ["x"], {"c": 1}])
+def test_a_discount_code_that_is_not_text_is_refused(secret, partner_user, value):
+    coupon_for(partner_user)
+    response = post_webhook(secret, {**ORDER, "coupon": value})
+    assert response.status_code == 400
+    assert response.get_json()["code"] == "invalid_body"
+    assert conversions() == []
+
+
+@pytest.mark.parametrize("junk", ["a b", "buyer@example.test", "x" * 65, "kod!", "   "])
+def test_junk_discount_code_text_is_dropped_and_the_order_kept(secret, partner_user, junk):
+    coupon_for(partner_user)
+    response = post_webhook(secret, {**ORDER, "coupon": junk})
+    assert response.status_code == 200
+    assert response.get_json()["status"] == "unattributed"
+    [row] = conversions()
+    assert row["coupon_ref"] is None
+    assert row["coupon_id"] is None
+    stored = " ".join(str(value) for value in row.values())
+    if junk.strip():
+        assert junk.strip() not in stored
+
+
+def test_an_empty_discount_code_counts_as_absent(secret, partner_user):
+    link = link_for(partner_user)
+    assert post_webhook(secret, {**ORDER, "ref": link["code"], "coupon": ""}).status_code == 200
+    [row] = conversions()
+    assert (row["attribution"], row["coupon_id"], row["coupon_ref"]) == ("link", None, None)
+
+
+def test_a_hostile_discount_code_is_dropped_before_it_reaches_the_database(secret, partner_user):
+    coupon_for(partner_user)
+    response = post_webhook(secret, {**ORDER, "coupon": "x' OR '1'='1"})
+    assert response.status_code == 200
+    assert response.get_json()["status"] == "unattributed"
+    [row] = conversions()
+    assert row["coupon_ref"] is None
+
+
+def test_a_retry_that_adds_a_discount_code_returns_the_stored_order(secret, partner_user):
+    coupon_for(partner_user)
+    first = post_webhook(secret, ORDER)
+    assert first.get_json()["status"] == "unattributed"
+    retry = post_webhook(secret, {**ORDER, "coupon": "SUMMER10"})
+    assert retry.status_code == 200
+    assert retry.get_json() == first.get_json()
+    [row] = conversions()
+    assert row["partner_id"] is None
+    assert row["attribution"] is None
+    assert row["coupon_id"] is None
+
+
+def test_a_refund_that_carries_a_discount_code_is_applied_as_before(secret, partner_user):
+    coupon_for(partner_user)
+    assert post_webhook(secret, {**ORDER, "coupon": "SUMMER10"}).status_code == 200
+    refund = post_webhook(secret, {
+        "event": "order.refunded", "order_id": ORDER["order_id"], "coupon": "SUMMER10"})
+    assert refund.status_code == 200
+    [row] = conversions()
+    assert row["status"] == "refunded"
+    assert row["attribution"] == "code"
+
+
+@pytest.mark.parametrize("presented", ["SUMMER10", "NOSUCH10"])
+def test_a_discount_code_never_shows_in_the_answer(secret, partner_user, presented):
+    coupon_for(partner_user)
+    response = post_webhook(secret, {**ORDER, "coupon": presented})
+    assert response.status_code == 200
+    assert set(response.get_json()) == {"status", "conversion_id"}
+
+
 @pytest.mark.parametrize("payload", [
     {**ORDER, "amount": 1000},
     {**ORDER, "amount": "-1.00"},
