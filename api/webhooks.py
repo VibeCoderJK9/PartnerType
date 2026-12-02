@@ -49,6 +49,7 @@ LEASE_SECONDS = 60
 CLAIM_BATCH = 20
 FANOUT_BATCH = 200
 SEND_THREADS = 4
+MAX_PENDING_PER_ENDPOINT = 1000
 
 logger = logging.getLogger(__name__)
 
@@ -388,12 +389,31 @@ def _fan_out(now):
         for row in rows:
             event_id, event_type = row["id"], row["type"]
             cur = conn.execute(
-                """INSERT INTO webhook_deliveries (event_id, endpoint_id, next_attempt_at)
-                   SELECT ?, id, ?
-                     FROM webhook_endpoints
-                    WHERE enabled AND ? = ANY(events)
+                """INSERT INTO webhook_deliveries (
+                       event_id, endpoint_id, status, last_error, next_attempt_at
+                   )
+                   SELECT ?,
+                          ep.id,
+                          CASE WHEN ep.pending_count >= ? THEN 'failed' ELSE 'pending' END,
+                          CASE WHEN ep.pending_count >= ? THEN 'queue_full' ELSE NULL END,
+                          ?
+                     FROM (
+                         SELECT e.id,
+                                (SELECT COUNT(*)
+                                   FROM webhook_deliveries wd
+                                  WHERE wd.endpoint_id = e.id
+                                    AND wd.status = 'pending') AS pending_count
+                           FROM webhook_endpoints e
+                          WHERE e.enabled AND ? = ANY(e.events)
+                     ) ep
                    ON CONFLICT (event_id, endpoint_id) DO NOTHING""",
-                (event_id, now, event_type),
+                (
+                    event_id,
+                    MAX_PENDING_PER_ENDPOINT,
+                    MAX_PENDING_PER_ENDPOINT,
+                    now,
+                    event_type,
+                ),
             )
             has_delivery = cur.rowcount > 0 or conn.execute(
                 "SELECT 1 FROM webhook_deliveries WHERE event_id = ? LIMIT 1",
@@ -423,7 +443,7 @@ def _claim(now):
                      WHERE wd.status = 'pending'
                        AND NOT wd.is_test
                        AND wd.next_attempt_at <= ?
-                       AND (wd.locked_until IS NULL OR wd.locked_until <= ?)
+                       AND (wd.locked_until IS NULL OR wd.locked_until < ?)
                        AND EXISTS (
                            SELECT 1 FROM webhook_endpoints we
                             WHERE we.id = wd.endpoint_id AND we.enabled
@@ -439,7 +459,7 @@ def _claim(now):
             return []
         ids = [row["id"] for row in claimed_rows]
         details = conn.execute(
-            """SELECT d.id, d.event_id, d.endpoint_id, d.attempts,
+            """SELECT d.id, d.event_id, d.endpoint_id, d.attempts, d.is_test,
                       e.type AS event_type, e.body,
                       ep.url, ep.secret_ciphertext
                  FROM webhook_deliveries d
@@ -501,41 +521,64 @@ def _record(results, now):
         conn.begin()
         for item, result in results:
             if result.ok:
-                conn.execute(
+                row = conn.execute(
                     """UPDATE webhook_deliveries
                           SET status = 'delivered',
                               delivered_at = ?,
                               last_status = ?,
                               last_error = NULL,
                               locked_until = NULL
-                        WHERE id = ?""",
+                        WHERE id = ?
+                       RETURNING is_test""",
                     (now, result.status, item["id"]),
-                )
+                ).fetchone()
                 delivered += 1
-            elif item["attempts"] >= MAX_ATTEMPTS:
-                conn.execute(
-                    """UPDATE webhook_deliveries
-                          SET status = 'failed',
-                              last_status = ?,
-                              last_error = ?,
-                              locked_until = NULL
-                        WHERE id = ?""",
-                    (result.status, result.error, item["id"]),
-                )
-                failed += 1
+                is_test = bool(item.get("is_test") or (row and row["is_test"]))
+                if row is not None and not is_test:
+                    conn.execute(
+                        """UPDATE webhook_endpoints
+                              SET consecutive_failures = 0,
+                                  failing_since = NULL,
+                                  last_success_at = ?
+                            WHERE id = ?""",
+                        (now, item["endpoint_id"]),
+                    )
             else:
-                next_at = now + timedelta(seconds=RETRY_DELAYS[item["attempts"] - 1])
-                conn.execute(
-                    """UPDATE webhook_deliveries
-                          SET status = 'pending',
-                              next_attempt_at = ?,
-                              last_status = ?,
-                              last_error = ?,
-                              locked_until = NULL
-                        WHERE id = ?""",
-                    (next_at, result.status, result.error, item["id"]),
-                )
-                retrying += 1
+                if item["attempts"] >= MAX_ATTEMPTS:
+                    row = conn.execute(
+                        """UPDATE webhook_deliveries
+                              SET status = 'failed',
+                                  last_status = ?,
+                                  last_error = ?,
+                                  locked_until = NULL
+                            WHERE id = ?
+                           RETURNING is_test""",
+                        (result.status, result.error, item["id"]),
+                    ).fetchone()
+                    failed += 1
+                else:
+                    next_at = now + timedelta(seconds=RETRY_DELAYS[item["attempts"] - 1])
+                    row = conn.execute(
+                        """UPDATE webhook_deliveries
+                              SET status = 'pending',
+                                  next_attempt_at = ?,
+                                  last_status = ?,
+                                  last_error = ?,
+                                  locked_until = NULL
+                            WHERE id = ?
+                           RETURNING is_test""",
+                        (next_at, result.status, result.error, item["id"]),
+                    ).fetchone()
+                    retrying += 1
+                is_test = bool(item.get("is_test") or (row and row["is_test"]))
+                if row is not None and not is_test:
+                    conn.execute(
+                        """UPDATE webhook_endpoints
+                              SET consecutive_failures = consecutive_failures + 1,
+                                  failing_since = COALESCE(failing_since, ?)
+                            WHERE id = ?""",
+                        (now, item["endpoint_id"]),
+                    )
     return delivered, retrying, failed
 
 

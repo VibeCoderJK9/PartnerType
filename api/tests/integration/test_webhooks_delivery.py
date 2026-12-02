@@ -4,18 +4,22 @@ import functools
 import json
 import logging
 import re
+import threading
 import time
 
 import pytest
 
 from api import affiliate, webhook_http, webhooks
+from api.db import get_conn
 from api.leads import create_lead
+from api.postgres import system_context
 from api.tests.integration.webhook_helpers import (
     deliveries,
     endpoint_for,
     fake_resolver,
     outbox,
     plain_http_receiver,
+    recording_sender,
     tls_receiver,
     tls_sender,
 )
@@ -456,3 +460,382 @@ def test_url_path_and_query_never_leak_into_results_or_logs(caplog):
             assert "k=v" not in record.getMessage()
             assert "s3cr3t-path" not in repr(record.args)
             assert "k=v" not in repr(record.args)
+
+
+def _endpoint_row(endpoint_id):
+    with system_context("test webhook endpoint row"), get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM webhook_endpoints WHERE id = ?",
+            (endpoint_id,),
+        ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def test_retry_then_success_updates_counters_and_resigns_each_attempt(partner_user, mocker):
+    endpoint = endpoint_for(
+        url="https://hooks.example.test/in",
+        events=("lead.created",),
+    )
+    _create_sample_lead(partner_user)
+    event = outbox()[0]
+
+    t0 = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
+    send_500, calls_500 = recording_sender(status=500)
+    send_200, calls_200 = recording_sender(status=200)
+
+    mocker.patch("api.affiliate.time.time", return_value=1700000000)
+    first = webhooks.tick(now=t0, send=send_500)
+    assert first == {
+        "fanned_out": 1,
+        "claimed": 1,
+        "delivered": 0,
+        "retrying": 1,
+        "failed": 0,
+    }
+
+    row = deliveries()[0]
+    assert row["status"] == "pending"
+    assert row["attempts"] == 1
+    assert row["last_status"] == 500
+    assert row["last_error"] == "http_status"
+    assert row["next_attempt_at"] == t0 + timedelta(seconds=60)
+    assert row["locked_until"] is None
+
+    ep = _endpoint_row(endpoint["id"])
+    assert ep["consecutive_failures"] == 1
+    assert ep["failing_since"] == t0
+    assert ep["last_success_at"] is None
+
+    # A tick before next_attempt_at sends nothing.
+    early = webhooks.tick(now=t0 + timedelta(seconds=30), send=send_200)
+    assert early["claimed"] == 0
+    assert calls_200 == []
+
+    # Next attempt hours later gets a fresh signature timestamp and identical body.
+    mocker.patch("api.affiliate.time.time", return_value=1700003600)
+    t_ok = t0 + timedelta(seconds=61)
+    second = webhooks.tick(now=t_ok, send=send_200)
+    assert second == {
+        "fanned_out": 0,
+        "claimed": 1,
+        "delivered": 1,
+        "retrying": 0,
+        "failed": 0,
+    }
+
+    row = deliveries()[0]
+    assert row["status"] == "delivered"
+    assert row["attempts"] == 2
+    assert row["last_status"] == 200
+    assert row["last_error"] is None
+    assert row["delivered_at"] == t_ok
+    assert row["locked_until"] is None
+
+    ep = _endpoint_row(endpoint["id"])
+    assert ep["consecutive_failures"] == 0
+    assert ep["failing_since"] is None
+    assert ep["last_success_at"] == t_ok
+
+    assert len(calls_500) == 1
+    assert len(calls_200) == 1
+    first_call, second_call = calls_500[0], calls_200[0]
+    assert first_call["body"] == second_call["body"]
+    assert first_call["body"] == event["body"].encode("utf-8")
+    assert first_call["headers"]["PartnerType-Event-Id"] == event["id"]
+    assert second_call["headers"]["PartnerType-Event-Id"] == event["id"]
+    assert first_call["headers"]["PartnerType-Delivery-Attempt"] == "1"
+    assert second_call["headers"]["PartnerType-Delivery-Attempt"] == "2"
+
+    sig1 = first_call["headers"]["PartnerType-Signature"]
+    sig2 = second_call["headers"]["PartnerType-Signature"]
+    assert sig1.startswith("t=1700000000,v1=")
+    assert sig2.startswith("t=1700003600,v1=")
+    affiliate.verify_signature(sig1, first_call["body"], endpoint["secret"], now=1700000000)
+    affiliate.verify_signature(sig2, second_call["body"], endpoint["secret"], now=1700003600)
+
+
+def test_retry_schedule_exhausts_after_eight_attempts(partner_user):
+    endpoint = endpoint_for(
+        url="https://hooks.example.test/in",
+        events=("lead.created",),
+    )
+    _create_sample_lead(partner_user)
+    send_500, calls = recording_sender(status=500)
+
+    t0 = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
+    current = t0
+    gaps = []
+
+    for attempt in range(1, 9):
+        summary = webhooks.tick(now=current, send=send_500)
+        assert summary["claimed"] == 1
+        row = deliveries()[0]
+        assert row["attempts"] == attempt
+        assert calls[-1]["headers"]["PartnerType-Delivery-Attempt"] == str(attempt)
+
+        ep = _endpoint_row(endpoint["id"])
+        assert ep["consecutive_failures"] == attempt
+        assert ep["failing_since"] == t0
+
+        if attempt < 8:
+            assert summary["retrying"] == 1
+            assert summary["failed"] == 0
+            assert row["status"] == "pending"
+            gaps.append(int((row["next_attempt_at"] - current).total_seconds()))
+            # One second before the scheduled retry must not claim.
+            early = webhooks.tick(
+                now=row["next_attempt_at"] - timedelta(seconds=1),
+                send=send_500,
+            )
+            assert early["claimed"] == 0
+            current = row["next_attempt_at"]
+        else:
+            assert summary["retrying"] == 0
+            assert summary["failed"] == 1
+            assert row["status"] == "failed"
+
+    assert gaps == [60, 300, 1800, 7200, 21600, 43200, 86400]
+    assert len(calls) == 8
+
+    later = webhooks.tick(now=current + timedelta(days=2), send=send_500)
+    assert later["claimed"] == 0
+    assert len(calls) == 8
+
+
+def test_lease_skips_in_flight_delivery_and_recovers_after_expiry(partner_user):
+    endpoint_for(url="https://hooks.example.test/in", events=("lead.created",))
+    _create_sample_lead(partner_user)
+
+    t0 = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
+    with system_context("test webhook lease"):
+        assert webhooks._fan_out(t0) == 1
+        claimed = webhooks._claim(t0)
+
+    assert len(claimed) == 1
+    assert claimed[0]["attempts"] == 1
+
+    row = deliveries()[0]
+    assert row["status"] == "pending"
+    assert row["attempts"] == 1
+    assert row["locked_until"] == t0 + timedelta(seconds=60)
+
+    send_200, calls = recording_sender(status=200)
+    during = webhooks.tick(now=t0 + timedelta(seconds=10), send=send_200)
+    assert during["claimed"] == 0
+    assert calls == []
+
+    at_boundary = webhooks.tick(now=t0 + timedelta(seconds=60), send=send_200)
+    assert at_boundary["claimed"] == 0
+    assert calls == []
+
+    after = webhooks.tick(now=t0 + timedelta(seconds=61), send=send_200)
+    assert after == {
+        "fanned_out": 0,
+        "claimed": 1,
+        "delivered": 1,
+        "retrying": 0,
+        "failed": 0,
+    }
+    assert len(calls) == 1
+    assert calls[0]["headers"]["PartnerType-Delivery-Attempt"] == "2"
+
+    row = deliveries()[0]
+    assert row["status"] == "delivered"
+    assert row["attempts"] == 2
+    assert row["locked_until"] is None
+
+
+def test_concurrent_ticks_deliver_each_due_row_once(partner_user):
+    endpoint_for(url="https://hooks.example.test/in", events=("lead.created",))
+    for _ in range(5):
+        _create_sample_lead(partner_user)
+
+    t0 = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
+    with system_context("test webhook concurrent fanout"):
+        assert webhooks._fan_out(t0) == 5
+
+    due_rows = deliveries()
+    assert len(due_rows) == 5
+    delivery_by_event = {row["event_id"]: row["id"] for row in due_rows}
+
+    seen_ids = []
+    seen_lock = threading.Lock()
+
+    def slow_send(url, body, headers, sign):
+        sign(body)
+        time.sleep(0.2)
+        event_id = headers["PartnerType-Event-Id"]
+        with seen_lock:
+            seen_ids.append(delivery_by_event[event_id])
+        return webhook_http.SendResult(True, 200, None)
+
+    barrier = threading.Barrier(2)
+    outcomes = []
+    errors = []
+
+    def worker():
+        try:
+            barrier.wait(timeout=5)
+            outcomes.append(webhooks.tick(now=t0, send=slow_send))
+        except Exception as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+
+    assert errors == []
+    assert len(outcomes) == 2
+    assert sum(item["claimed"] for item in outcomes) == 5
+    assert sum(item["delivered"] for item in outcomes) == 5
+    assert len(seen_ids) == 5
+    assert set(seen_ids) == set(delivery_by_event.values())
+
+    final_rows = deliveries()
+    assert all(row["status"] == "delivered" and row["attempts"] == 1 for row in final_rows)
+
+
+def test_queue_full_back_pressure_isolates_flooded_endpoint(partner_user):
+    flooded = endpoint_for(
+        url="https://flooded.example.test/in",
+        events=("lead.created",),
+    )
+    healthy = endpoint_for(
+        url="https://healthy.example.test/in",
+        events=("lead.created",),
+    )
+
+    t0 = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
+    future = t0 + timedelta(hours=1)
+    with system_context("test webhook backlog"), get_conn() as conn:
+        conn.begin()
+        conn.execute(
+            """INSERT INTO webhook_events (id, type, body, fanned_out_at)
+               SELECT 'evt_' || md5(g::text), 'lead.created', '{}', ?
+                 FROM generate_series(1, ?) AS g""",
+            (t0, webhooks.MAX_PENDING_PER_ENDPOINT),
+        )
+        conn.execute(
+            """INSERT INTO webhook_deliveries (event_id, endpoint_id, status, next_attempt_at)
+               SELECT 'evt_' || md5(g::text), ?, 'pending', ?
+                 FROM generate_series(1, ?) AS g""",
+            (flooded["id"], future, webhooks.MAX_PENDING_PER_ENDPOINT),
+        )
+
+    _create_sample_lead(partner_user)
+    new_event = [e for e in outbox() if e["fanned_out_at"] is None][0]
+
+    send_200, calls = recording_sender(status=200)
+    summary = webhooks.tick(now=t0, send=send_200)
+    assert summary == {
+        "fanned_out": 2,
+        "claimed": 1,
+        "delivered": 1,
+        "retrying": 0,
+        "failed": 0,
+    }
+
+    with system_context("test webhook queue_full check"), get_conn() as conn:
+        new_rows = {
+            row["endpoint_id"]: dict(row)
+            for row in conn.execute(
+                "SELECT * FROM webhook_deliveries WHERE event_id = ?",
+                (new_event["id"],),
+            ).fetchall()
+        }
+
+    assert new_rows[flooded["id"]]["status"] == "failed"
+    assert new_rows[flooded["id"]]["last_error"] == "queue_full"
+    assert new_rows[flooded["id"]]["attempts"] == 0
+
+    assert new_rows[healthy["id"]]["status"] == "delivered"
+    assert new_rows[healthy["id"]]["last_error"] is None
+    assert new_rows[healthy["id"]]["attempts"] == 1
+
+    assert len(calls) == 1
+    assert calls[0]["url"] == healthy["url"]
+
+    # Another tick still never sends the queue_full delivery.
+    again = webhooks.tick(now=t0 + timedelta(minutes=5), send=send_200)
+    assert again["claimed"] == 0
+    assert len(calls) == 1
+
+
+def test_counters_ignore_test_deliveries(partner_user):
+    endpoint = endpoint_for(
+        url="https://hooks.example.test/in",
+        events=("lead.created",),
+    )
+    t0 = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
+
+    with system_context("test webhook test delivery"), get_conn() as conn:
+        conn.begin()
+        conn.execute(
+            """INSERT INTO webhook_events (id, type, body, fanned_out_at)
+               VALUES (?, 'webhook.test', '{}', ?)""",
+            ("evt_" + "a" * 32, t0),
+        )
+        test_delivery_id = conn.execute(
+            """INSERT INTO webhook_deliveries
+                   (event_id, endpoint_id, status, next_attempt_at, is_test)
+               VALUES (?, ?, 'pending', ?, TRUE)
+               RETURNING id""",
+            ("evt_" + "a" * 32, endpoint["id"], t0),
+        ).fetchone()["id"]
+
+    # Claim skips is_test deliveries altogether.
+    send_500, calls = recording_sender(status=500)
+    tick_summary = webhooks.tick(now=t0, send=send_500)
+    assert tick_summary["claimed"] == 0
+    assert calls == []
+
+    # Recording a failed test delivery leaves endpoint counters untouched.
+    with system_context("test webhook record test failure"):
+        webhooks._record(
+            [
+                (
+                    {
+                        "id": test_delivery_id,
+                        "endpoint_id": endpoint["id"],
+                        "attempts": 1,
+                        "is_test": True,
+                    },
+                    webhook_http.SendResult(False, 500, "http_status"),
+                )
+            ],
+            t0,
+        )
+
+    ep = _endpoint_row(endpoint["id"])
+    assert ep["consecutive_failures"] == 0
+    assert ep["failing_since"] is None
+    assert ep["last_success_at"] is None
+
+    # A real failure raises the counter; a succeeding test delivery does not reset it.
+    _create_sample_lead(partner_user)
+    webhooks.tick(now=t0, send=send_500)
+    ep = _endpoint_row(endpoint["id"])
+    assert ep["consecutive_failures"] == 1
+    assert ep["failing_since"] == t0
+
+    with system_context("test webhook record test success"):
+        webhooks._record(
+            [
+                (
+                    {
+                        "id": test_delivery_id,
+                        "endpoint_id": endpoint["id"],
+                        "attempts": 1,
+                    },
+                    webhook_http.SendResult(True, 200, None),
+                )
+            ],
+            t0 + timedelta(seconds=10),
+        )
+
+    ep = _endpoint_row(endpoint["id"])
+    assert ep["consecutive_failures"] == 1
+    assert ep["failing_since"] == t0
+    assert ep["last_success_at"] is None
