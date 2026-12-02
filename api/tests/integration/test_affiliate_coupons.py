@@ -292,3 +292,199 @@ def test_an_unknown_field_is_refused(admin_token, partner_user, call_api):
     assert status == 400
     assert "note" in body["error"]
     assert _code_count() == 0
+
+
+# ─── Listing, revoking, permissions, the partner's own codes ─────────────────
+
+def _revoke(call_api, token, coupon_id):
+    return call_api("POST", f"{CODES}/{coupon_id}/revoke", token=token, body={})
+
+
+@pytest.fixture
+def observer_token(call_api, admin_token):
+    status, body = call_api("POST", "/api/users", token=admin_token, body={
+        "name": "Test Obserwator", "email": "obserwator@test.pl",
+        "password": "ObserwatorPass123!", "company": "PartnerType", "role": "observer"})
+    assert status == 201, body
+    _, session = call_api("POST", "/api/auth/login", body={
+        "email": "obserwator@test.pl", "password": "ObserwatorPass123!", "role": "observer"})
+    return session["token"]
+
+
+def test_staff_list_the_codes_live_first_and_newest_first(
+        admin_token, partner_user, partner_user_bronze, call_api):
+    first = coupon_for(partner_user, discount_code="FIRST10")
+    second = coupon_for(partner_user_bronze, discount_code="SECOND10", promotion_id="promo_two")
+    third = coupon_for(partner_user, discount_code="THIRD10")
+    with get_conn() as conn:
+        conn.execute("UPDATE affiliate_coupons SET revoked_at = now() WHERE id = ?",
+                     (third["id"],))
+    status, body = call_api("GET", CODES, token=admin_token)
+    assert status == 200
+    assert (body["page"], body["per_page"], body["total"]) == (1, 50, 3)
+    assert [item["id"] for item in body["items"]] == [second["id"], first["id"], third["id"]]
+    item = body["items"][0]
+    assert set(item) == {"id", "code", "partner_id", "partner_name", "partner_active",
+                         "stripe_promotion_code_id", "created_at", "revoked_at", "status"}
+    assert item["partner_name"] == partner_user_bronze["name"]
+    assert item["partner_active"] is True
+    assert item["stripe_promotion_code_id"] == "promo_two"
+    assert [i["status"] for i in body["items"]] == ["live", "live", "revoked"]
+    assert body["items"][2]["revoked_at"]
+
+
+def test_the_manager_may_read_the_list(manager_user, partner_user, call_api):
+    coupon_for(partner_user)
+    status, body = call_api("GET", CODES, token=login(call_api, manager_user))
+    assert status == 200
+    assert body["total"] == 1
+
+
+def test_the_list_filters_by_status_and_partner(
+        admin_token, partner_user, partner_user_bronze, call_api):
+    live = coupon_for(partner_user, discount_code="LIVE10")
+    gone = coupon_for(partner_user_bronze, discount_code="GONE10")
+    with get_conn() as conn:
+        conn.execute("UPDATE affiliate_coupons SET revoked_at = now() WHERE id = ?",
+                     (gone["id"],))
+
+    def ids(query):
+        status, body = call_api("GET", f"{CODES}?{query}", token=admin_token)
+        assert status == 200
+        return [item["id"] for item in body["items"]]
+
+    assert ids("status=live") == [live["id"]]
+    assert ids("status=revoked") == [gone["id"]]
+    assert ids(f"partner_id={partner_user_bronze['id']}") == [gone["id"]]
+    assert ids(f"partner_id={partner_user['id']}&status=revoked") == []
+    for query in ("status=other", "partner_id=x", "partner_id=0"):
+        status, _ = call_api("GET", f"{CODES}?{query}", token=admin_token)
+        assert status == 400, query
+
+
+def test_revoking_a_code_stops_it_and_keeps_its_text(
+        admin_user, admin_token, partner_user, partner_user_bronze, call_api, mocker):
+    mocker.stopall()
+    secret = enable(admin_user)
+    coupon = coupon_for(partner_user, discount_code="SUMMER10")
+    status, body = _revoke(call_api, admin_token, coupon["id"])
+    assert status == 200, body
+    assert (body["id"], body["code"], body["status"]) == (coupon["id"], "SUMMER10", "revoked")
+    assert body["revoked_at"]
+    with get_conn() as conn:
+        stored = conn.execute(
+            "SELECT revoked_at, revoked_by FROM affiliate_coupons WHERE id = ?",
+            (coupon["id"],)).fetchone()
+        entries = conn.execute(
+            "SELECT entity, entity_id, detail, user_id FROM audit_log "
+            "WHERE action = 'affiliate.coupon_revoke'").fetchall()
+    assert stored["revoked_at"] is not None
+    assert stored["revoked_by"] == admin_user["id"]
+    assert [(e["entity"], e["entity_id"], e["detail"], e["user_id"]) for e in entries] == [
+        ("affiliate_coupon", str(coupon["id"]), "SUMMER10", admin_user["id"])]
+
+    # The next order with the code and no link belongs to nobody, and keeps the text.
+    response = post_webhook(secret, {**ORDER, "coupon": "SUMMER10"})
+    assert response.get_json()["status"] == "unattributed"
+    [row] = conversions()
+    assert row["partner_id"] is None
+    assert row["coupon_id"] is None
+    assert row["coupon_ref"] == "SUMMER10"
+
+    # The text stays reserved for everybody.
+    for partner in (partner_user, partner_user_bronze):
+        status, body = _create(call_api, admin_token, partner_id=partner["id"], code="summer10")
+        assert (status, body["code"]) == (409, "code_taken")
+
+
+def test_a_code_is_revoked_once_and_an_unknown_one_is_not_found(
+        admin_token, partner_user, call_api):
+    coupon = coupon_for(partner_user)
+    assert _revoke(call_api, admin_token, coupon["id"])[0] == 200
+    with get_conn() as conn:
+        revoked_at = conn.execute(
+            "SELECT revoked_at FROM affiliate_coupons WHERE id = ?", (coupon["id"],)
+        ).fetchone()[0]
+    status, body = _revoke(call_api, admin_token, coupon["id"])
+    assert (status, body["code"]) == (409, "already_revoked")
+    status, body = _revoke(call_api, admin_token, 99999)
+    assert (status, body["code"]) == (404, "not_found")
+    with get_conn() as conn:
+        assert conn.execute(
+            "SELECT revoked_at FROM affiliate_coupons WHERE id = ?", (coupon["id"],)
+        ).fetchone()[0] == revoked_at
+
+
+def test_a_revoked_code_does_not_hide_a_live_link(
+        admin_user, admin_token, partner_user, partner_user_bronze, call_api):
+    from api.tests.integration.affiliate_helpers import link_for
+    secret = enable(admin_user)
+    coupon = coupon_for(partner_user, discount_code="SUMMER10")
+    link = link_for(partner_user_bronze)
+    _revoke(call_api, admin_token, coupon["id"])
+    post_webhook(secret, {**ORDER, "coupon": "SUMMER10", "ref": link["code"]})
+    [row] = conversions()
+    assert row["partner_id"] == partner_user_bronze["id"]
+    assert row["attribution"] == "link"
+
+
+@pytest.mark.parametrize("who", ["manager_user", "partner_user", "observer"])
+def test_only_the_administrator_writes_codes(
+        who, request, admin_token, partner_user, partner_user_bronze, call_api):
+    if who == "observer":
+        token = request.getfixturevalue("observer_token")
+    else:
+        token = login(call_api, request.getfixturevalue(who))
+    coupon = coupon_for(partner_user_bronze, discount_code="KEEP10")
+    before = _code_count()
+    status, _ = _create(call_api, token, partner_id=partner_user["id"], code="NEW10")
+    assert status == 403
+    status, _ = _revoke(call_api, token, coupon["id"])
+    assert status == 403
+    assert _code_count() == before
+    with get_conn() as conn:
+        assert conn.execute("SELECT revoked_at FROM affiliate_coupons WHERE id = ?",
+                            (coupon["id"],)).fetchone()[0] is None
+
+
+@pytest.mark.parametrize("who", ["partner_user", "observer"])
+def test_partners_and_observers_do_not_list_codes(who, request, partner_user, call_api):
+    coupon_for(partner_user)
+    token = (request.getfixturevalue("observer_token") if who == "observer"
+             else login(call_api, request.getfixturevalue(who)))
+    status, _ = call_api("GET", CODES, token=token)
+    assert status == 403
+
+
+def test_signed_out_callers_get_401_on_every_route(partner_user, call_api):
+    coupon = coupon_for(partner_user)
+    for method, path, body in (("GET", CODES, None),
+                               ("POST", CODES, {"partner_id": partner_user["id"], "code": "X10"}),
+                               ("POST", f"{CODES}/{coupon['id']}/revoke", {})):
+        status, _ = call_api(method, path, body=body)
+        assert status == 401, path
+    assert _code_count() == 1
+
+
+def test_a_partner_sees_only_his_own_live_codes(
+        partner_user, partner_user_bronze, call_api):
+    mine = coupon_for(partner_user, discount_code="MINE10")
+    also_mine = coupon_for(partner_user, discount_code="MINE20")
+    gone = coupon_for(partner_user, discount_code="GONE10")
+    theirs = coupon_for(partner_user_bronze, discount_code="THEIRS10")
+    with get_conn() as conn:
+        conn.execute("UPDATE affiliate_coupons SET revoked_at = now() WHERE id = ?",
+                     (gone["id"],))
+    status, body = call_api("GET", "/api/affiliate/me", token=login(call_api, partner_user))
+    assert status == 200
+    assert [c["id"] for c in body["coupons"]] == [mine["id"], also_mine["id"]]
+    assert all(set(c) == {"id", "code", "created_at"} for c in body["coupons"])
+    assert [c["code"] for c in body["coupons"]] == ["MINE10", "MINE20"]
+    status, body = call_api("GET", "/api/affiliate/me",
+                            token=login(call_api, partner_user_bronze))
+    assert [c["id"] for c in body["coupons"]] == [theirs["id"]]
+
+
+def test_a_partner_without_codes_sees_an_empty_list(partner_user, call_api):
+    status, body = call_api("GET", "/api/affiliate/me", token=login(call_api, partner_user))
+    assert (status, body["coupons"]) == (200, [])

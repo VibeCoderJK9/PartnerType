@@ -1983,6 +1983,11 @@ def my_summary(user):
                 WHERE c.partner_id = ?
                   AND c.status IN ('pending', 'approved', 'refund_after_approval')""",
             (user["id"],)).fetchall()
+        # RLS already limits a partner to his own rows; the WHERE is belt and braces.
+        coupons = conn.execute(
+            """SELECT id, code, created_at FROM affiliate_coupons
+                WHERE partner_id = ? AND revoked_at IS NULL ORDER BY id""",
+            (user["id"],)).fetchall()
     finally:
         conn.close()
     pending = [row for row in rows if row["status"] == "pending"]
@@ -2000,6 +2005,8 @@ def my_summary(user):
     return {
         "enabled": settings[KEY_ENABLED] == "1",
         "link": link,
+        "coupons": [{"id": c["id"], "code": str(c["code"]),
+                     "created_at": _iso(c["created_at"])} for c in coupons],
         "clicks": clicks,
         "purchases": len(rows) - renewals,
         "renewals": renewals,
@@ -2218,6 +2225,89 @@ def create_coupon(user, data):
     return _coupon_view(row)
 
 
+def list_coupons(user, filters):
+    """Discount codes for the producer's staff: live ones first, newest first."""
+    from api.authz import is_staff
+    if not is_staff(user):
+        raise PermissionError(t("Access denied."))
+    status = filters.get("status")
+    if status is not None and status not in ("live", "revoked"):
+        raise ValueError(t("Unknown discount code status."))
+    partner_id = filters.get("partner_id")
+    if partner_id is not None:
+        partner_id = _positive_int(partner_id)
+        if partner_id is None:
+            raise ValueError(t("Invalid partner."))
+    page = filters.get("page") or "1"
+    page = int(page) if str(page).isdigit() and 0 < int(page) <= 10000 else 1
+    where, params = [], []
+    if status == "live":
+        where.append("k.revoked_at IS NULL")
+    elif status == "revoked":
+        where.append("k.revoked_at IS NOT NULL")
+    if partner_id:
+        where.append("k.partner_id = ?")
+        params.append(partner_id)
+    clause = ("WHERE " + " AND ".join(where)) if where else ""
+    conn = get_conn()
+    try:
+        total = conn.execute(
+            f"SELECT count(*) AS n FROM affiliate_coupons k {clause}", params
+        ).fetchone()["n"]
+        rows = conn.execute(
+            f"""SELECT k.id, k.code, k.partner_id, k.stripe_promotion_code_id,
+                       k.created_at, k.revoked_at, u.name AS partner_name,
+                       (u.active = 1 AND u.role = 'partner') AS partner_active
+                  FROM affiliate_coupons k
+                  LEFT JOIN users u ON u.id = k.partner_id
+                  {clause}
+                 ORDER BY (k.revoked_at IS NULL) DESC, k.id DESC
+                 LIMIT ? OFFSET ?""",
+            params + [PAGE_SIZE, (page - 1) * PAGE_SIZE],
+        ).fetchall()
+    finally:
+        conn.close()
+    return {
+        "items": [_coupon_view(row) for row in rows],
+        "page": page,
+        "per_page": PAGE_SIZE,
+        "total": total,
+    }
+
+
+def revoke_coupon(user, coupon_id):
+    """Stop a discount code for good. There is no way back and no delete: the
+    text stays reserved, so a new code is issued instead."""
+    _require_coupon_admin(user)
+    coupon_id = _positive_int(coupon_id)
+    if coupon_id is None:
+        raise ValueError(t("Invalid discount code."))
+    conn = get_conn()
+    try:
+        conn.begin()
+        row = conn.execute(
+            """UPDATE affiliate_coupons SET revoked_at = now(), revoked_by = ?
+                WHERE id = ? AND revoked_at IS NULL
+            RETURNING id, code, revoked_at""",
+            (user["id"], coupon_id)).fetchone()
+        if row is None:
+            exists = conn.execute(
+                "SELECT 1 FROM affiliate_coupons WHERE id = ?", (coupon_id,)).fetchone()
+            if exists is None:
+                raise AffiliateError(404, "not_found", t("Discount code not found."))
+            raise AffiliateError(409, "already_revoked",
+                                 t("This discount code is already revoked."))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    audit.log(user, "affiliate.coupon_revoke", "affiliate_coupon", coupon_id, str(row["code"]))
+    return {"id": row["id"], "code": str(row["code"]), "status": "revoked",
+            "revoked_at": _iso(row["revoked_at"])}
+
+
 def _route_my_link(user, groups, qs, body):
     ensure_link(user)
     return 200, my_summary(user)
@@ -2298,8 +2388,16 @@ def _route_reverse(user, groups, qs, body):
     return 200, reverse(user, groups["id"])
 
 
+def _route_coupons(user, groups, qs, body):
+    return 200, list_coupons(user, _first(qs))
+
+
 def _route_coupon_create(user, groups, qs, body):
     return 201, create_coupon(user, body)
+
+
+def _route_coupon_revoke(user, groups, qs, body):
+    return 200, revoke_coupon(user, groups["id"])
 
 
 def _route_settings(user, groups, qs, body):
@@ -2331,7 +2429,9 @@ _ROUTES = {
     "affiliate_reject": _route_reject,
     "affiliate_assign": _route_assign,
     "affiliate_reverse": _route_reverse,
+    "affiliate_coupons": _route_coupons,
     "affiliate_coupon_create": _route_coupon_create,
+    "affiliate_coupon_revoke": _route_coupon_revoke,
 }
 
 
