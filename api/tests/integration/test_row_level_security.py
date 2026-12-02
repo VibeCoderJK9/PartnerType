@@ -25,7 +25,7 @@ RLS_TABLES = (
     "partner_bonus_assignments", "notifications", "users",
     "registration_field_values", "audit_log",
     "affiliate_links", "affiliate_clicks", "affiliate_conversions",
-    "affiliate_subscriptions",
+    "affiliate_subscriptions", "affiliate_coupons",
 )
 
 # table -> (key column, a text column the update test rewrites)
@@ -46,6 +46,7 @@ MUTABLE = {
     "affiliate_clicks": ("id", "click_id"),
     "affiliate_conversions": ("id", "ref"),
     "affiliate_subscriptions": ("id", "subscription_id"),
+    "affiliate_coupons": ("id", "code"),
 }
 
 # Tables every signed-in account reads but only staff write. Nothing in them
@@ -130,6 +131,10 @@ def _seed_partner(conn, partner, tag, field_id, reg_field_id, bonus_def_id):
                   (source, subscription_id, partner_id, link_id, started_at)
            VALUES ('webhook', ?, ?, ?, now()) RETURNING id""",
         (f"sub-{tag}", pid, ids["affiliate_links"]),
+    ).fetchone()["id"]
+    ids["affiliate_coupons"] = conn.execute(
+        "INSERT INTO affiliate_coupons (code, partner_id) VALUES (?, ?) RETURNING id",
+        (f"SAVE{tag}", pid),
     ).fetchone()["id"]
     return ids
 
@@ -371,6 +376,10 @@ def test_staff_and_observer_see_every_partner(two_partners, admin_user, manager_
     assert _visible_ids("commission_payouts", observer) == set()
     assert _visible_ids("affiliate_conversions", observer) == set()
     assert _visible_ids("affiliate_subscriptions", observer) == set()
+    assert _visible_ids("affiliate_coupons", observer) == set()
+    for staff in (admin_user, manager_user):
+        assert {a["affiliate_coupons"], b["affiliate_coupons"]} <= _visible_ids(
+            "affiliate_coupons", staff)
     with user_context(observer), get_conn() as conn:
         assert conn.execute("UPDATE leads SET notes = 'x' WHERE id = ?", (a["leads"],)).rowcount == 0
 
@@ -604,6 +613,37 @@ def test_partner_cannot_create_or_modify_subscriptions_himself(two_partners):
     with get_conn() as conn:
         assert _one(conn, "SELECT subscription_id FROM affiliate_subscriptions WHERE id = ?",
                     (a["affiliate_subscriptions"],)) != "hijacked"
+
+
+def test_only_the_administrator_writes_discount_codes(
+        two_partners, admin_user, manager_user, observer_user):
+    partner_a, _b, a, _bb = two_partners
+    for user in (partner_a, manager_user, observer_user):
+        with user_context(user), get_conn() as conn:
+            with pytest.raises(errors.InsufficientPrivilege):
+                conn.execute(
+                    "INSERT INTO affiliate_coupons (code, partner_id) VALUES ('FORGED1', ?)",
+                    (partner_a["id"],))
+        with user_context(user), get_conn() as conn:
+            assert conn.execute(
+                "UPDATE affiliate_coupons SET revoked_at = now() WHERE id = ?",
+                (a["affiliate_coupons"],)).rowcount == 0
+    with user_context(admin_user), get_conn() as conn:
+        conn.execute(
+            "INSERT INTO affiliate_coupons (code, partner_id, created_by) VALUES ('ADMIN10', ?, ?)",
+            (partner_a["id"], admin_user["id"]))
+        assert conn.execute(
+            "UPDATE affiliate_coupons SET revoked_at = now() WHERE id = ?",
+            (a["affiliate_coupons"],)).rowcount == 1
+    # Nobody deletes a code: it is revoked, so its text stays reserved.
+    for user in (admin_user, manager_user, partner_a):
+        with user_context(user), get_conn() as conn:
+            assert conn.execute(
+                "DELETE FROM affiliate_coupons WHERE id = ?",
+                (a["affiliate_coupons"],)).rowcount == 0
+    with get_conn() as conn:
+        assert _one(conn, "SELECT count(*) FROM affiliate_coupons WHERE id = ?",
+                    (a["affiliate_coupons"],)) == 1
 
 
 def test_held_refunds_are_for_the_instance_only(two_partners, admin_user, manager_user):
