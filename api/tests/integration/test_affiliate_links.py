@@ -3,7 +3,7 @@ import pytest
 
 from api.db import get_conn
 from api.tests.integration.affiliate_helpers import (
-    campaign_for, login, set_affiliate_settings,
+    ORDER, campaign_for, client, enable, login, post_webhook, set_affiliate_settings,
 )
 
 
@@ -92,3 +92,38 @@ def test_default_link_stays_separate_when_a_named_link_was_created_first(
     status, summary = call_api("GET", "/api/affiliate/me", token=token)
     assert status == 200
     assert summary["link"]["code"] == default_code
+
+
+def test_summary_link_and_totals_stay_unchanged_when_named_links_exist(
+        admin_user, partner_user, call_api):
+    secret = enable(admin_user)
+    token = login(call_api, partner_user)
+
+    status, default_body = call_api("POST", "/api/affiliate/me/link", body={}, token=token)
+    assert status == 200
+    default_code = default_body["link"]["code"]
+    default_id = default_body["link"]["id"]
+
+    named = campaign_for(partner_user, "Newsletter", "/pricing")
+
+    assert client().get(f"/r/{default_code}").status_code == 302
+    assert client().get(f"/r/{named['code']}").status_code == 302
+    assert post_webhook(secret, {
+        **ORDER, "order_id": "REG-DEF-1", "amount": "1000.00", "ref": default_code,
+    }).status_code == 200
+    assert post_webhook(secret, {
+        **ORDER, "order_id": "REG-NAM-1", "amount": "500.00", "ref": named["code"],
+    }).status_code == 200
+
+    status, summary = call_api("GET", "/api/affiliate/me", token=token)
+    assert status == 200
+    assert summary["link"]["id"] == default_id
+    assert summary["link"]["code"] == default_code
+    assert summary["link"]["url"].endswith(f"/r/{default_code}")
+    assert summary["clicks"] == 2
+    assert summary["purchases"] == 2
+    assert summary["renewals"] == 0
+    assert summary["pending_count"] == 2
+    assert len(summary["links"]) == 2
+    assert sum(row["clicks"] for row in summary["links"]) == summary["clicks"]
+    assert sum(row["purchases"] for row in summary["links"]) == summary["purchases"]

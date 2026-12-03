@@ -1,17 +1,18 @@
 """Named referral links: creating them, where they lead and what they count."""
 from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
 import threading
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from api import affiliate
+from api import affiliate, leads
 from api.config import Config
 from api.db import get_conn
 from api.postgres import user_context
 from api.tests.integration.affiliate_helpers import (
-    ORDER, campaign_for, client, conversions, link_for, login, post_webhook,
-    set_affiliate_settings,
+    ORDER, campaign_for, client, conversions, coupon_for, link_for, login,
+    post_webhook, set_affiliate_settings,
 )
 
 SHOP = "https://shop.example.com/"
@@ -1050,3 +1051,283 @@ def test_order_from_revoked_links_click_is_unattributed_while_live_link_attribut
         ("POST-REV-1", "unattributed", None, None, None),
         ("POST-REV-2", "pending", partner_user["id"], still_live["id"], None),
     ]
+
+
+# ─── Per-link results in partner summary ─────────────────────────────────────
+
+def test_each_link_shows_its_own_clicks_orders_and_commission(
+        admin_user, partner_user, call_api):
+    set_affiliate_settings(shop_url=SHOP, recurring_months="12")
+    secret = affiliate.create_webhook_secret(admin_user)["secret"]
+    partner_token = login(call_api, partner_user)
+    admin_token = login(call_api, admin_user)
+
+    # Old-style default link gets two browser clicks and one order before any named link exists.
+    default_link = link_for(partner_user)
+    assert client().get(f"/r/{default_link['code']}").status_code == 302
+    assert client().get(f"/r/{default_link['code']}").status_code == 302
+    def_order = post_webhook(secret, {
+        **ORDER, "order_id": "HIST-DEF-1", "amount": "1000.00", "ref": default_link["code"],
+    })
+    assert def_order.status_code == 200 and def_order.get_json()["status"] == "pending"
+
+    # Named link gets one click, one first payment (approved) and one subscription renewal (pending).
+    status, newsletter = call_api(
+        "POST", "/api/affiliate/me/links",
+        body={"name": "Newsletter", "landing_path": "/pricing"},
+        token=partner_token,
+    )
+    assert status == 201, newsletter
+    assert client().get(f"/r/{newsletter['code']}").status_code == 302
+
+    first_sub = post_webhook(secret, {
+        **ORDER, "order_id": "NL-FIRST-1", "amount": "2000.00",
+        "ref": newsletter["code"], "subscription_id": "sub-nl-1",
+    })
+    assert first_sub.status_code == 200 and first_sub.get_json()["status"] == "pending"
+    first_conv_id = first_sub.get_json()["conversion_id"]
+
+    renewal = post_webhook(secret, {
+        **ORDER, "order_id": "NL-REN-1", "amount": "500.00", "subscription_id": "sub-nl-1",
+    })
+    assert renewal.status_code == 200 and renewal.get_json()["status"] == "pending"
+
+    status, approved = call_api(
+        "POST", "/api/affiliate/conversions/approve",
+        body={"ids": [first_conv_id]},
+        token=admin_token,
+    )
+    assert status == 200, approved
+    [approved_item] = approved["results"]
+    assert approved_item["result"] == "approved"
+    with get_conn() as conn:
+        won_commission = conn.execute(
+            "SELECT commission FROM leads WHERE id = ?", (approved_item["lead_id"],),
+        ).fetchone()["commission"]
+
+    status, summary = call_api("GET", "/api/affiliate/me", token=partner_token)
+    assert status == 200, summary
+    assert summary["max_links"] == 10
+    assert summary["link_slots_left"] == 8
+    assert len(summary["links"]) == 2
+
+    def_row, nl_row = summary["links"]
+    assert def_row["id"] == default_link["id"]
+    assert def_row["is_default"] is True
+    assert def_row["name"] is None
+    assert def_row["status"] == "live"
+    assert def_row["clicks"] == 2
+    assert def_row["purchases"] == 1
+    assert def_row["renewals"] == 0
+    assert def_row["pending_count"] == 1
+    expected_def_pending = f"{Decimal(str(leads.affiliate_commission_forecast(partner_user['id'], Decimal('1000.00')))):.2f}"
+    assert def_row["pending_commission"] == expected_def_pending
+    assert def_row["approved_commission"] == "0.00"
+
+    assert nl_row["id"] == newsletter["id"]
+    assert nl_row["is_default"] is False
+    assert nl_row["name"] == "Newsletter"
+    assert nl_row["landing_path"] == "/pricing"
+    assert nl_row["status"] == "live"
+    assert nl_row["clicks"] == 1
+    assert nl_row["purchases"] == 1
+    assert nl_row["renewals"] == 1
+    assert nl_row["pending_count"] == 1
+    expected_nl_pending = f"{Decimal(str(leads.affiliate_commission_forecast(partner_user['id'], Decimal('500.00')))):.2f}"
+    assert nl_row["pending_commission"] == expected_nl_pending
+    assert nl_row["approved_commission"] == f"{Decimal(str(won_commission)):.2f}"
+
+
+def test_code_attributed_and_manually_assigned_orders_stay_outside_link_rows(
+        admin_user, partner_user, call_api):
+    set_affiliate_settings(shop_url=SHOP, recurring_months="12")
+    secret = affiliate.create_webhook_secret(admin_user)["secret"]
+    partner_token = login(call_api, partner_user)
+    admin_token = login(call_api, admin_user)
+
+    default_link = link_for(partner_user)
+    named = campaign_for(partner_user, "Newsletter", "/pricing")
+    coupon_for(partner_user, discount_code="PARTNER10")
+
+    # Same-partner order carrying both discount code and named link ref -> attribution = 'code' with link_id set.
+    code_resp = post_webhook(secret, {
+        **ORDER, "order_id": "CODE-AND-LINK-1", "amount": "1000.00",
+        "coupon": "PARTNER10", "ref": named["code"],
+    })
+    assert code_resp.status_code == 200 and code_resp.get_json()["status"] == "pending"
+
+    # Unattributed order later assigned manually by admin -> attribution IS NULL.
+    manual_resp = post_webhook(secret, {
+        **ORDER, "order_id": "MANUAL-1", "amount": "600.00",
+    })
+    assert manual_resp.status_code == 200 and manual_resp.get_json()["status"] == "unattributed"
+    manual_id = manual_resp.get_json()["conversion_id"]
+    status, _ = call_api(
+        "POST", f"/api/affiliate/conversions/{manual_id}/assign",
+        body={"partner_id": partner_user["id"]},
+        token=admin_token,
+    )
+    assert status == 200
+
+    # Confirm the code order indeed stored link_id on the conversion row so the test proves attribution filtering.
+    rows = {r["order_id"]: r for r in conversions()}
+    assert rows["CODE-AND-LINK-1"]["attribution"] == "code"
+    assert rows["CODE-AND-LINK-1"]["link_id"] == named["id"]
+    assert rows["MANUAL-1"]["attribution"] is None
+
+    status, summary = call_api("GET", "/api/affiliate/me", token=partner_token)
+    assert status == 200, summary
+    assert summary["purchases"] == 2
+    assert summary["pending_count"] == 2
+    expected_total_pending = (
+        Decimal(str(leads.affiliate_commission_forecast(partner_user["id"], Decimal("1000.00"))))
+        + Decimal(str(leads.affiliate_commission_forecast(partner_user["id"], Decimal("600.00"))))
+    )
+    assert summary["pending_commission"] == f"{expected_total_pending:.2f}"
+
+    assert [row["id"] for row in summary["links"]] == [default_link["id"], named["id"]]
+    for link_row in summary["links"]:
+        assert link_row["clicks"] == 0
+        assert link_row["purchases"] == 0
+        assert link_row["renewals"] == 0
+        assert link_row["pending_count"] == 0
+        assert link_row["pending_commission"] == "0.00"
+        assert link_row["approved_commission"] == "0.00"
+
+
+def test_link_results_price_partial_refund_pending_and_exclude_non_payable_statuses(
+        admin_user, partner_user, call_api):
+    set_affiliate_settings(shop_url=SHOP)
+    secret = affiliate.create_webhook_secret(admin_user)["secret"]
+    partner_token = login(call_api, partner_user)
+    admin_token = login(call_api, admin_user)
+    named = campaign_for(partner_user, "Campaign")
+
+    # Pending order with partial refund -> net 700.00 priced by forecast.
+    pending_id = post_webhook(secret, {
+        **ORDER, "order_id": "STAT-PEND", "amount": "1000.00", "ref": named["code"],
+    }).get_json()["conversion_id"]
+    post_webhook(secret, {
+        "event": "order.refunded", "order_id": "STAT-PEND",
+        "amount": "300.00", "currency": "PLN",
+    })
+
+    # Approved order later refunded -> status 'refund_after_approval', stays in purchases + approved_commission.
+    raa_id = post_webhook(secret, {
+        **ORDER, "order_id": "STAT-RAA", "amount": "500.00", "ref": named["code"],
+    }).get_json()["conversion_id"]
+    status, approved = call_api(
+        "POST", "/api/affiliate/conversions/approve", body={"ids": [raa_id]}, token=admin_token,
+    )
+    assert status == 200
+    raa_lead_id = approved["results"][0]["lead_id"]
+    post_webhook(secret, {
+        "event": "order.refunded", "order_id": "STAT-RAA",
+        "amount": "500.00", "currency": "PLN",
+    })
+
+    # Rejected and fully refunded pending orders -> excluded from link rows.
+    rej_id = post_webhook(secret, {
+        **ORDER, "order_id": "STAT-REJ", "amount": "400.00", "ref": named["code"],
+    }).get_json()["conversion_id"]
+    assert call_api(
+        "POST", "/api/affiliate/conversions/reject", body={"ids": [rej_id]}, token=admin_token,
+    )[0] == 200
+
+    post_webhook(secret, {
+        **ORDER, "order_id": "STAT-REF", "amount": "400.00", "ref": named["code"],
+    })
+    post_webhook(secret, {
+        "event": "order.refunded", "order_id": "STAT-REF",
+        "amount": "400.00", "currency": "PLN",
+    })
+
+    with get_conn() as conn:
+        raa_commission = conn.execute(
+            "SELECT commission FROM leads WHERE id = ?", (raa_lead_id,),
+        ).fetchone()["commission"]
+
+    status, summary = call_api("GET", "/api/affiliate/me", token=partner_token)
+    assert status == 200
+    [row] = summary["links"]
+    assert row["id"] == named["id"]
+    assert row["purchases"] == 2
+    assert row["renewals"] == 0
+    assert row["pending_count"] == 1
+    expected_pending = f"{Decimal(str(leads.affiliate_commission_forecast(partner_user['id'], Decimal('700.00')))):.2f}"
+    assert row["pending_commission"] == expected_pending
+    assert row["approved_commission"] == f"{Decimal(str(raa_commission)):.2f}"
+
+
+def test_partner_summary_orders_links_and_keeps_revoked_numbers_and_slots(
+        admin_user, partner_user, call_api):
+    set_affiliate_settings(shop_url=SHOP, max_links="4")
+    secret = affiliate.create_webhook_secret(admin_user)["secret"]
+    partner_token = login(call_api, partner_user)
+
+    default_link = link_for(partner_user)
+    older_live = campaign_for(partner_user, "Older")
+    newer_live = campaign_for(partner_user, "Newer")
+    revoked_link = campaign_for(partner_user, "Stopped")
+
+    assert client().get(f"/r/{revoked_link['code']}").status_code == 302
+    assert post_webhook(secret, {
+        **ORDER, "order_id": "REV-ORD-1", "amount": "800.00", "ref": revoked_link["code"],
+    }).status_code == 200
+
+    status, _ = call_api(
+        "POST", f"/api/affiliate/me/links/{revoked_link['id']}/revoke",
+        body={}, token=partner_token,
+    )
+    assert status == 200
+
+    status, summary = call_api("GET", "/api/affiliate/me", token=partner_token)
+    assert status == 200
+    assert [row["id"] for row in summary["links"]] == [
+        default_link["id"], newer_live["id"], older_live["id"], revoked_link["id"],
+    ]
+    assert [row["status"] for row in summary["links"]] == ["live", "live", "live", "revoked"]
+    assert summary["links"][3]["revoked_at"] is not None
+    assert summary["links"][3]["clicks"] == 1
+    assert summary["links"][3]["purchases"] == 1
+    assert summary["max_links"] == 4
+    assert summary["link_slots_left"] == 1
+
+    # Lowering max_links below active count clamps link_slots_left at 0.
+    set_affiliate_settings(shop_url=SHOP, max_links="2")
+    status, lowered = call_api("GET", "/api/affiliate/me", token=partner_token)
+    assert status == 200
+    assert lowered["max_links"] == 2
+    assert lowered["link_slots_left"] == 0
+
+
+def test_empty_partner_summary_and_two_partner_link_isolation(
+        admin_user, partner_user, partner_user_bronze, call_api):
+    set_affiliate_settings(shop_url=SHOP, max_links="7")
+    secret = affiliate.create_webhook_secret(admin_user)["secret"]
+
+    other_default = link_for(partner_user_bronze)
+    other_named = campaign_for(partner_user_bronze, "Bronze Promo")
+    assert client().get(f"/r/{other_named['code']}").status_code == 302
+    assert post_webhook(secret, {
+        **ORDER, "order_id": "BRONZE-1", "amount": "500.00", "ref": other_named["code"],
+    }).status_code == 200
+
+    status, empty = call_api("GET", "/api/affiliate/me", token=login(call_api, partner_user))
+    assert status == 200
+    assert empty["links"] == []
+    assert empty["max_links"] == 7
+    assert empty["link_slots_left"] == 7
+
+    own_named = campaign_for(partner_user, "Gold Promo")
+    status, gold = call_api("GET", "/api/affiliate/me", token=login(call_api, partner_user))
+    assert status == 200
+    assert [row["id"] for row in gold["links"]] == [own_named["id"]]
+    assert gold["link_slots_left"] == 6
+
+    status, bronze = call_api(
+        "GET", "/api/affiliate/me", token=login(call_api, partner_user_bronze),
+    )
+    assert status == 200
+    assert [row["id"] for row in bronze["links"]] == [other_default["id"], other_named["id"]]
+    assert bronze["link_slots_left"] == 5
