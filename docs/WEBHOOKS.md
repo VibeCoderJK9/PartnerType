@@ -13,6 +13,8 @@ Administrators configure outgoing webhooks in **Settings › Integrations › We
 
 Switching an address off marks its queued pending deliveries as `failed` with error code `endpoint_disabled`. After switching the address on again, you can queue any of those deliveries again from **Delivery history**.
 
+Webhook signing secrets are stored encrypted with a key derived from the instance session secret; changing the session secret makes stored signing secrets unreadable (deliveries then fail with `secret_unreadable`), so an administrator replaces each secret afterwards using **Replace secret**.
+
 ## Events
 
 Every event carries identifiers, stages, amounts and currency only. Lead and payout events use the installation currency from Settings; affiliate conversion events use the order's currency.
