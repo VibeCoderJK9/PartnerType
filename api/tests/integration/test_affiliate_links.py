@@ -1,7 +1,10 @@
 """A partner's personal referral link."""
 import pytest
 
-from api.tests.integration.affiliate_helpers import login, set_affiliate_settings
+from api.db import get_conn
+from api.tests.integration.affiliate_helpers import (
+    campaign_for, login, set_affiliate_settings,
+)
 
 
 @pytest.fixture
@@ -65,3 +68,27 @@ def test_a_code_already_taken_by_another_partner_is_drawn_again(
                             token=login(call_api, partner_user_bronze))
     assert status == 200, body
     assert body["link"]["code"] == "freshcode1"
+
+
+def test_default_link_stays_separate_when_a_named_link_was_created_first(
+        enabled, partner_user, call_api):
+    named = campaign_for(partner_user, "Newsletter", "/pricing")
+    token = login(call_api, partner_user)
+
+    status, first = call_api("POST", "/api/affiliate/me/link", body={}, token=token)
+    assert status == 200, first
+    default_code = first["link"]["code"]
+    assert default_code != named["code"]
+
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT name FROM affiliate_links WHERE code = ?", (default_code,)
+        ).fetchone()
+    assert row["name"] is None
+
+    _, again = call_api("POST", "/api/affiliate/me/link", body={}, token=token)
+    assert again["link"]["code"] == default_code
+
+    status, summary = call_api("GET", "/api/affiliate/me", token=token)
+    assert status == 200
+    assert summary["link"]["code"] == default_code

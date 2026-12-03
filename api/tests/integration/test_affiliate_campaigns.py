@@ -3,10 +3,12 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from api import affiliate
 from api.config import Config
 from api.db import get_conn
 from api.tests.integration.affiliate_helpers import (
-    client, login, set_affiliate_settings,
+    ORDER, campaign_for, client, conversions, link_for, login, post_webhook,
+    set_affiliate_settings,
 )
 
 SHOP = "https://shop.example.com/"
@@ -221,3 +223,42 @@ def test_unknown_field_in_link_create_is_refused(enabled, partner_user, call_api
     )
     assert status == 400
     assert _link_count() == before
+
+
+def test_default_link_and_named_link_redirect_count_and_attribute_separately(
+        admin_user, partner_user):
+    set_affiliate_settings(shop_url="https://shop.example.com/shop?utm=default")
+    secret = affiliate.create_webhook_secret(admin_user)["secret"]
+    default_link = link_for(partner_user)
+    named_link = campaign_for(partner_user, "Pricing", "/pricing?utm=pricing")
+
+    default_resp = client().get(f"/r/{default_link['code']}")
+    named_resp = client().get(f"/r/{named_link['code']}")
+    assert default_resp.status_code == 302
+    assert named_resp.status_code == 302
+
+    default_target = urlsplit(default_resp.headers["Location"])
+    named_target = urlsplit(named_resp.headers["Location"])
+    assert f"{default_target.scheme}://{default_target.netloc}{default_target.path}" == (
+        "https://shop.example.com/shop"
+    )
+    assert f"{named_target.scheme}://{named_target.netloc}{named_target.path}" == (
+        "https://shop.example.com/pricing"
+    )
+    default_query = parse_qs(default_target.query)
+    named_query = parse_qs(named_target.query)
+    assert default_query["utm"] == ["default"]
+    assert named_query["utm"] == ["pricing"]
+
+    clicks = _clicks()
+    assert [c["link_id"] for c in clicks] == [default_link["id"], named_link["id"]]
+
+    r1 = post_webhook(secret, {**ORDER, "order_id": "DEF-1", "ref": default_query["pt_click"][0]})
+    r2 = post_webhook(secret, {**ORDER, "order_id": "NAM-1", "ref": named_query["pt_click"][0]})
+    assert r1.get_json()["status"] == "pending"
+    assert r2.get_json()["status"] == "pending"
+    rows = conversions()
+    assert [(r["order_id"], r["partner_id"], r["link_id"]) for r in rows] == [
+        ("DEF-1", partner_user["id"], default_link["id"]),
+        ("NAM-1", partner_user["id"], named_link["id"]),
+    ]
