@@ -7,10 +7,11 @@ from psycopg import errors
 from api import affiliate
 from api.db import get_conn, run_maintenance
 from api.tests.integration.affiliate_helpers import (
-    ORDER, client, enable, link_for, post_webhook, set_affiliate_settings,
+    ORDER, campaign_for, client, enable, link_for, post_webhook, set_affiliate_settings,
 )
 
 SHOP = "https://shop.example.com/"
+PREVIEW_UA = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"
 
 
 @pytest.fixture
@@ -229,3 +230,81 @@ def test_database_check_refuses_coarse_bad_landing_paths(partner_user, bad_path)
                VALUES (?, ?, ?, ?)""",
             (partner_user["id"], "badchk0001", "Bad", bad_path),
         )
+
+
+def test_a_link_preview_reaches_the_shop_and_is_not_counted(link):
+    response = client().get(f"/r/{link['code']}", headers={"User-Agent": PREVIEW_UA})
+    assert response.status_code == 302
+    target = urlsplit(response.headers["Location"])
+    assert f"{target.scheme}://{target.netloc}{target.path}" == SHOP
+    assert parse_qs(target.query) == {"pt_ref": [link["code"]]}
+    assert _clicks() == []
+
+
+def test_a_head_request_reaches_the_shop_and_is_not_counted(link):
+    response = client().head(f"/r/{link['code']}")
+    assert response.status_code == 302
+    target = urlsplit(response.headers["Location"])
+    assert f"{target.scheme}://{target.netloc}{target.path}" == SHOP
+    assert parse_qs(target.query) == {"pt_ref": [link["code"]]}
+    assert _clicks() == []
+
+
+def test_an_empty_user_agent_reaches_the_shop_and_is_not_counted(link, monkeypatch):
+    seen = []
+    real_is_bot = affiliate.is_bot
+
+    def spy(method, user_agent):
+        seen.append((method, user_agent))
+        return real_is_bot(method, user_agent)
+
+    monkeypatch.setattr(affiliate, "is_bot", spy)
+    response = client().get(f"/r/{link['code']}", headers={"User-Agent": ""})
+    assert seen == [("GET", "")]
+    assert response.status_code == 302
+    target = urlsplit(response.headers["Location"])
+    assert f"{target.scheme}://{target.netloc}{target.path}" == SHOP
+    assert parse_qs(target.query) == {"pt_ref": [link["code"]]}
+    assert _clicks() == []
+
+
+def test_a_link_preview_of_a_named_link_reaches_its_landing_page_uncounted(
+        admin_user, partner_user):
+    set_affiliate_settings(shop_url=SHOP)
+    named = campaign_for(partner_user, "Newsletter", "/pricing?utm_source=newsletter")
+    response = client().get(f"/r/{named['code']}", headers={"User-Agent": PREVIEW_UA})
+    assert response.status_code == 302
+    target = urlsplit(response.headers["Location"])
+    assert f"{target.scheme}://{target.netloc}{target.path}" == "https://shop.example.com/pricing"
+    assert parse_qs(target.query) == {
+        "utm_source": ["newsletter"],
+        "pt_ref": [named["code"]],
+    }
+    assert _clicks() == []
+
+
+def test_a_revoked_link_answers_404_to_previews_and_head(link):
+    with get_conn() as conn:
+        conn.execute("UPDATE affiliate_links SET revoked_at = now() WHERE id = ?", (link["id"],))
+    assert client().get(f"/r/{link['code']}", headers={"User-Agent": PREVIEW_UA}).status_code == 404
+    assert client().head(f"/r/{link['code']}").status_code == 404
+    assert _clicks() == []
+
+
+def test_unknown_inactive_and_disabled_links_answer_404_to_previews_and_head(
+        link, partner_user):
+    app = client()
+    assert app.get("/r/zzzzzzzzzz", headers={"User-Agent": PREVIEW_UA}).status_code == 404
+    assert app.head("/r/zzzzzzzzzz").status_code == 404
+
+    with get_conn() as conn:
+        conn.execute("UPDATE users SET active = 0 WHERE id = ?", (partner_user["id"],))
+    assert app.get(f"/r/{link['code']}", headers={"User-Agent": PREVIEW_UA}).status_code == 404
+    assert app.head(f"/r/{link['code']}").status_code == 404
+
+    with get_conn() as conn:
+        conn.execute("UPDATE users SET active = 1 WHERE id = ?", (partner_user["id"],))
+    set_affiliate_settings(enabled="0")
+    assert app.get(f"/r/{link['code']}", headers={"User-Agent": PREVIEW_UA}).status_code == 404
+    assert app.head(f"/r/{link['code']}").status_code == 404
+    assert _clicks() == []

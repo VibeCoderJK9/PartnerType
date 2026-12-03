@@ -1258,15 +1258,85 @@ def shop_address(shop_url, code, click_id=None):
     return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", urlencode(query), ""))
 
 
-def follow_link(code, address):
+_BOT_TOKEN_RE = re.compile(r"bot(?:[/;)\-]|\s\(|$)")
+_BOT_SUBSTRINGS = (
+    "crawler",
+    "spider",
+    "slurp",
+    "facebookexternalhit",
+    "facebot",
+    "whatsapp/",
+    "skypeuripreview",
+    "bingpreview",
+    "web preview",
+    "link preview",
+    "embedly",
+    "iframely",
+    "vkshare",
+    "outbrain",
+    "quora link preview",
+    "chatgpt-user",
+    "mediapartners-google",
+    "google-inspectiontool",
+    "lighthouse",
+    "headlesschrome",
+    "phantomjs",
+    "python-requests",
+    "python-urllib",
+    "aiohttp",
+    "httpx",
+    "curl/",
+    "wget/",
+    "go-http-client",
+    "java/",
+    "apache-httpclient",
+    "libwww-perl",
+    "node-fetch",
+    "axios/",
+    "postmanruntime",
+    "uptimerobot",
+    "pingdom",
+    "statuscake",
+    "site24x7",
+    "ahrefs",
+    "semrush",
+    "mj12",
+    "dotbot",
+    "petalbot",
+    "bytespider",
+    "perplexity",
+)
+
+
+def is_bot(method, user_agent):
+    """Whether a redirect visit comes from a crawler, link preview or HEAD check.
+
+    The User-Agent is read for this one decision and never stored or logged.
+    """
+    if str(method or "").upper() == "HEAD":
+        return True
+    if not isinstance(user_agent, str):
+        return True
+    ua = user_agent.strip().lower()
+    if not ua:
+        return True
+    if _BOT_TOKEN_RE.search(ua):
+        return True
+    return any(token in ua for token in _BOT_SUBSTRINGS)
+
+
+def follow_link(code, address, method="GET", user_agent=""):
     """Count one click on a live link; return the shop address to send the
     visitor to, or None when the link does not work (any reason, one answer).
 
-    The code is the only input: nothing else from the request reaches the
-    address, so the redirect can never point anywhere but the shop.
+    The code, the request method and the User-Agent are the inputs; only the
+    code and the stored landing path shape the address, so the redirect can
+    never point anywhere but the shop. Crawlers and link previews still reach
+    the shop without spending click budget or writing a click row.
     """
     if not isinstance(code, str) or not re.fullmatch(r"[a-z0-9]{10}", code):
         return None
+    bot = is_bot(method, user_agent)
     with system_context("affiliate link redirect"):
         settings = current_settings()
         if settings[KEY_ENABLED] != "1":
@@ -1277,16 +1347,19 @@ def follow_link(code, address):
             return None
         if not shop_url:
             return None
-        # The limits stop inflated click counts, never a visit: many real
-        # buyers share one address (mobile carriers, offices, public Wi-Fi),
-        # and the shop address is fixed, so over a limit the visitor is still
-        # sent on and only the click goes uncounted. The visitor's own limit
-        # comes first, so one sender over it never spends the instance-wide
-        # budget that every buyer shares.
-        from api.gateway import limits
-        counted, _ = limits.consume(_visitor_bucket(address), CLICKS_PER_MINUTE_PER_VISITOR, 60)
-        if counted:
-            counted, _ = limits.consume("affiliate:clicks", CLICKS_PER_MINUTE, 60)
+        if bot:
+            counted = False
+        else:
+            # The limits stop inflated click counts, never a visit: many real
+            # buyers share one address (mobile carriers, offices, public Wi-Fi),
+            # and the shop address is fixed, so over a limit the visitor is still
+            # sent on and only the click goes uncounted. The visitor's own limit
+            # comes first, so one sender over it never spends the instance-wide
+            # budget that every buyer shares.
+            from api.gateway import limits
+            counted, _ = limits.consume(_visitor_bucket(address), CLICKS_PER_MINUTE_PER_VISITOR, 60)
+            if counted:
+                counted, _ = limits.consume("affiliate:clicks", CLICKS_PER_MINUTE, 60)
         with get_conn() as conn:
             link = conn.execute(
                 """SELECT l.id, l.partner_id, l.landing_path FROM affiliate_links l
@@ -2130,7 +2203,9 @@ def register(app, config):
 
     def affiliate_redirect(code):
         from flask import Response
-        target = follow_link(code, request.remote_addr)
+        target = follow_link(
+            code, request.remote_addr, request.method, request.headers.get("User-Agent", ""),
+        )
         if target is None:
             return Response(status=404)
         return Response(status=302, headers={"Location": target, "Cache-Control": "no-store"})

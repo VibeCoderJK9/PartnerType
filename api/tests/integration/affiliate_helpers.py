@@ -8,6 +8,10 @@ from api import affiliate
 from api.db import get_conn
 
 ORDER = {"event": "order.paid", "order_id": "A-1001", "amount": "1000.00", "currency": "PLN"}
+BROWSER_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
 
 
 def set_affiliate_settings(**values):
@@ -29,7 +33,9 @@ def enable(admin):
 
 def client():
     import server
-    return server.create_app().test_client()
+    test_client = server.create_app().test_client()
+    test_client.environ_base["HTTP_USER_AGENT"] = BROWSER_UA
+    return test_client
 
 
 def post_webhook(secret, payload, *, timestamp=None, signature=None, raw=None, headers=None,
