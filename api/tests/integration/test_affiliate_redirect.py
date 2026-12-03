@@ -1,4 +1,5 @@
 """GET /r/<code>: count the click and send the visitor to the shop, and only there."""
+import logging
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -7,7 +8,8 @@ from psycopg import errors
 from api import affiliate
 from api.db import get_conn, run_maintenance
 from api.tests.integration.affiliate_helpers import (
-    ORDER, campaign_for, client, enable, link_for, post_webhook, set_affiliate_settings,
+    ORDER, campaign_for, client, conversions, enable, link_for, post_webhook,
+    set_affiliate_settings,
 )
 
 SHOP = "https://shop.example.com/"
@@ -308,3 +310,74 @@ def test_unknown_inactive_and_disabled_links_answer_404_to_previews_and_head(
     assert app.get(f"/r/{link['code']}", headers={"User-Agent": PREVIEW_UA}).status_code == 404
     assert app.head(f"/r/{link['code']}").status_code == 404
     assert _clicks() == []
+
+
+def test_crawlers_do_not_spend_the_click_budget(link, monkeypatch):
+    monkeypatch.setattr(affiliate, "CLICKS_PER_MINUTE_PER_VISITOR", 2)
+    monkeypatch.setattr(affiliate, "CLICKS_PER_MINUTE", 3)
+    app = client()
+    address = {"REMOTE_ADDR": "203.0.113.55"}
+    for _ in range(10):
+        response = app.get(
+            f"/r/{link['code']}",
+            headers={"User-Agent": PREVIEW_UA},
+            environ_base=address,
+        )
+        assert response.status_code == 302
+        assert "pt_click" not in parse_qs(urlsplit(response.headers["Location"]).query)
+    assert _clicks() == []
+    with get_conn() as conn:
+        windows = conn.execute("SELECT bucket FROM api_rate_windows").fetchall()
+    assert windows == []
+
+    buyer = app.get(f"/r/{link['code']}", environ_base=address)
+    assert buyer.status_code == 302
+    query = parse_qs(urlsplit(buyer.headers["Location"]).query)
+    [click] = _clicks()
+    assert query == {"pt_ref": [link["code"]], "pt_click": [click["click_id"]]}
+
+
+def test_redirect_stores_and_logs_no_user_agent(link, caplog):
+    bot_ua = "UniquePreviewMarkerBot/1.0 (+https://example.invalid/marker)"
+    browser_ua = (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36 UniqueBrowserMarker"
+    )
+    caplog.set_level(logging.DEBUG)
+    app = client()
+    assert app.get(f"/r/{link['code']}", headers={"User-Agent": bot_ua}).status_code == 302
+    assert app.get(f"/r/{link['code']}", headers={"User-Agent": browser_ua}).status_code == 302
+
+    with get_conn() as conn:
+        columns = [
+            row["column_name"] for row in conn.execute(
+                """SELECT column_name FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = 'affiliate_clicks'
+                    ORDER BY ordinal_position"""
+            ).fetchall()
+        ]
+    assert columns == ["id", "click_id", "link_id", "partner_id", "created_at"]
+    logged = caplog.text + "\n" + "\n".join(record.getMessage() for record in caplog.records)
+    assert bot_ua not in logged
+    assert "UniquePreviewMarkerBot" not in logged
+    assert browser_ua not in logged
+    assert "UniqueBrowserMarker" not in logged
+    assert len(_clicks()) == 1
+
+
+def test_a_code_from_a_preview_redirect_still_attributes_an_order(
+        admin_user, link, partner_user):
+    secret = enable(admin_user)
+    response = client().get(f"/r/{link['code']}", headers={"User-Agent": PREVIEW_UA})
+    assert response.status_code == 302
+    query = parse_qs(urlsplit(response.headers["Location"]).query)
+    assert "pt_click" not in query
+    code = query["pt_ref"][0]
+    webhook = post_webhook(secret, {**ORDER, "ref": code})
+    assert webhook.status_code == 200
+    assert webhook.get_json()["status"] == "pending"
+    [conv] = conversions()
+    assert conv["status"] == "pending"
+    assert conv["partner_id"] == partner_user["id"]
+    assert conv["link_id"] == link["id"]
+    assert conv["click_id"] is None
