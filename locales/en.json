@@ -1912,6 +1912,7 @@
     "audit_action_affiliate_coupon_create": "Discount code assigned to a partner",
     "audit_action_affiliate_coupon_revoke": "Discount code revoked",
     "audit_action_affiliate_link_create": "Referral link created",
+    "audit_action_affiliate_link_revoke": "Referral link switched off",
     "audit_action_webhook_create": "Webhook address added",
     "audit_action_webhook_update": "Webhook address changed",
     "audit_action_webhook_delete": "Webhook address deleted",

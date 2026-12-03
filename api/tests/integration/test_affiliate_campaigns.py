@@ -839,3 +839,214 @@ def test_signed_out_cannot_use_partner_link_revoke_endpoint(enabled, partner_use
         assert conn.execute(
             "SELECT revoked_at FROM affiliate_links WHERE id = ?", (own["id"],),
         ).fetchone()["revoked_at"] is None
+
+
+def test_admin_switches_off_any_partners_named_link_and_refuses_repeat_missing_and_default(
+        enabled, admin_user, partner_user, call_api):
+    admin_token = login(call_api, admin_user)
+    default_link = link_for(partner_user)
+    named = campaign_for(partner_user, "Fair 2027", "/fair")
+
+    status, revoked = call_api(
+        "POST", f"{ADMIN_LINKS}/{named['id']}/revoke", body={}, token=admin_token,
+    )
+    assert status == 200, revoked
+    assert revoked["id"] == named["id"]
+    assert revoked["code"] == named["code"]
+    assert revoked["name"] == "Fair 2027"
+    assert revoked["status"] == "revoked"
+    assert revoked["revoked_at"]
+    assert client().get(f"/r/{named['code']}").status_code == 404
+
+    status, again = call_api(
+        "POST", f"{ADMIN_LINKS}/{named['id']}/revoke", body={}, token=admin_token,
+    )
+    assert (status, again["code"]) == (409, "already_revoked")
+
+    status, missing = call_api(
+        "POST", f"{ADMIN_LINKS}/999999/revoke", body={}, token=admin_token,
+    )
+    assert (status, missing["code"]) == (404, "not_found")
+
+    status, zero = call_api("POST", f"{ADMIN_LINKS}/0/revoke", body={}, token=admin_token)
+    assert status == 400
+    assert zero["error"] == "Nieprawidłowy link."
+
+    non_numeric = client().post(
+        f"{ADMIN_LINKS}/abc/revoke",
+        json={},
+        headers={"Origin": "http://localhost:8000", "Cookie": f"ph_test_test_session={admin_token}"},
+    )
+    assert non_numeric.status_code == 404
+
+    status, default_refused = call_api(
+        "POST", f"{ADMIN_LINKS}/{default_link['id']}/revoke", body={}, token=admin_token,
+    )
+    assert (status, default_refused["code"]) == (409, "default_link")
+    assert default_refused["error"] == MAIN_LINK_REFUSED
+    assert client().get(f"/r/{default_link['code']}").status_code == 302
+    with get_conn() as conn:
+        assert conn.execute(
+            "SELECT revoked_at FROM affiliate_links WHERE id = ?", (default_link["id"],),
+        ).fetchone()["revoked_at"] is None
+
+
+@pytest.mark.parametrize("who", ["manager_user", "partner_user", "observer"])
+def test_only_the_administrator_switches_off_links_on_admin_route(
+        enabled, who, request, partner_user_bronze, call_api):
+    named = campaign_for(partner_user_bronze, "Fair 2027")
+    token = (request.getfixturevalue("observer_token") if who == "observer"
+             else login(call_api, request.getfixturevalue(who)))
+    status, _ = call_api(
+        "POST", f"{ADMIN_LINKS}/{named['id']}/revoke", body={}, token=token,
+    )
+    assert status == 403
+    with get_conn() as conn:
+        assert conn.execute(
+            "SELECT revoked_at FROM affiliate_links WHERE id = ?", (named["id"],),
+        ).fetchone()["revoked_at"] is None
+
+
+def test_signed_out_and_direct_non_admin_cannot_revoke_via_admin_path(
+        enabled, manager_user, partner_user, partner_user_bronze, call_api):
+    named = campaign_for(partner_user_bronze, "Fair 2027")
+    status, _ = call_api("POST", f"{ADMIN_LINKS}/{named['id']}/revoke", body={})
+    assert status == 401
+    for caller in (manager_user, partner_user):
+        with user_context(caller), pytest.raises(PermissionError):
+            affiliate.revoke_link(caller, named["id"])
+    with get_conn() as conn:
+        assert conn.execute(
+            "SELECT revoked_at FROM affiliate_links WHERE id = ?", (named["id"],),
+        ).fetchone()["revoked_at"] is None
+
+
+def test_partner_and_admin_link_switch_off_are_audited(
+        enabled, admin_user, partner_user, call_api, mocker):
+    mocker.stopall()
+    partner_token = login(call_api, partner_user)
+    admin_token = login(call_api, admin_user)
+    first = campaign_for(partner_user, "Newsletter")
+    second = campaign_for(partner_user, "Fair 2027")
+
+    status, _ = call_api(
+        "POST", f"/api/affiliate/me/links/{first['id']}/revoke", body={}, token=partner_token,
+    )
+    assert status == 200
+    status, _ = call_api(
+        "POST", f"{ADMIN_LINKS}/{second['id']}/revoke", body={}, token=admin_token,
+    )
+    assert status == 200
+
+    with get_conn() as conn:
+        entries = conn.execute(
+            """SELECT action, entity, entity_id, user_id, detail
+                 FROM audit_log
+                WHERE action = 'affiliate.link_revoke'
+                ORDER BY id""",
+        ).fetchall()
+
+    assert [(e["entity"], e["entity_id"], e["user_id"], e["detail"]) for e in entries] == [
+        ("affiliate_link", str(first["id"]), partner_user["id"], first["code"]),
+        ("affiliate_link", str(second["id"]), admin_user["id"], second["code"]),
+    ]
+
+
+def test_gdpr_export_lists_link_names_and_paths_and_erasure_blanks_them(
+        enabled, admin_user, partner_user, partner_user_bronze, call_api):
+    from api import gdpr
+
+    secret = affiliate.create_webhook_secret(admin_user)["secret"]
+    partner_token = login(call_api, partner_user)
+    default_link = link_for(partner_user)
+    live_named = campaign_for(partner_user, "Newsletter", "/pricing?utm=nl")
+    revoked_named = campaign_for(partner_user, "Winter", "/winter")
+    other_link = campaign_for(partner_user_bronze, "Bronze", "/bronze")
+
+    status, _ = call_api(
+        "POST", f"/api/affiliate/me/links/{revoked_named['id']}/revoke",
+        body={}, token=partner_token,
+    )
+    assert status == 200
+    with get_conn() as conn:
+        earlier_revoked_at = conn.execute(
+            "SELECT revoked_at FROM affiliate_links WHERE id = ?", (revoked_named["id"],),
+        ).fetchone()["revoked_at"]
+
+    order_resp = post_webhook(secret, {**ORDER, "order_id": "GDPR-LINK-1", "ref": live_named["code"]})
+    assert order_resp.status_code == 200
+    assert order_resp.get_json()["status"] == "pending"
+
+    document = gdpr.export_person(partner_user["email"], admin_user)
+    exported = document["affiliate_links"]
+    expected_keys = {"id", "code", "name", "landing_path", "created_at", "revoked_at"}
+    assert [set(item) for item in exported] == [expected_keys, expected_keys, expected_keys]
+    assert [(item["id"], item["code"], item["name"], item["landing_path"], item["revoked_at"] is not None)
+            for item in exported] == [
+        (default_link["id"], default_link["code"], None, None, False),
+        (live_named["id"], live_named["code"], "Newsletter", "/pricing?utm=nl", False),
+        (revoked_named["id"], revoked_named["code"], "Winter", "/winter", True),
+    ]
+    assert other_link["id"] not in {item["id"] for item in exported}
+
+    gdpr.erase_person(partner_user["email"], admin_user, confirm=True)
+
+    with get_conn() as conn:
+        erased_rows = conn.execute(
+            """SELECT id, name, landing_path, revoked_at
+                 FROM affiliate_links
+                WHERE partner_id = ?
+                ORDER BY id""",
+            (partner_user["id"],),
+        ).fetchall()
+        other_row = conn.execute(
+            "SELECT name, landing_path, revoked_at FROM affiliate_links WHERE id = ?",
+            (other_link["id"],),
+        ).fetchone()
+
+    assert len(erased_rows) == 3
+    for row in erased_rows:
+        assert row["revoked_at"] is not None
+        assert row["name"] is None
+        assert row["landing_path"] is None
+    assert erased_rows[2]["revoked_at"] == earlier_revoked_at
+
+    assert other_row["name"] == "Bronze"
+    assert other_row["landing_path"] == "/bronze"
+    assert other_row["revoked_at"] is None
+
+    [conv] = conversions()
+    assert conv["order_id"] == "GDPR-LINK-1"
+    assert conv["link_id"] == live_named["id"]
+
+
+def test_order_from_revoked_links_click_is_unattributed_while_live_link_attributes(
+        enabled, admin_user, partner_user, call_api):
+    secret = affiliate.create_webhook_secret(admin_user)["secret"]
+    partner_token = login(call_api, partner_user)
+    stopped = campaign_for(partner_user, "Spring", "/spring")
+    still_live = campaign_for(partner_user, "Summer", "/summer")
+
+    visit = client().get(f"/r/{stopped['code']}")
+    assert visit.status_code == 302
+    click_id = parse_qs(urlsplit(visit.headers["Location"]).query)["pt_click"][0]
+
+    status, _ = call_api(
+        "POST", f"/api/affiliate/me/links/{stopped['id']}/revoke", body={}, token=partner_token,
+    )
+    assert status == 200
+
+    unattr = post_webhook(secret, {**ORDER, "order_id": "POST-REV-1", "ref": click_id})
+    assert unattr.status_code == 200
+    assert unattr.get_json()["status"] == "unattributed"
+
+    live_order = post_webhook(secret, {**ORDER, "order_id": "POST-REV-2", "ref": still_live["code"]})
+    assert live_order.status_code == 200
+    assert live_order.get_json()["status"] == "pending"
+
+    rows = conversions()
+    assert [(r["order_id"], r["status"], r["partner_id"], r["link_id"], r["click_id"])
+            for r in rows] == [
+        ("POST-REV-1", "unattributed", None, None, None),
+        ("POST-REV-2", "pending", partner_user["id"], still_live["id"], None),
+    ]

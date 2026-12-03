@@ -1948,6 +1948,7 @@
     "audit_action_affiliate_coupon_create": "Przypisano kod rabatowy partnerowi",
     "audit_action_affiliate_coupon_revoke": "Unieważniono kod rabatowy",
     "audit_action_affiliate_link_create": "Utworzono link polecający",
+    "audit_action_affiliate_link_revoke": "Wyłączono link polecający",
     "audit_action_webhook_create": "Dodano adres webhooka",
     "audit_action_webhook_update": "Zmieniono adres webhooka",
     "audit_action_webhook_delete": "Usunięto adres webhooka",

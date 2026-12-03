@@ -2733,6 +2733,10 @@ def _route_link_create(user, groups, qs, body):
     return 201, create_link(user, data, partner_id=data.get("partner_id"))
 
 
+def _route_link_revoke(user, groups, qs, body):
+    return 200, revoke_link(user, groups["id"])
+
+
 def _route_me(user, groups, qs, body):
     return 200, my_summary(user)
 
@@ -2847,6 +2851,7 @@ _ROUTES = {
     "affiliate_my_link_create": _route_my_link_create,
     "affiliate_my_link_revoke": _route_my_link_revoke,
     "affiliate_link_create": _route_link_create,
+    "affiliate_link_revoke": _route_link_revoke,
     "affiliate_conversions": _route_conversions,
     "affiliate_approve": _route_approve,
     "affiliate_reject": _route_reject,
