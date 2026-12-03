@@ -113,3 +113,111 @@ def test_staff_cannot_use_the_partner_link_create_endpoint(enabled, who, request
 def test_signed_out_cannot_create_a_named_link(enabled, call_api):
     status, _ = call_api("POST", "/api/affiliate/me/links", body={"name": "Newsletter"})
     assert status == 401
+
+
+def _link_count():
+    with get_conn() as conn:
+        return conn.execute("SELECT count(*) FROM affiliate_links").fetchone()[0]
+
+
+REFUSED_LANDING_PATHS = [
+    "//evil.example",
+    "/\\evil.example",
+    "\\\\evil.example",
+    "javascript:alert(1)",
+    "https://evil.example/x",
+    "evil.example",
+    "/a\\b",
+    "/a/%2e%2e/b",
+    "/a/%2E/b",
+    "/a%2Fb",
+    "/a%2fb",
+    "/a%5cb",
+    "/a/../b",
+    "/a/./b",
+    "/..",
+    "/a@evil.example",
+    "/@evil.example",
+    "/a#frag",
+    "/a b",
+    "/a\tb",
+    "/a\x00b",
+    "/a\r\nLocation: x",
+    "/a%00b",
+    "/a%0d%0ab",
+    "/a%7fb",
+    "/p?x=%0d%0a",
+    "/ł",
+    "/a%",
+    "/a%zz",
+    "/" + "a" * 300,
+    12,
+    ["/a"],
+]
+
+
+@pytest.mark.parametrize("landing_path", REFUSED_LANDING_PATHS)
+def test_hostile_or_malformed_landing_path_is_refused_with_nothing_stored(
+        enabled, partner_user, call_api, landing_path):
+    before = _link_count()
+    status, _ = call_api(
+        "POST", "/api/affiliate/me/links",
+        body={"name": "Campaign", "landing_path": landing_path},
+        token=login(call_api, partner_user),
+    )
+    assert status == 400
+    assert _link_count() == before
+
+
+@pytest.mark.parametrize("name", [
+    "a" * 61,
+    "",
+    "   ",
+    "a" + chr(0x202E) + "b",
+    "a\x07b",
+    None,
+    123,
+])
+def test_invalid_link_name_is_refused_with_nothing_stored(enabled, partner_user, call_api, name):
+    before = _link_count()
+    status, _ = call_api(
+        "POST", "/api/affiliate/me/links",
+        body={"name": name},
+        token=login(call_api, partner_user),
+    )
+    assert status == 400
+    assert _link_count() == before
+
+
+@pytest.mark.parametrize("name", ["A", "a" * 60])
+def test_boundary_link_names_are_accepted(enabled, partner_user, call_api, name):
+    status, body = call_api(
+        "POST", "/api/affiliate/me/links",
+        body={"name": name},
+        token=login(call_api, partner_user),
+    )
+    assert status == 201, body
+    assert body["name"] == name
+
+
+def test_duplicate_live_name_in_another_letter_case_is_409(enabled, partner_user, call_api):
+    token = login(call_api, partner_user)
+    status, _ = call_api("POST", "/api/affiliate/me/links", body={"name": "Newsletter"}, token=token)
+    assert status == 201
+    before = _link_count()
+    status, body = call_api(
+        "POST", "/api/affiliate/me/links", body={"name": "NEWSLETTER"}, token=token)
+    assert status == 409
+    assert body["code"] == "link_name_taken"
+    assert _link_count() == before
+
+
+def test_unknown_field_in_link_create_is_refused(enabled, partner_user, call_api):
+    before = _link_count()
+    status, _ = call_api(
+        "POST", "/api/affiliate/me/links",
+        body={"name": "Promo", "url": "https://shop.example.com/promo"},
+        token=login(call_api, partner_user),
+    )
+    assert status == 400
+    assert _link_count() == before

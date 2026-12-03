@@ -2,6 +2,7 @@
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from psycopg import errors
 
 from api import affiliate
 from api.db import get_conn, run_maintenance
@@ -182,3 +183,49 @@ def test_a_stored_shop_address_that_is_no_longer_valid_is_not_followed(link):
                      "WHERE key = 'affiliate_shop_url'")
     assert client().get(f"/r/{link['code']}").status_code == 404
     assert _clicks() == []
+
+
+@pytest.mark.parametrize("tampered_path", [
+    "/a/../b",
+    "/%2F%2Fevil.example",
+    "/a@evil.example",
+    "/x#y",
+])
+def test_tampered_landing_path_falls_back_to_plain_shop_address(
+        admin_user, partner_user, tampered_path):
+    set_affiliate_settings(shop_url="https://shop.example.com/offer?utm=shop")
+    with get_conn() as conn:
+        row = conn.execute(
+            """INSERT INTO affiliate_links (partner_id, code, name, landing_path)
+               VALUES (?, ?, ?, ?) RETURNING id, code""",
+            (partner_user["id"], "tamper0001", "Tampered", tampered_path),
+        ).fetchone()
+    response = client().get(f"/r/{row['code']}")
+    assert response.status_code == 302
+    location = response.headers["Location"]
+    assert "evil" not in location
+    target = urlsplit(location)
+    assert f"{target.scheme}://{target.netloc}{target.path}" == "https://shop.example.com/offer"
+    [click] = _clicks()
+    assert click["link_id"] == row["id"]
+    assert parse_qs(target.query) == {
+        "utm": ["shop"],
+        "pt_ref": [row["code"]],
+        "pt_click": [click["click_id"]],
+    }
+
+
+@pytest.mark.parametrize("bad_path", [
+    "//evil.example",
+    "/\\evil",
+    "https://evil.example",
+    "/a b",
+    "/" + "a" * 300,
+])
+def test_database_check_refuses_coarse_bad_landing_paths(partner_user, bad_path):
+    with pytest.raises(errors.CheckViolation), get_conn() as conn:
+        conn.execute(
+            """INSERT INTO affiliate_links (partner_id, code, name, landing_path)
+               VALUES (?, ?, ?, ?)""",
+            (partner_user["id"], "badchk0001", "Bad", bad_path),
+        )
