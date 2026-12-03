@@ -619,3 +619,39 @@ def test_row_cap_bounds_new_default_link_while_live_default_keeps_returning(
     assert status == 200
     assert again["link"]["code"] == default_code
     assert _link_count() == before_b
+
+
+def test_partner_and_admin_link_creation_are_audited(
+        enabled, admin_user, partner_user, call_api, mocker):
+    mocker.stopall()
+    partner_token = login(call_api, partner_user)
+    admin_token = login(call_api, admin_user)
+
+    status, partner_link = call_api(
+        "POST", "/api/affiliate/me/links",
+        body={"name": "Newsletter"},
+        token=partner_token,
+    )
+    assert status == 201, partner_link
+
+    status, admin_link = call_api(
+        "POST", ADMIN_LINKS,
+        body={"partner_id": partner_user["id"], "name": "Fair 2027"},
+        token=admin_token,
+    )
+    assert status == 201, admin_link
+
+    with get_conn() as conn:
+        entries = conn.execute(
+            """SELECT action, entity, entity_id, user_id, detail
+                 FROM audit_log
+                WHERE action = 'affiliate.link_create'
+                ORDER BY id""",
+        ).fetchall()
+
+    assert [(e["entity"], e["entity_id"], e["user_id"], e["detail"]) for e in entries] == [
+        ("affiliate_link", str(partner_link["id"]), partner_user["id"],
+         f"Newsletter → {partner_user['id']}"),
+        ("affiliate_link", str(admin_link["id"]), admin_user["id"],
+         f"Fair 2027 → {partner_user['id']}"),
+    ]
