@@ -580,7 +580,7 @@
     "st_block_run_failed": "Could not run the plugin.",
     "st_integrations": "Integrations",
     "st_integrations_sub": "Claude, API keys and outside access",
-    "st_integrations_intro": "Decide here whether Claude and other programs may read data from PartnerType. Each person sees through them only what they see when signed in.",
+    "st_integrations_intro": "Decide here whether Claude and other programs may read data from PartnerType, and configure outgoing webhooks. Through read access, each person sees only what they see when signed in.",
     "int_switches_title": "Outside access",
     "int_status_on": "Integrations are on.",
     "int_status_off": "Integrations are off. Nobody can connect to PartnerType from outside.",
