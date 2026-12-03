@@ -1331,3 +1331,149 @@ def test_empty_partner_summary_and_two_partner_link_isolation(
     assert status == 200
     assert [row["id"] for row in bronze["links"]] == [other_default["id"], other_named["id"]]
     assert bronze["link_slots_left"] == 5
+
+
+# ─── Staff list of all partners' links ───────────────────────────────────────
+
+def test_staff_list_links_live_first_with_partner_info_and_exact_partner_numbers(
+        admin_user, manager_user, partner_user, partner_user_bronze, call_api):
+    set_affiliate_settings(shop_url=SHOP, recurring_months="12")
+    secret = affiliate.create_webhook_secret(admin_user)["secret"]
+    admin_token = login(call_api, admin_user)
+    manager_token = login(call_api, manager_user)
+    partner_token = login(call_api, partner_user)
+
+    default_a = link_for(partner_user)
+    named_a = campaign_for(partner_user, "Newsletter", "/pricing")
+    revoked_a = campaign_for(partner_user, "Old Campaign", "/old")
+    named_b = campaign_for(partner_user_bronze, "Bronze Fair", "/fair")
+
+    assert client().get(f"/r/{named_a['code']}").status_code == 302
+    assert client().get(f"/r/{revoked_a['code']}").status_code == 302
+
+    first_id = post_webhook(secret, {
+        **ORDER, "order_id": "STAFF-NL-1", "amount": "1200.00",
+        "ref": named_a["code"], "subscription_id": "sub-staff-nl",
+    }).get_json()["conversion_id"]
+    post_webhook(secret, {
+        **ORDER, "order_id": "STAFF-NL-2", "amount": "400.00", "subscription_id": "sub-staff-nl",
+    })
+    assert call_api(
+        "POST", "/api/affiliate/conversions/approve",
+        body={"ids": [first_id]}, token=admin_token,
+    )[0] == 200
+    post_webhook(secret, {
+        **ORDER, "order_id": "STAFF-OLD-1", "amount": "300.00", "ref": revoked_a["code"],
+    })
+    assert call_api(
+        "POST", f"/api/affiliate/me/links/{revoked_a['id']}/revoke",
+        body={}, token=partner_token,
+    )[0] == 200
+
+    # Deactivate partner_user_bronze to confirm partner_active reflects account state.
+    with get_conn() as conn:
+        conn.execute("UPDATE users SET active = 0 WHERE id = ?", (partner_user_bronze["id"],))
+
+    status, partner_summary = call_api("GET", "/api/affiliate/me", token=partner_token)
+    assert status == 200
+    partner_by_id = {row["id"]: row for row in partner_summary["links"]}
+
+    expected_keys = {
+        "id", "code", "url", "name", "is_default", "landing_path", "partner_id",
+        "partner_name", "partner_active", "created_at", "revoked_at", "status",
+        "clicks", "purchases", "renewals", "pending_count",
+        "pending_commission", "approved_commission",
+    }
+    for token in (admin_token, manager_token):
+        status, listing = call_api("GET", ADMIN_LINKS, token=token)
+        assert status == 200, listing
+        assert (listing["page"], listing["per_page"], listing["total"]) == (1, 50, 4)
+        assert [item["id"] for item in listing["items"]] == [
+            named_b["id"], named_a["id"], default_a["id"], revoked_a["id"],
+        ]
+        assert [item["status"] for item in listing["items"]] == [
+            "live", "live", "live", "revoked",
+        ]
+        for item in listing["items"]:
+            assert set(item) == expected_keys
+        by_id = {item["id"]: item for item in listing["items"]}
+        assert by_id[named_b["id"]]["partner_name"] == partner_user_bronze["name"]
+        assert by_id[named_b["id"]]["partner_active"] is False
+        assert by_id[named_a["id"]]["partner_name"] == partner_user["name"]
+        assert by_id[named_a["id"]]["partner_active"] is True
+        for link_id, partner_row in partner_by_id.items():
+            staff_row = by_id[link_id]
+            for metric in ("clicks", "purchases", "renewals", "pending_count",
+                           "pending_commission", "approved_commission"):
+                assert staff_row[metric] == partner_row[metric]
+
+
+def test_staff_links_list_filters_by_status_partner_and_pages_by_fifty(
+        admin_user, partner_user, partner_user_bronze, call_api):
+    admin_token = login(call_api, admin_user)
+    live_a = campaign_for(partner_user, "Live A")
+    revoked_b = campaign_for(partner_user_bronze, "Revoked B")
+    with get_conn() as conn:
+        conn.execute("UPDATE affiliate_links SET revoked_at = now() WHERE id = ?",
+                     (revoked_b["id"],))
+
+    def ids(query):
+        status, body = call_api("GET", f"{ADMIN_LINKS}?{query}", token=admin_token)
+        assert status == 200, body
+        return [item["id"] for item in body["items"]]
+
+    assert ids("status=live") == [live_a["id"]]
+    assert ids("status=revoked") == [revoked_b["id"]]
+    assert ids(f"partner_id={partner_user_bronze['id']}") == [revoked_b["id"]]
+    assert ids(f"partner_id={partner_user['id']}&status=live") == [live_a["id"]]
+    assert ids(f"partner_id={partner_user['id']}&status=revoked") == []
+
+    status, bad_status = call_api("GET", f"{ADMIN_LINKS}?status=other", token=admin_token)
+    assert status == 400
+    assert bad_status["error"] == "Nieznany status linku."
+
+    for bad_partner in ("x", "0", "-3"):
+        status, err = call_api(
+            "GET", f"{ADMIN_LINKS}?partner_id={bad_partner}", token=admin_token,
+        )
+        assert status == 400, bad_partner
+        assert err["error"] == "Nieprawidłowy partner."
+
+    # Insert 50 more live links (total 52) to test paging by 50.
+    with get_conn() as conn:
+        for i in range(50):
+            code = f"pg{i:08d}"
+            conn.execute(
+                "INSERT INTO affiliate_links (partner_id, code, name) VALUES (?, ?, ?)",
+                (partner_user["id"], code, f"Paged {i}"),
+            )
+
+    status, p1 = call_api("GET", f"{ADMIN_LINKS}?page=1", token=admin_token)
+    assert status == 200
+    assert (p1["page"], p1["per_page"], p1["total"]) == (1, 50, 52)
+    assert len(p1["items"]) == 50
+
+    status, p2 = call_api("GET", f"{ADMIN_LINKS}?page=2", token=admin_token)
+    assert status == 200
+    assert (p2["page"], p2["per_page"], p2["total"]) == (2, 50, 52)
+    assert len(p2["items"]) == 2
+    assert p2["items"][1]["id"] == revoked_b["id"]
+    assert set(i["id"] for i in p1["items"]).isdisjoint(i["id"] for i in p2["items"])
+
+
+@pytest.mark.parametrize("who", ["partner_user", "observer"])
+def test_partners_and_observers_cannot_list_all_links(
+        who, request, partner_user, call_api):
+    campaign_for(partner_user, "Newsletter")
+    token = (request.getfixturevalue("observer_token") if who == "observer"
+             else login(call_api, request.getfixturevalue(who)))
+    status, _ = call_api("GET", ADMIN_LINKS, token=token)
+    assert status == 403
+
+
+def test_signed_out_and_direct_non_staff_cannot_list_all_links(partner_user, call_api):
+    campaign_for(partner_user, "Newsletter")
+    status, _ = call_api("GET", ADMIN_LINKS)
+    assert status == 401
+    with user_context(partner_user), pytest.raises(PermissionError):
+        affiliate.list_links(partner_user, {})

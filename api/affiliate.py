@@ -2800,6 +2800,60 @@ def revoke_coupon(user, coupon_id):
             "revoked_at": _iso(row["revoked_at"])}
 
 
+def list_links(user, filters):
+    """Referral links for the producer's staff: live ones first, newest first."""
+    from api.authz import is_staff
+    if not is_staff(user):
+        raise PermissionError(t("Access denied."))
+    filters = filters or {}
+    status = filters.get("status")
+    if status is not None and status not in ("live", "revoked"):
+        raise ValueError(t("Unknown link status."))
+    partner_id = filters.get("partner_id")
+    if partner_id is not None:
+        partner_id = None if isinstance(partner_id, bool) else _positive_int(partner_id)
+        if partner_id is None:
+            raise ValueError(t("Invalid partner."))
+    page = filters.get("page") or "1"
+    page = int(page) if str(page).isascii() and str(page).isdigit() and 0 < int(page) <= 10000 else 1
+    where, params = [], []
+    if status == "live":
+        where.append("k.revoked_at IS NULL")
+    elif status == "revoked":
+        where.append("k.revoked_at IS NOT NULL")
+    if partner_id:
+        where.append("k.partner_id = ?")
+        params.append(partner_id)
+    clause = ("WHERE " + " AND ".join(where)) if where else ""
+    conn = get_conn()
+    try:
+        total = conn.execute(
+            f"SELECT count(*) AS n FROM affiliate_links k {clause}", params
+        ).fetchone()["n"]
+        rows = conn.execute(
+            f"""SELECT k.id, k.code, k.name, k.landing_path, k.partner_id,
+                       k.created_at, k.revoked_at, u.name AS partner_name,
+                       (u.active = 1 AND u.role = 'partner') AS partner_active
+                  FROM affiliate_links k
+                  LEFT JOIN users u ON u.id = k.partner_id
+                  {clause}
+                 ORDER BY (k.revoked_at IS NULL) DESC, k.id DESC
+                 LIMIT ? OFFSET ?""",
+            params + [PAGE_SIZE, (page - 1) * PAGE_SIZE],
+        ).fetchall()
+        results = link_results(conn, [row["id"] for row in rows])
+    finally:
+        conn.close()
+    from api.config import Config
+    base_url = Config.load().base_url
+    return {
+        "items": [{**_link_view(row, base_url), **results[row["id"]]} for row in rows],
+        "page": page,
+        "per_page": PAGE_SIZE,
+        "total": total,
+    }
+
+
 def _route_my_link(user, groups, qs, body):
     ensure_link(user)
     return 200, my_summary(user)
@@ -2811,6 +2865,10 @@ def _route_my_link_create(user, groups, qs, body):
 
 def _route_my_link_revoke(user, groups, qs, body):
     return 200, revoke_link(user, groups["id"], own=True)
+
+
+def _route_links(user, groups, qs, body):
+    return 200, list_links(user, _first(qs))
 
 
 def _route_link_create(user, groups, qs, body):
@@ -2935,6 +2993,7 @@ _ROUTES = {
     "affiliate_my_link": _route_my_link,
     "affiliate_my_link_create": _route_my_link_create,
     "affiliate_my_link_revoke": _route_my_link_revoke,
+    "affiliate_links": _route_links,
     "affiliate_link_create": _route_link_create,
     "affiliate_link_revoke": _route_link_revoke,
     "affiliate_conversions": _route_conversions,

@@ -684,6 +684,7 @@
   "Unknown kind of name: {kind}.": "Nieznany rodzaj nazwy: {kind}.",
   "Unknown lead field.": "Nieznane pole leada.",
   "Unknown lead field: {key}": "Nieznane pole leada: {key}",
+  "Unknown link status.": "Nieznany status linku.",
   "Unknown log scope.": "Nieznany zakres dziennika.",
   "Unknown order status.": "Nieznany status zamówienia.",
   "Unknown submission fields: {fields}.": "Nieznane pola zgłoszenia: {fields}.",

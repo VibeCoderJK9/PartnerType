@@ -590,6 +590,7 @@ ROUTES = [
     ("POST",   r"^/api/affiliate/coupons$",                        "can_pay_commission", "affiliate_coupon_create"),
     ("POST",   r"^/api/affiliate/coupons/(?P<id>\d+)/revoke$",     "can_pay_commission", "affiliate_coupon_revoke"),
     # Partners' named links: staff read them; only the administrator creates and switches them off for a partner.
+    ("GET",    r"^/api/affiliate/links$",                          "is_staff", "affiliate_links"),
     ("POST",   r"^/api/affiliate/links$",                          "can_pay_commission", "affiliate_link_create"),
     ("POST",   r"^/api/affiliate/links/(?P<id>\d+)/revoke$",       "can_pay_commission", "affiliate_link_revoke"),
 
