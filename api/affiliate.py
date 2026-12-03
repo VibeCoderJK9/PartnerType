@@ -28,6 +28,7 @@ import re
 import secrets
 import string
 import time
+import unicodedata
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -396,6 +397,14 @@ def _load_secret(conn, kind):
 
 # ─── LINKS ───────────────────────────────────────────────────────────────────
 
+MAX_LINK_NAME = 60
+MAX_LANDING_PATH = 300
+_LINK_FIELDS = {"name", "landing_path"}
+_BIDI_CONTROLS = frozenset((*range(0x202A, 0x202F), *range(0x2066, 0x206A)))
+_PERCENT_RE = re.compile(r"%([0-9A-Fa-f]{2})?")
+_DEFAULT_PORTS = {"https": 443, "http": 80}
+
+
 def _new_code():
     return "".join(secrets.choice(_CODE_ALPHABET) for _ in range(CODE_LENGTH))
 
@@ -403,9 +412,190 @@ def _new_code():
 def _live_link(conn, partner_id):
     return conn.execute(
         """SELECT id, code, created_at FROM affiliate_links
-            WHERE partner_id = ? AND revoked_at IS NULL""",
+            WHERE partner_id = ? AND revoked_at IS NULL AND name IS NULL""",
         (partner_id,),
     ).fetchone()
+
+
+def parse_link_name(value):
+    """Validate and trim a referral link name."""
+    invalid = ValueError(t("A link name has 1 to 60 characters."))
+    if not isinstance(value, str):
+        raise invalid
+    if any(unicodedata.category(ch) == "Cc" or ord(ch) in _BIDI_CONTROLS for ch in value):
+        raise invalid
+    value = value.strip()
+    if not value or len(value) > MAX_LINK_NAME:
+        raise invalid
+    return value
+
+
+def parse_landing_path(value):
+    """Validate an optional landing path on the configured shop origin.
+
+    Only a relative path (with an optional query string) is stored; never a
+    scheme, host, backslash, fragment, userinfo marker or control escape.
+    """
+    if value is None:
+        return None
+    invalid = ValueError(t(
+        "A page in the shop is a path that starts with a single /, "
+        "for example /pricing or /offer?utm_source=newsletter."
+    ))
+    if not isinstance(value, str):
+        raise invalid
+    value = value.strip(" ")
+    if value == "":
+        return None
+    if len(value) > MAX_LANDING_PATH:
+        raise invalid
+    if not value.startswith("/") or value.startswith("//") or value.startswith("/\\"):
+        raise invalid
+    if "\\" in value or "#" in value:
+        raise invalid
+    if any(not (0x21 <= ord(ch) <= 0x7E) for ch in value):
+        raise invalid
+    path_part, _, _ = value.partition("?")
+    if "@" in path_part:
+        raise invalid
+    if any(segment in (".", "..") for segment in path_part.split("/")):
+        raise invalid
+    for match in _PERCENT_RE.finditer(value):
+        digits = match.group(1)
+        if digits is None:
+            raise invalid
+        byte = int(digits, 16)
+        if byte <= 0x1F or byte == 0x7F:
+            raise invalid
+        if match.start() < len(path_part) and byte in (0x2F, 0x5C, 0x2E):
+            raise invalid
+    return value
+
+
+def same_origin(target, shop_url):
+    """True only when target stays on the exact scheme, host and port of shop_url."""
+    if not isinstance(target, str) or not isinstance(shop_url, str):
+        return False
+    try:
+        t_parts = urlsplit(target)
+        s_parts = urlsplit(shop_url)
+        t_port = t_parts.port
+        s_port = s_parts.port
+    except ValueError:
+        return False
+    if t_parts.scheme not in _DEFAULT_PORTS or s_parts.scheme not in _DEFAULT_PORTS:
+        return False
+    if not t_parts.hostname or not s_parts.hostname:
+        return False
+    if t_parts.username is not None or t_parts.password is not None:
+        return False
+    if s_parts.username is not None or s_parts.password is not None:
+        return False
+    t_effective = _DEFAULT_PORTS[t_parts.scheme] if t_port is None else t_port
+    s_effective = _DEFAULT_PORTS[s_parts.scheme] if s_port is None else s_port
+    return (
+        t_parts.scheme == s_parts.scheme
+        and t_parts.hostname.lower() == s_parts.hostname.lower()
+        and t_effective == s_effective
+    )
+
+
+def redirect_target(shop_url, code, landing_path=None, click_id=None):
+    """Build the shop redirect URL for a link, always keeping the shop origin.
+
+    Re-validates the stored landing path and checks the final origin against
+    shop_url; any mismatch falls back to the plain configured shop address.
+    """
+    plain = shop_address(shop_url, code, click_id)
+    if not same_origin(plain, shop_url):
+        return None
+    if landing_path is None:
+        return plain
+    try:
+        clean = parse_landing_path(landing_path)
+    except ValueError:
+        return plain
+    if clean is None:
+        return plain
+    parts = urlsplit(shop_url)
+    target = shop_address(f"{parts.scheme}://{parts.netloc}{clean}", code, click_id)
+    return target if same_origin(target, shop_url) else plain
+
+
+def _link_view(row, base_url):
+    view = {
+        "id": row["id"],
+        "code": row["code"],
+        "url": f"{base_url}/r/{row['code']}",
+        "name": row["name"],
+        "is_default": row["name"] is None,
+        "landing_path": row["landing_path"],
+        "partner_id": row["partner_id"],
+        "created_at": _iso(row["created_at"]),
+        "revoked_at": _iso(row["revoked_at"]),
+        "status": "revoked" if row["revoked_at"] is not None else "live",
+    }
+    keys = row.keys() if hasattr(row, "keys") else row
+    if "partner_name" in keys:
+        view["partner_name"] = row["partner_name"]
+    if "partner_active" in keys:
+        view["partner_active"] = bool(row["partner_active"])
+    return view
+
+
+def create_link(user, data):
+    """Create a named referral link for the signed-in partner."""
+    if (user or {}).get("role") != "partner":
+        raise PermissionError(t("Only a partner has a referral link."))
+    if not is_enabled():
+        raise AffiliateError(404, "affiliate_disabled",
+                             t("The affiliate programme is switched off."))
+    if not isinstance(data, dict):
+        data = {}
+    unknown = sorted(set(data) - _LINK_FIELDS)
+    if unknown:
+        raise ValueError(t("Unknown field: {field}.", field=str(unknown[0])[:40]))
+    name = parse_link_name(data.get("name"))
+    landing = parse_landing_path(data.get("landing_path"))
+    partner_id = user["id"]
+    conn = get_conn()
+    try:
+        conn.begin()
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",
+                     (f"affiliate-link:{partner_id}",))
+        for _ in range(5):
+            conn.execute("SAVEPOINT affiliate_link_code")
+            try:
+                row = conn.execute(
+                    """INSERT INTO affiliate_links
+                              (partner_id, code, name, landing_path, created_by)
+                       VALUES (?, ?, ?, ?, ?)
+                    RETURNING id, code, name, landing_path, partner_id,
+                              created_at, revoked_at""",
+                    (partner_id, _new_code(), name, landing, user["id"]),
+                ).fetchone()
+                break
+            except IntegrityError as exc:
+                constraint = getattr(exc.diag, "constraint_name", None)
+                if constraint == "affiliate_links_code_key":
+                    conn.execute("ROLLBACK TO SAVEPOINT affiliate_link_code")
+                    continue
+                if constraint == "affiliate_links_name_live_idx":
+                    conn.rollback()
+                    raise AffiliateError(
+                        409, "link_name_taken",
+                        t("This name is already used by an active link."))
+                raise
+        else:
+            raise RuntimeError("no free referral code")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    from api.config import Config
+    return _link_view(row, Config.load().base_url)
 
 
 def ensure_link(user):
@@ -1099,7 +1289,7 @@ def follow_link(code, address):
             counted, _ = limits.consume("affiliate:clicks", CLICKS_PER_MINUTE, 60)
         with get_conn() as conn:
             link = conn.execute(
-                """SELECT l.id, l.partner_id FROM affiliate_links l
+                """SELECT l.id, l.partner_id, l.landing_path FROM affiliate_links l
                      JOIN users u ON u.id = l.partner_id
                     WHERE l.code = ? AND l.revoked_at IS NULL
                       AND u.active = 1 AND u.role = 'partner'""",
@@ -1108,12 +1298,12 @@ def follow_link(code, address):
                 return None
             if not counted:
                 # The code alone still attributes the order.
-                return shop_address(shop_url, code)
+                return redirect_target(shop_url, code, link["landing_path"])
             click_id = secrets.token_urlsafe(16)
             conn.execute(
                 "INSERT INTO affiliate_clicks (click_id, link_id, partner_id) VALUES (?, ?, ?)",
                 (click_id, link["id"], link["partner_id"]))
-        return shop_address(shop_url, code, click_id)
+        return redirect_target(shop_url, code, link["landing_path"], click_id)
 
 
 def sweep_clicks(conn):
@@ -2314,6 +2504,10 @@ def _route_my_link(user, groups, qs, body):
     return 200, my_summary(user)
 
 
+def _route_my_link_create(user, groups, qs, body):
+    return 201, create_link(user, body)
+
+
 def _route_me(user, groups, qs, body):
     return 200, my_summary(user)
 
@@ -2425,6 +2619,7 @@ _ROUTES = {
     "affiliate_stripe_secret": _route_stripe_secret,
     "affiliate_me": _route_me,
     "affiliate_my_link": _route_my_link,
+    "affiliate_my_link_create": _route_my_link_create,
     "affiliate_conversions": _route_conversions,
     "affiliate_approve": _route_approve,
     "affiliate_reject": _route_reject,

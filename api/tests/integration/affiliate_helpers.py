@@ -58,6 +58,18 @@ def link_for(partner):
             (partner["id"], code)).fetchone())
 
 
+def campaign_for(partner, name, landing_path=None):
+    with get_conn() as conn:
+        code = "".join(
+            c for c in f"c{partner['id']}{name}".lower() if c.isascii() and c.isalnum()
+        ).ljust(10, "x")[:10]
+        return dict(conn.execute(
+            """INSERT INTO affiliate_links (partner_id, code, name, landing_path)
+               VALUES (?, ?, ?, ?)
+            RETURNING id, code, name, landing_path""",
+            (partner["id"], code, name, landing_path)).fetchone())
+
+
 def coupon_for(partner, discount_code="SUMMER10", promotion_id=None):
     with get_conn() as conn:
         return dict(conn.execute(
