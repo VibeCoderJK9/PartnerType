@@ -1477,3 +1477,131 @@ def test_signed_out_and_direct_non_staff_cannot_list_all_links(partner_user, cal
     assert status == 401
     with user_context(partner_user), pytest.raises(PermissionError):
         affiliate.list_links(partner_user, {})
+
+
+# ─── QR code download per link ───────────────────────────────────────────────
+
+def _raw_response(handler):
+    status = handler.send_response.call_args_list[0][0][0]
+    headers = dict(call.args for call in handler.send_header.call_args_list)
+    body = handler.wfile.write.call_args_list[0][0][0]
+    return status, headers, body
+
+
+def test_partner_downloads_qr_as_svg_and_png_encoding_only_the_short_link(
+        enabled, partner_user, call_api, call_api_raw):
+    token = login(call_api, partner_user)
+    link = campaign_for(partner_user, "Fair 2027", "/pricing?utm_source=print")
+    expected_url = f"{Config.load().base_url}/r/{link['code']}"
+
+    svg_status, svg_headers, svg_body = _raw_response(
+        call_api_raw("GET", f"{ADMIN_LINKS}/{link['id']}/qr", token=token),
+    )
+    assert svg_status == 200
+    assert svg_headers["Content-Type"] == "image/svg+xml"
+    assert svg_headers["Content-Length"] == str(len(svg_body))
+    assert svg_headers["Content-Disposition"] == (
+        f'attachment; filename="partnertype-link-{link["code"]}.svg"'
+    )
+    assert svg_headers["X-Content-Type-Options"] == "nosniff"
+    assert svg_headers["Cache-Control"] == "no-store"
+    assert "default-src 'none'" in svg_headers["Content-Security-Policy"]
+    assert "sandbox" in svg_headers["Content-Security-Policy"]
+    assert svg_body.startswith((b"<?xml", b"<svg"))
+    assert svg_body == affiliate.qr_bytes(expected_url, "svg")
+    assert b"/pricing" not in svg_body
+    assert b"Fair 2027" not in svg_body
+
+    png_status, png_headers, png_body = _raw_response(
+        call_api_raw("GET", f"{ADMIN_LINKS}/{link['id']}/qr?format=png", token=token),
+    )
+    assert png_status == 200
+    assert png_headers["Content-Type"] == "image/png"
+    assert png_headers["Content-Length"] == str(len(png_body))
+    assert png_headers["Content-Disposition"] == (
+        f'attachment; filename="partnertype-link-{link["code"]}.png"'
+    )
+    assert png_headers["X-Content-Type-Options"] == "nosniff"
+    assert png_headers["Cache-Control"] == "no-store"
+    assert "sandbox" in png_headers["Content-Security-Policy"]
+    assert png_body.startswith(b"\x89PNG\r\n\x1a\n")
+    assert png_body == affiliate.qr_bytes(expected_url, "png")
+
+    # Real Flask transport preserves the sandboxed download policy on the SVG response.
+    app_client = client()
+    assert app_client.post(
+        "/api/auth/login",
+        json={
+            "email": partner_user["email"],
+            "password": partner_user["plain_password"],
+            "role": partner_user["role"],
+        },
+        headers={"Origin": "http://localhost:8000"},
+    ).status_code == 200
+    flask_resp = app_client.get(f"{ADMIN_LINKS}/{link['id']}/qr")
+    assert flask_resp.status_code == 200
+    assert flask_resp.headers["Content-Type"] == "image/svg+xml"
+    assert "sandbox" in flask_resp.headers["Content-Security-Policy"]
+    assert "default-src 'none'" in flask_resp.headers["Content-Security-Policy"]
+    assert flask_resp.headers["Cache-Control"] == "no-store"
+    assert flask_resp.data == svg_body
+
+
+def test_qr_refuses_unknown_format_revoked_missing_and_foreign_links(
+        enabled, admin_user, partner_user, partner_user_bronze, call_api):
+    partner_token = login(call_api, partner_user)
+    admin_token = login(call_api, admin_user)
+    own = campaign_for(partner_user, "Own")
+    stopped = campaign_for(partner_user, "Stopped")
+    foreign = campaign_for(partner_user_bronze, "Foreign")
+
+    assert call_api(
+        "POST", f"/api/affiliate/me/links/{stopped['id']}/revoke", body={}, token=partner_token,
+    )[0] == 200
+
+    status, bad_fmt = call_api(
+        "GET", f"{ADMIN_LINKS}/{own['id']}/qr?format=gif", token=partner_token,
+    )
+    assert status == 400
+    assert bad_fmt["error"] == "Wybierz format svg albo png."
+
+    status, foreign_resp = call_api(
+        "GET", f"{ADMIN_LINKS}/{foreign['id']}/qr", token=partner_token,
+    )
+    assert status == 404
+    status, missing_resp = call_api(
+        "GET", f"{ADMIN_LINKS}/999999/qr", token=partner_token,
+    )
+    assert status == 404
+    assert foreign_resp == missing_resp
+
+    status, zero_resp = call_api("GET", f"{ADMIN_LINKS}/0/qr", token=partner_token)
+    assert status == 404
+
+    for token in (partner_token, admin_token):
+        status, revoked_resp = call_api(
+            "GET", f"{ADMIN_LINKS}/{stopped['id']}/qr", token=token,
+        )
+        assert status == 404
+        assert revoked_resp["error"] == missing_resp["error"]
+
+
+def test_qr_allows_admin_and_manager_and_blocks_observer_and_signed_out(
+        enabled, admin_user, manager_user, partner_user, observer_token, call_api, call_api_raw):
+    link = campaign_for(partner_user, "Shared")
+    expected_url = f"{Config.load().base_url}/r/{link['code']}"
+
+    for staff in (admin_user, manager_user):
+        token = login(call_api, staff)
+        status, headers, body = _raw_response(
+            call_api_raw("GET", f"{ADMIN_LINKS}/{link['id']}/qr?format=png", token=token),
+        )
+        assert status == 200
+        assert headers["Content-Type"] == "image/png"
+        assert body == affiliate.qr_bytes(expected_url, "png")
+
+    status, _ = call_api("GET", f"{ADMIN_LINKS}/{link['id']}/qr", token=observer_token)
+    assert status == 403
+
+    status, _ = call_api("GET", f"{ADMIN_LINKS}/{link['id']}/qr")
+    assert status == 401

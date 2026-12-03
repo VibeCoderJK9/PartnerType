@@ -21,6 +21,7 @@ import base64
 import calendar
 import hashlib
 import hmac
+import io
 import ipaddress
 import json
 import logging
@@ -35,6 +36,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from cryptography.fernet import Fernet, InvalidToken
+import segno
 
 from api import audit
 from api import webhooks
@@ -2878,6 +2880,72 @@ def _route_link_create(user, groups, qs, body):
 
 def _route_link_revoke(user, groups, qs, body):
     return 200, revoke_link(user, groups["id"])
+
+
+_QR_CONTENT_TYPES = {
+    "svg": "image/svg+xml",
+    "png": "image/png",
+}
+
+
+def qr_bytes(url, fmt):
+    """Encode `url` as a QR code in SVG or PNG bytes using segno."""
+    if fmt not in _QR_CONTENT_TYPES:
+        raise ValueError(t("Choose the svg or png format."))
+    buffer = io.BytesIO()
+    qr = segno.make(url, error="m")
+    if fmt == "svg":
+        qr.save(buffer, kind="svg", scale=8, border=4, dark="#111827")
+    else:
+        qr.save(buffer, kind="png", scale=10, border=4)
+    return buffer.getvalue()
+
+
+def handle_link_qr(handler, user, raw_id, qs):
+    """Stream one live referral link's QR code as an SVG or PNG attachment.
+
+    Encodes only `<base_url>/r/<code>` so partner-typed names and landing paths
+    never enter the downloaded file or filename. Returns `(None, None)` once the
+    raw image bytes have been written.
+    """
+    from api.authz import is_partner, is_staff_or_partner
+    if not is_staff_or_partner(user):
+        return 403, {"error": t("Access denied.")}
+    fmt = (qs.get("format") or ["svg"])[0] if qs else "svg"
+    if fmt not in _QR_CONTENT_TYPES:
+        return 400, {"error": t("Choose the svg or png format.")}
+    link_id = None if isinstance(raw_id, bool) else _positive_int(raw_id)
+    if link_id is None:
+        return 404, {"error": t("Link not found.")}
+    conn = get_conn()
+    try:
+        row = conn.execute(
+            """SELECT id, code, partner_id
+                 FROM affiliate_links
+                WHERE id = ? AND revoked_at IS NULL""",
+            (link_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is None or (is_partner(user) and row["partner_id"] != user["id"]):
+        return 404, {"error": t("Link not found.")}
+    from api.config import Config
+    from api.knowledge import DOWNLOAD_POLICY
+    url = f"{Config.load().base_url}/r/{row['code']}"
+    data = qr_bytes(url, fmt)
+    handler.send_response(200)
+    handler.send_header("Content-Type", _QR_CONTENT_TYPES[fmt])
+    handler.send_header("Content-Length", str(len(data)))
+    handler.send_header(
+        "Content-Disposition",
+        f'attachment; filename="partnertype-link-{row["code"]}.{fmt}"',
+    )
+    handler.send_header("X-Content-Type-Options", "nosniff")
+    handler.send_header("Content-Security-Policy", DOWNLOAD_POLICY)
+    handler.send_header("Cache-Control", "no-store")
+    handler.end_headers()
+    handler.wfile.write(data)
+    return None, None
 
 
 def _route_me(user, groups, qs, body):
