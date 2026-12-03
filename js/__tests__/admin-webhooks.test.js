@@ -7,7 +7,7 @@
    switching on and off, delivery history, resend, editing, secret
    rotation, deletion, inert rendering and role refusal.
    ============================================================ */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadScript } from "./helpers/load-script.js";
 import { appStub, dictionary } from "./helpers/copy.js";
 
@@ -815,5 +815,314 @@ describe("admin webhooks panel — edit, rotate secret, delete, hostile strings 
 
     expect(host.querySelector("#wh-form-error").textContent).toBe(pl.err_timeout);
     expect(host.querySelector("#wh-form-error").textContent).not.toBe(pl.wh_error_timeout);
+  });
+});
+
+describe("admin webhooks panel — delivery history auto-refresh", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+
+  it("refreshes open delivery history every 3 seconds after resend and stops once no rows are pending", async () => {
+    vi.useFakeTimers();
+    const host = await mount([endpoint({ id: 7, enabled: true })]);
+
+    ApiClient.get.mockResolvedValueOnce({
+      deliveries: [
+        delivery({
+          id: 91,
+          type: "lead.created",
+          status: "failed",
+          attempts: 8,
+          last_status: 502,
+          last_error: "http_status",
+          is_test: false,
+        }),
+      ],
+    });
+    host.querySelector('[data-endpoint-id="7"] [data-action="history"]').click();
+    await vi.advanceTimersByTimeAsync(0);
+
+    const pendingRow = delivery({
+      id: 91,
+      type: "lead.created",
+      status: "pending",
+      attempts: 0,
+      last_status: null,
+      last_error: null,
+      delivered_at: null,
+      is_test: false,
+    });
+    const deliveredRow = delivery({
+      id: 91,
+      type: "lead.created",
+      status: "delivered",
+      attempts: 1,
+      last_status: 200,
+      last_error: null,
+      delivered_at: "2026-12-02T12:00:00Z",
+      is_test: false,
+    });
+
+    ApiClient.post.mockResolvedValueOnce({ delivery: pendingRow });
+    ApiClient.get.mockClear();
+    ApiClient.get
+      .mockResolvedValueOnce({ deliveries: [pendingRow] })
+      .mockResolvedValueOnce({ deliveries: [deliveredRow] });
+
+    host.querySelector('tr[data-delivery-id="91"] [data-action="resend"]').click();
+    await vi.advanceTimersByTimeAsync(0);
+
+    const immediatelyAfterResend = host.querySelector('tr[data-delivery-id="91"]');
+    expect(immediatelyAfterResend.textContent).toContain(pl.wh_status_pending);
+    expect(immediatelyAfterResend.querySelectorAll("td")[2].textContent).toBe("0");
+    expect(immediatelyAfterResend.querySelector('[data-action="resend"]')).toBeNull();
+    expect(ApiClient.get).toHaveBeenCalledTimes(0);
+
+    // Poll 1: delivery is still pending.
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(ApiClient.get).toHaveBeenCalledTimes(1);
+    expect(ApiClient.get).toHaveBeenLastCalledWith("/api/webhooks/7/deliveries?limit=50");
+    const afterPoll1 = host.querySelector('tr[data-delivery-id="91"]');
+    expect(afterPoll1.textContent).toContain(pl.wh_status_pending);
+    expect(afterPoll1.querySelector('[data-action="resend"]')).toBeNull();
+
+    // Poll 2: delivery succeeded; row updates and resend button returns.
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(ApiClient.get).toHaveBeenCalledTimes(2);
+    const afterPoll2 = host.querySelector('tr[data-delivery-id="91"]');
+    expect(afterPoll2.textContent).toContain(pl.wh_status_delivered);
+    expect(afterPoll2.querySelectorAll("td")[2].textContent).toBe("1");
+    expect(afterPoll2.querySelectorAll("td")[3].textContent).toBe("200");
+    expect(afterPoll2.querySelector('[data-action="resend"]')).not.toBeNull();
+
+    // No pending rows remain, so polling stops completely.
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(ApiClient.get).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops polling when history closes, switches endpoint, deletes the endpoint, reloads or detaches", async () => {
+    vi.useFakeTimers();
+    const ep7 = endpoint({ id: 7, enabled: true, url: "https://hooks.example.com/one" });
+    const ep8 = endpoint({ id: 8, enabled: true, url: "https://hooks.example.com/two" });
+    const failed91 = delivery({ id: 91, status: "failed", attempts: 8, last_status: 502, last_error: "http_status" });
+    const pending91 = delivery({
+      id: 91,
+      status: "pending",
+      attempts: 0,
+      last_status: null,
+      last_error: null,
+      delivered_at: null,
+    });
+    const delivered92 = delivery({
+      id: 92,
+      status: "delivered",
+      attempts: 1,
+      last_status: 200,
+      last_error: null,
+      delivered_at: "2026-12-02T12:00:00Z",
+    });
+
+    const host = await mount([ep7, ep8]);
+
+    // 1. Closing history stops polling started by resend.
+    ApiClient.get.mockResolvedValueOnce({ deliveries: [failed91] });
+    host.querySelector('[data-endpoint-id="7"] [data-action="history"]').click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(0);
+
+    ApiClient.post.mockResolvedValueOnce({ delivery: pending91 });
+    host.querySelector('tr[data-delivery-id="91"] [data-action="resend"]').click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(1);
+
+    ApiClient.get.mockClear();
+    host.querySelector('[data-endpoint-id="7"] [data-action="history"]').click();
+    expect(host.querySelector(".wh-history")).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(ApiClient.get).toHaveBeenCalledTimes(0);
+
+    // 2. Switching directly from a pending history to another endpoint without pending rows stops polling.
+    ApiClient.get.mockResolvedValueOnce({ deliveries: [pending91] });
+    host.querySelector('[data-endpoint-id="7"] [data-action="history"]').click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(1);
+
+    ApiClient.get.mockClear();
+    ApiClient.get.mockResolvedValueOnce({ deliveries: [delivered92] });
+    host.querySelector('[data-endpoint-id="8"] [data-action="history"]').click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ApiClient.get).toHaveBeenCalledTimes(1);
+    expect(ApiClient.get).toHaveBeenLastCalledWith("/api/webhooks/8/deliveries?limit=50");
+    expect(vi.getTimerCount()).toBe(0);
+
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(ApiClient.get).toHaveBeenCalledTimes(1);
+
+    // 3. Deleting the open endpoint stops polling.
+    ApiClient.get.mockResolvedValueOnce({ deliveries: [pending91] });
+    host.querySelector('[data-endpoint-id="7"] [data-action="history"]').click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(1);
+
+    ApiClient.get.mockClear();
+    host.querySelector('[data-endpoint-id="7"] [data-action="delete"]').click();
+    ApiClient.delete.mockResolvedValueOnce({ deleted: true });
+    host.querySelector('[data-endpoint-id="7"] [data-action="delete"]').click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.querySelector('[data-endpoint-id="7"]')).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(ApiClient.get).toHaveBeenCalledTimes(0);
+
+    // 4. Calling AdminWebhooks.load() stops polling.
+    const reloadedHost = await mount([ep7]);
+    ApiClient.get.mockResolvedValueOnce({ deliveries: [pending91] });
+    reloadedHost.querySelector('[data-endpoint-id="7"] [data-action="history"]').click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(1);
+
+    ApiClient.get.mockClear();
+    ApiClient.get.mockResolvedValueOnce(listPayload([ep7]));
+    await AdminWebhooks.load();
+    expect(ApiClient.get).toHaveBeenCalledTimes(1);
+    expect(ApiClient.get).toHaveBeenLastCalledWith("/api/webhooks");
+    expect(vi.getTimerCount()).toBe(0);
+
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(ApiClient.get).toHaveBeenCalledTimes(1);
+
+    // 5. Detaching #int-webhooks from the DOM stops polling before issuing any request.
+    ApiClient.get.mockResolvedValueOnce({ deliveries: [pending91] });
+    reloadedHost.querySelector('[data-endpoint-id="7"] [data-action="history"]').click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(1);
+
+    ApiClient.get.mockClear();
+    reloadedHost.remove();
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(ApiClient.get).toHaveBeenCalledTimes(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("caps background polls at 10 and keeps the table visible across a transient poll failure", async () => {
+    vi.useFakeTimers();
+    const host = await mount([endpoint({ id: 7, enabled: true })]);
+    const failed91 = delivery({ id: 91, status: "failed", attempts: 8, last_status: 502, last_error: "http_status" });
+    const pending91 = delivery({
+      id: 91,
+      status: "pending",
+      attempts: 0,
+      last_status: null,
+      last_error: null,
+      delivered_at: null,
+    });
+
+    ApiClient.get.mockResolvedValueOnce({ deliveries: [failed91] });
+    host.querySelector('[data-endpoint-id="7"] [data-action="history"]').click();
+    await vi.advanceTimersByTimeAsync(0);
+
+    ApiClient.post.mockResolvedValueOnce({ delivery: pending91 });
+    ApiClient.get.mockClear();
+    let pollCalls = 0;
+    ApiClient.get.mockImplementation(() => {
+      pollCalls += 1;
+      if (pollCalls === 2) {
+        return Promise.reject(new Error("transient"));
+      }
+      return Promise.resolve({ deliveries: [pending91] });
+    });
+
+    host.querySelector('tr[data-delivery-id="91"] [data-action="resend"]').click();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Advance across 20 intervals (60s): polling must stop after exactly 10 requests.
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(ApiClient.get).toHaveBeenCalledTimes(10);
+    expect(host.querySelector('tr[data-delivery-id="91"]')).not.toBeNull();
+    expect(host.querySelector(".wh-history").textContent).not.toContain(pl.wh_history_load_failed);
+
+    // Further waiting issues zero additional requests.
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(ApiClient.get).toHaveBeenCalledTimes(10);
+  });
+
+  it("re-arms cleanly without overwriting newer rows when a same-endpoint refresh supersedes an in-flight poll", async () => {
+    vi.useFakeTimers();
+    const host = await mount([endpoint({ id: 7, enabled: true })]);
+    const pending91 = delivery({
+      id: 91,
+      status: "pending",
+      attempts: 0,
+      last_status: null,
+      last_error: null,
+      delivered_at: null,
+    });
+    const delivered91 = delivery({
+      id: 91,
+      status: "delivered",
+      attempts: 1,
+      last_status: 200,
+      last_error: null,
+      delivered_at: "2026-12-02T12:00:00Z",
+    });
+    const testRow99 = delivery({
+      id: 99,
+      type: "webhook.test",
+      status: "delivered",
+      attempts: 1,
+      last_status: 200,
+      last_error: null,
+      delivered_at: "2026-12-02T11:59:00Z",
+      is_test: true,
+    });
+
+    ApiClient.get.mockResolvedValueOnce({ deliveries: [pending91] });
+    host.querySelector('[data-endpoint-id="7"] [data-action="history"]').click();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Poll 1 starts at 3000ms and stays in flight.
+    let resolveStalePoll;
+    ApiClient.get.mockClear();
+    ApiClient.get.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveStalePoll = resolve;
+    }));
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(ApiClient.get).toHaveBeenCalledTimes(1);
+
+    // Meanwhile, Send test finishes and refreshes history with test row 99 + pending row 91.
+    ApiClient.post.mockResolvedValueOnce({
+      delivered: true,
+      status: 200,
+      error: null,
+      delivery_id: 99,
+      event_id: "evt_99",
+    });
+    ApiClient.get.mockResolvedValueOnce({ deliveries: [testRow99, pending91] });
+    host.querySelector('[data-endpoint-id="7"] [data-action="test"]').click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.querySelector('tr[data-delivery-id="99"]')).not.toBeNull();
+
+    // Now the stale poll resolves with older data missing row 99; it must not overwrite row 99 and must re-arm polling.
+    resolveStalePoll({ deliveries: [pending91] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.querySelector('tr[data-delivery-id="99"]')).not.toBeNull();
+
+    // Next poll runs 3000ms later and updates row 91 to delivered.
+    ApiClient.get.mockResolvedValueOnce({ deliveries: [testRow99, delivered91] });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(host.querySelector('tr[data-delivery-id="99"]')).not.toBeNull();
+    expect(host.querySelector('tr[data-delivery-id="91"]').textContent).toContain(pl.wh_status_delivered);
+
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(ApiClient.get).toHaveBeenCalledTimes(3);
   });
 });

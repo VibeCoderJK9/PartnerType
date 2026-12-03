@@ -14,6 +14,8 @@
   'use strict';
 
   const LIST_URL = '/api/webhooks';
+  const HISTORY_POLL_MS = 3000;
+  const HISTORY_POLL_MAX = 10;
   const DEFAULT_EVENTS = [
     'lead.created',
     'lead.stage_changed',
@@ -54,6 +56,8 @@
   let historyLoading = false;
   let historyError = false;
   let historySeq = 0;
+  let historyPollTimer = null;
+  let historyPollRemaining = 0;
   let rerenderBound = false;
 
   function el(tag, className, text) {
@@ -219,12 +223,91 @@
     applyListData(data);
   }
 
+  function hasPendingDeliveries() {
+    return Array.isArray(historyItems) && historyItems.some((item) => item.status === 'pending');
+  }
+
+  function stopHistoryPoll() {
+    if (historyPollTimer !== null) {
+      clearTimeout(historyPollTimer);
+      historyPollTimer = null;
+    }
+    historyPollRemaining = 0;
+  }
+
+  function clearHistory() {
+    stopHistoryPoll();
+    historyEndpointId = null;
+    historyItems = null;
+    historyError = false;
+    historyLoading = false;
+    historySeq += 1;
+  }
+
+  function canPollHistory(endpointId) {
+    return loaded
+      && historyEndpointId === endpointId
+      && !historyLoading
+      && historyPollRemaining > 0
+      && hasPendingDeliveries()
+      && Boolean(document.getElementById('int-webhooks'));
+  }
+
+  function scheduleHistoryPoll(endpointId) {
+    if (historyPollTimer !== null) {
+      clearTimeout(historyPollTimer);
+      historyPollTimer = null;
+    }
+    if (!canPollHistory(endpointId)) {
+      historyPollRemaining = 0;
+      return;
+    }
+    historyPollTimer = setTimeout(() => {
+      historyPollTimer = null;
+      pollDeliveries(endpointId);
+    }, HISTORY_POLL_MS);
+  }
+
+  function startHistoryPoll(endpointId) {
+    if (historyEndpointId !== endpointId || !hasPendingDeliveries()) {
+      stopHistoryPoll();
+      return;
+    }
+    historyPollRemaining = HISTORY_POLL_MAX;
+    scheduleHistoryPoll(endpointId);
+  }
+
+  async function pollDeliveries(endpointId) {
+    if (!canPollHistory(endpointId)) {
+      stopHistoryPoll();
+      return;
+    }
+    historyPollRemaining -= 1;
+    const seq = ++historySeq;
+    let ok = false;
+    try {
+      await loadDeliveries(endpointId, seq);
+      ok = true;
+    } catch {
+      // Keep the last rendered table intact across transient background poll failures.
+    }
+    if (seq !== historySeq || historyEndpointId !== endpointId) {
+      if (historyEndpointId === endpointId && historyPollTimer === null && historyPollRemaining > 0) {
+        scheduleHistoryPoll(endpointId);
+      }
+      return;
+    }
+    if (ok) render();
+    scheduleHistoryPoll(endpointId);
+  }
+
   async function loadDeliveries(endpointId, seq = ++historySeq) {
     const data = await ApiClient.get(`${LIST_URL}/${encodeURIComponent(endpointId)}/deliveries?limit=50`);
     if (seq !== historySeq || historyEndpointId !== endpointId) return;
     historyItems = Array.isArray(data?.deliveries) ? data.deliveries : [];
     historyError = false;
     historyLoading = false;
+    if (!hasPendingDeliveries()) stopHistoryPoll();
   }
 
   async function sendTest(ep, trigger) {
@@ -303,10 +386,7 @@
 
   async function openHistory(ep, trigger) {
     if (historyEndpointId === ep.id && !historyLoading) {
-      historyEndpointId = null;
-      historyItems = null;
-      historyError = false;
-      historySeq += 1;
+      clearHistory();
       render();
       return;
     }
@@ -314,6 +394,7 @@
     if (busyActions.has(key)) return;
     busyActions.add(key);
     if (trigger) trigger.disabled = true;
+    stopHistoryPoll();
     historyEndpointId = ep.id;
     historyLoading = true;
     historyError = false;
@@ -329,8 +410,12 @@
       }
     } finally {
       busyActions.delete(key);
-      if (seq === historySeq && historyEndpointId === ep.id) historyLoading = false;
+      const isCurrent = seq === historySeq && historyEndpointId === ep.id;
+      if (isCurrent) historyLoading = false;
       render();
+      if (isCurrent && hasPendingDeliveries()) {
+        startHistoryPoll(ep.id);
+      }
     }
   }
 
@@ -354,8 +439,10 @@
           last_error: null,
           delivered_at: null,
         };
-      if (Array.isArray(historyItems)) {
+      if (historyEndpointId === ep.id && Array.isArray(historyItems)) {
         historyItems = historyItems.map((row) => (row.id === delivery.id ? updated : row));
+        historySeq += 1;
+        startHistoryPoll(ep.id);
       }
       rowNotices[ep.id] = { tone: 'success', text: App.t('wh_resend_queued') };
     } catch (error) {
@@ -441,11 +528,7 @@
       await ApiClient.delete(`${LIST_URL}/${encodeURIComponent(ep.id)}`);
       endpoints = endpoints.filter((item) => item.id !== ep.id);
       if (historyEndpointId === ep.id) {
-        historyEndpointId = null;
-        historyItems = null;
-        historyError = false;
-        historyLoading = false;
-        historySeq += 1;
+        clearHistory();
       }
       if (formState && formState.id === ep.id) {
         formState = null;
@@ -912,7 +995,10 @@
   function render() {
     if (!loaded) return;
     const host = document.getElementById('int-webhooks');
-    if (!host) return;
+    if (!host) {
+      stopHistoryPoll();
+      return;
+    }
     host.textContent = '';
 
     const addBtn = button('btn btn-primary btn-sm', App.t('wh_add'), 'wh-add-btn', 'plus');
@@ -931,7 +1017,10 @@
 
   async function load() {
     const host = document.getElementById('int-webhooks');
-    if (!host) return;
+    if (!host) {
+      stopHistoryPoll();
+      return;
+    }
     loaded = false;
     endpoints = [];
     freshSecret = null;
@@ -939,11 +1028,7 @@
     confirming = null;
     rowNotices = {};
     busyActions.clear();
-    historyEndpointId = null;
-    historyItems = null;
-    historyLoading = false;
-    historyError = false;
-    historySeq += 1;
+    clearHistory();
 
     let data;
     try {
