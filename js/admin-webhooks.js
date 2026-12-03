@@ -171,7 +171,7 @@
   }
 
   function apiErrorText(error) {
-    if (error && typeof error.code === 'string' && ERROR_CODES.has(error.code)) {
+    if (error && error.status != null && typeof error.code === 'string' && ERROR_CODES.has(error.code)) {
       return App.t(`wh_error_${error.code}`);
     }
     if (error && typeof error.message === 'string' && error.message) {
@@ -219,12 +219,12 @@
     applyListData(data);
   }
 
-  async function loadDeliveries(endpointId) {
-    const seq = ++historySeq;
+  async function loadDeliveries(endpointId, seq = ++historySeq) {
     const data = await ApiClient.get(`${LIST_URL}/${encodeURIComponent(endpointId)}/deliveries?limit=50`);
     if (seq !== historySeq || historyEndpointId !== endpointId) return;
     historyItems = Array.isArray(data?.deliveries) ? data.deliveries : [];
     historyError = false;
+    historyLoading = false;
   }
 
   async function sendTest(ep, trigger) {
@@ -286,6 +286,13 @@
         });
       }
       delete rowNotices[ep.id];
+      if (historyEndpointId === ep.id) {
+        try {
+          await loadDeliveries(ep.id);
+        } catch {
+          // Keep the toggled endpoint state even if the history refresh fails.
+        }
+      }
     } catch (error) {
       rowNotices[ep.id] = { tone: 'error', text: apiErrorText(error) };
     } finally {
@@ -299,6 +306,7 @@
       historyEndpointId = null;
       historyItems = null;
       historyError = false;
+      historySeq += 1;
       render();
       return;
     }
@@ -310,17 +318,18 @@
     historyLoading = true;
     historyError = false;
     historyItems = null;
+    const seq = ++historySeq;
     render();
     try {
-      await loadDeliveries(ep.id);
+      await loadDeliveries(ep.id, seq);
     } catch {
-      if (historyEndpointId === ep.id) {
+      if (seq === historySeq && historyEndpointId === ep.id) {
         historyError = true;
         historyItems = null;
       }
     } finally {
       busyActions.delete(key);
-      if (historyEndpointId === ep.id) historyLoading = false;
+      if (seq === historySeq && historyEndpointId === ep.id) historyLoading = false;
       render();
     }
   }
@@ -435,6 +444,8 @@
         historyEndpointId = null;
         historyItems = null;
         historyError = false;
+        historyLoading = false;
+        historySeq += 1;
       }
       if (formState && formState.id === ep.id) {
         formState = null;
@@ -613,6 +624,7 @@
           } else {
             await refreshList();
           }
+          if (formState !== state) return;
           formState = null;
           render();
           return;
@@ -623,7 +635,7 @@
           description: state.description,
         });
         freshSecret = typeof created?.secret === 'string' ? created.secret : null;
-        formState = null;
+        if (formState === state) formState = null;
         try {
           await refreshList();
         } catch {
@@ -634,23 +646,21 @@
         render();
       } catch (error) {
         state.saving = false;
-        saveBtn.disabled = false;
-        cancelBtn.disabled = false;
+        if (formState !== state) return;
+        let focusId = null;
         if (error?.code === 'invalid_url') {
           state.urlError = App.t('wh_error_invalid_url');
-          urlErrorEl.textContent = state.urlError;
-          urlInput.focus();
+          focusId = 'wh-url';
         } else if (error?.code === 'invalid_events') {
           state.eventsError = App.t('wh_pick_events');
-          eventsErrorEl.textContent = state.eventsError;
         } else if (error?.code === 'invalid_description') {
           state.descriptionError = apiErrorText(error);
-          descErrorEl.textContent = state.descriptionError;
-          descInput.focus();
+          focusId = 'wh-description';
         } else {
           state.formError = apiErrorText(error);
-          formErrorEl.textContent = state.formError;
         }
+        render();
+        if (focusId) document.getElementById(focusId)?.focus();
       }
     });
 

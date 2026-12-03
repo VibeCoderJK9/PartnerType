@@ -690,4 +690,130 @@ describe("admin webhooks panel — edit, rotate secret, delete, hostile strings 
     expect(ApiClient.patch).not.toHaveBeenCalled();
     expect(ApiClient.delete).not.toHaveBeenCalled();
   });
+
+  it("re-renders validation error, re-enables buttons and focuses #wh-url when a rerender happens mid-save", async () => {
+    const host = await mount([]);
+    openAddForm(host);
+    fillForm(host, {
+      url: "http://127.0.0.1/hook",
+      description: "Local",
+      events: ["lead.created"],
+    });
+
+    let rejectPost;
+    ApiClient.post.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+      rejectPost = reject;
+    }));
+
+    host.querySelector("#wh-save").click();
+    expect(host.querySelector("#wh-save").disabled).toBe(true);
+    expect(host.querySelector("#wh-cancel").disabled).toBe(true);
+
+    // A concurrent rerender detaches the initial form nodes while saving is still in flight.
+    AdminWebhooks.render();
+    expect(host.querySelector("#wh-save").disabled).toBe(true);
+    expect(host.querySelector("#wh-cancel").disabled).toBe(true);
+
+    const err = new Error("Bad url");
+    err.status = 400;
+    err.code = "invalid_url";
+    rejectPost(err);
+    await flush();
+
+    expect(host.querySelector("#wh-url-error").textContent).toBe(pl.wh_error_invalid_url);
+    expect(host.querySelector("#wh-save").disabled).toBe(false);
+    expect(host.querySelector("#wh-cancel").disabled).toBe(false);
+    expect(document.activeElement).toBe(host.querySelector("#wh-url"));
+  });
+
+  it("refreshes an open delivery history table when switching an endpoint off and on", async () => {
+    const host = await mount([endpoint({ id: 7, enabled: true })]);
+    ApiClient.get.mockResolvedValueOnce({
+      deliveries: [
+        delivery({ id: 91, status: "pending", last_status: null, last_error: null }),
+      ],
+    });
+    host.querySelector('[data-endpoint-id="7"] [data-action="history"]').click();
+    await flush();
+    expect(host.querySelector('tr[data-delivery-id="91"]').textContent).toContain(pl.wh_status_pending);
+
+    ApiClient.patch.mockResolvedValueOnce({ endpoint: endpoint({ id: 7, enabled: false }) });
+    ApiClient.get.mockResolvedValueOnce({
+      deliveries: [
+        delivery({ id: 91, status: "failed", last_status: null, last_error: "endpoint_disabled" }),
+      ],
+    });
+    host.querySelector('[data-endpoint-id="7"] [data-action="toggle"]').click();
+    await flush();
+
+    expect(ApiClient.get).toHaveBeenLastCalledWith("/api/webhooks/7/deliveries?limit=50");
+    const afterOff = host.querySelector('tr[data-delivery-id="91"]');
+    expect(afterOff.textContent).toContain(pl.wh_status_failed);
+    expect(afterOff.textContent).toContain(pl.wh_error_endpoint_disabled);
+    expect(afterOff.querySelector('[data-action="resend"]')).toBeNull();
+
+    ApiClient.patch.mockResolvedValueOnce({ endpoint: endpoint({ id: 7, enabled: true }) });
+    ApiClient.get.mockResolvedValueOnce({
+      deliveries: [
+        delivery({ id: 91, status: "failed", last_status: null, last_error: "endpoint_disabled" }),
+      ],
+    });
+    host.querySelector('[data-endpoint-id="7"] [data-action="toggle"]').click();
+    await flush();
+
+    const afterOn = host.querySelector('tr[data-delivery-id="91"]');
+    expect(afterOn.querySelector('[data-action="resend"]')).not.toBeNull();
+  });
+
+  it("ignores a stale openHistory rejection after a newer deliveries load succeeded", async () => {
+    const host = await mount([endpoint({ id: 7, enabled: true })]);
+
+    let rejectInitialHistory;
+    ApiClient.get.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+      rejectInitialHistory = reject;
+    }));
+    host.querySelector('[data-endpoint-id="7"] [data-action="history"]').click();
+    expect(host.querySelector(".wh-history").textContent).toContain(pl.wh_history_loading);
+
+    // A test delivery finishes while initial history is still pending and loads fresh rows.
+    ApiClient.post.mockResolvedValueOnce({
+      delivered: true, status: 200, error: null, delivery_id: 99, event_id: "evt_99",
+    });
+    ApiClient.get.mockResolvedValueOnce({
+      deliveries: [
+        delivery({ id: 99, type: "webhook.test", status: "delivered", last_status: 200, last_error: null, is_test: true }),
+      ],
+    });
+    host.querySelector('[data-endpoint-id="7"] [data-action="test"]').click();
+    await flush();
+    expect(host.querySelector('tr[data-delivery-id="99"]')).not.toBeNull();
+
+    // Now the stale initial history request rejects; the newer table must stay intact.
+    rejectInitialHistory(new Error("stale failure"));
+    await flush();
+
+    expect(host.querySelector('tr[data-delivery-id="99"]')).not.toBeNull();
+    expect(host.querySelector(".wh-history").textContent).not.toContain(pl.wh_history_load_failed);
+    expect(host.querySelector(".wh-history").textContent).not.toContain(pl.wh_history_loading);
+  });
+
+  it("shows the client timeout message rather than receiver timeout copy when an API call times out without status", async () => {
+    const host = await mount([]);
+    openAddForm(host);
+    fillForm(host, {
+      url: "https://hooks.example.com/in",
+      description: "Zapier",
+      events: ["lead.created"],
+    });
+
+    const clientTimeout = new Error(pl.err_timeout);
+    clientTimeout.code = "timeout";
+    ApiClient.post.mockRejectedValueOnce(clientTimeout);
+
+    host.querySelector("#wh-save").click();
+    await flush();
+
+    expect(host.querySelector("#wh-form-error").textContent).toBe(pl.err_timeout);
+    expect(host.querySelector("#wh-form-error").textContent).not.toBe(pl.wh_error_timeout);
+  });
 });
