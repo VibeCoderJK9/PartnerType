@@ -358,6 +358,7 @@
   "Only part of this order was refunded. Correct the lead's commission by hand if needed.": "Zwrócono tylko część tego zamówienia. W razie potrzeby popraw prowizję leada ręcznie.",
   "Only the administrator assigns and revokes discount codes.": "Kody rabatowe przypisuje i unieważnia tylko administrator.",
   "Only the administrator configures the affiliate programme.": "Program afiliacyjny konfiguruje tylko administrator.",
+  "Only the administrator creates and switches off links for partners.": "Linki dla partnerów tworzy i wyłącza tylko administrator.",
   "Only the administrator decides on shop orders.": "O zamówieniach ze sklepu decyduje tylko administrator.",
   "Only the administrator manages webhooks.": "Webhookami zarządza tylko administrator.",
   "Only the owner can change the team's second-factor requirement.": "Tylko właściciel może zmienić wymóg drugiego składnika dla zespołu.",

@@ -414,6 +414,8 @@ def _load_secret(conn, kind):
 MAX_LINK_NAME = 60
 MAX_LANDING_PATH = 300
 _LINK_FIELDS = {"name", "landing_path"}
+_ADMIN_LINK_FIELDS = {"partner_id", "name", "landing_path"}
+_UNSET = object()
 _BIDI_CONTROLS = frozenset((*range(0x202A, 0x202F), *range(0x2066, 0x206A)))
 _PERCENT_RE = re.compile(r"%([0-9A-Fa-f]{2})?")
 _DEFAULT_PORTS = {"https": 443, "http": 80}
@@ -557,6 +559,13 @@ def _link_view(row, base_url):
     return view
 
 
+def _require_link_admin(user):
+    from api.authz import can_pay_commission
+    if not can_pay_commission(user):
+        raise PermissionError(
+            t("Only the administrator creates and switches off links for partners."))
+
+
 def _require_free_link_row(conn, partner_id):
     """Cap total stored link rows per partner across live and switched-off rows.
 
@@ -573,38 +582,60 @@ def _require_free_link_row(conn, partner_id):
               max=MAX_LINK_ROWS))
 
 
-def create_link(user, data):
-    """Create a named referral link for the signed-in partner."""
-    if (user or {}).get("role") != "partner":
-        raise PermissionError(t("Only a partner has a referral link."))
-    if not is_enabled():
-        raise AffiliateError(404, "affiliate_disabled",
-                             t("The affiliate programme is switched off."))
+def create_link(user, data, partner_id=_UNSET):
+    """Create a named referral link for a partner (partner or administrator path)."""
     if not isinstance(data, dict):
         data = {}
-    unknown = sorted(set(data) - _LINK_FIELDS)
-    if unknown:
-        raise ValueError(t("Unknown field: {field}.", field=str(unknown[0])[:40]))
+    admin_path = partner_id is not _UNSET or (
+        "partner_id" in data and (user or {}).get("role") != "partner"
+    )
+    if admin_path:
+        _require_link_admin(user)
+        unknown = sorted(set(data) - _ADMIN_LINK_FIELDS)
+        if unknown:
+            raise ValueError(t("Unknown field: {field}.", field=str(unknown[0])[:40]))
+        raw_partner_id = data.get("partner_id") if partner_id is _UNSET else partner_id
+        if (isinstance(raw_partner_id, bool)
+                or not isinstance(raw_partner_id, int)
+                or raw_partner_id <= 0):
+            raise ValueError(t("Choose an active partner."))
+        owner_id = raw_partner_id
+    else:
+        if (user or {}).get("role") != "partner":
+            raise PermissionError(t("Only a partner has a referral link."))
+        if not is_enabled():
+            raise AffiliateError(404, "affiliate_disabled",
+                                 t("The affiliate programme is switched off."))
+        unknown = sorted(set(data) - _LINK_FIELDS)
+        if unknown:
+            raise ValueError(t("Unknown field: {field}.", field=str(unknown[0])[:40]))
+        owner_id = user["id"]
     name = parse_link_name(data.get("name"))
     landing = parse_landing_path(data.get("landing_path"))
-    partner_id = user["id"]
     conn = get_conn()
     try:
         conn.begin()
+        if admin_path:
+            partner = conn.execute(
+                "SELECT id, active, role FROM users WHERE id = ?",
+                (owner_id,),
+            ).fetchone()
+            if partner is None or not partner["active"] or partner["role"] != "partner":
+                raise ValueError(t("Choose an active partner."))
         conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",
-                     (f"affiliate-link:{partner_id}",))
+                     (f"affiliate-link:{owner_id}",))
         limit = int(_read_settings(conn)[KEY_MAX_LINKS])
         live = conn.execute(
             "SELECT count(*) AS n FROM affiliate_links "
             "WHERE partner_id = ? AND revoked_at IS NULL",
-            (partner_id,),
+            (owner_id,),
         ).fetchone()["n"]
         if live >= limit:
             raise AffiliateError(
                 409, "link_limit_reached",
                 t("All {max} active links are in use. Switch one off to create a new one.",
                   max=limit))
-        _require_free_link_row(conn, partner_id)
+        _require_free_link_row(conn, owner_id)
         for _ in range(5):
             conn.execute("SAVEPOINT affiliate_link_code")
             try:
@@ -614,7 +645,7 @@ def create_link(user, data):
                        VALUES (?, ?, ?, ?, ?)
                     RETURNING id, code, name, landing_path, partner_id,
                               created_at, revoked_at""",
-                    (partner_id, _new_code(), name, landing, user["id"]),
+                    (owner_id, _new_code(), name, landing, user["id"]),
                 ).fetchone()
                 break
             except IntegrityError as exc:
@@ -636,6 +667,8 @@ def create_link(user, data):
         raise
     finally:
         conn.close()
+    audit.log(user, "affiliate.link_create", "affiliate_link", row["id"],
+              f"{name} → {owner_id}")
     from api.config import Config
     return _link_view(row, Config.load().base_url)
 
@@ -654,6 +687,7 @@ def ensure_link(user):
                      (f"affiliate-link:{user['id']}",))
         link = _live_link(conn, user["id"])
         if link is None:
+            _require_free_link_row(conn, user["id"])
             # The partner's own context cannot see other partners' codes, so
             # only the unique constraint can tell a collision; draw again then.
             for _ in range(5):
@@ -2625,6 +2659,11 @@ def _route_my_link_create(user, groups, qs, body):
     return 201, create_link(user, body)
 
 
+def _route_link_create(user, groups, qs, body):
+    data = body if isinstance(body, dict) else {}
+    return 201, create_link(user, data, partner_id=data.get("partner_id"))
+
+
 def _route_me(user, groups, qs, body):
     return 200, my_summary(user)
 
@@ -2737,6 +2776,7 @@ _ROUTES = {
     "affiliate_me": _route_me,
     "affiliate_my_link": _route_my_link,
     "affiliate_my_link_create": _route_my_link_create,
+    "affiliate_link_create": _route_link_create,
     "affiliate_conversions": _route_conversions,
     "affiliate_approve": _route_approve,
     "affiliate_reject": _route_reject,

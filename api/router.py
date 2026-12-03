@@ -588,6 +588,8 @@ ROUTES = [
     ("GET",    r"^/api/affiliate/coupons$",                        "is_staff", "affiliate_coupons"),
     ("POST",   r"^/api/affiliate/coupons$",                        "can_pay_commission", "affiliate_coupon_create"),
     ("POST",   r"^/api/affiliate/coupons/(?P<id>\d+)/revoke$",     "can_pay_commission", "affiliate_coupon_revoke"),
+    # Partners' named links: staff read them; only the administrator creates and switches them off for a partner.
+    ("POST",   r"^/api/affiliate/links$",                          "can_pay_commission", "affiliate_link_create"),
 
     # Outgoing webhooks: the administrator's endpoints, tests and delivery history.
     ("GET",    r"^/api/webhooks$",                                 "can_manage_integrations", "webhooks_list"),

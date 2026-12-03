@@ -1,4 +1,6 @@
 """Named referral links: creating them, where they lead and what they count."""
+from concurrent.futures import ThreadPoolExecutor
+import threading
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -6,12 +8,15 @@ import pytest
 from api import affiliate
 from api.config import Config
 from api.db import get_conn
+from api.postgres import user_context
 from api.tests.integration.affiliate_helpers import (
     ORDER, campaign_for, client, conversions, link_for, login, post_webhook,
     set_affiliate_settings,
 )
 
 SHOP = "https://shop.example.com/"
+ADMIN_LINKS = "/api/affiliate/links"
+CHOOSE_PARTNER = "Wybierz aktywnego partnera."
 
 
 @pytest.fixture
@@ -339,3 +344,278 @@ def test_lowering_max_links_keeps_existing_links_live_and_blocks_new_ones(
     assert status == 409
     assert refused["code"] == "link_limit_reached"
     assert _link_count() == before
+
+
+@pytest.fixture
+def observer_token(call_api, admin_user):
+    admin_token = login(call_api, admin_user)
+    status, body = call_api("POST", "/api/users", token=admin_token, body={
+        "name": "Test Obserwator", "email": "obserwator-links@test.pl",
+        "password": "ObserwatorPass123!", "company": "PartnerType", "role": "observer"})
+    assert status == 201, body
+    _, session = call_api("POST", "/api/auth/login", body={
+        "email": "obserwator-links@test.pl", "password": "ObserwatorPass123!",
+        "role": "observer"})
+    return session["token"]
+
+
+def test_admin_creates_a_named_link_for_a_partner_even_when_programme_is_off(
+        admin_user, partner_user, call_api):
+    admin_token = login(call_api, admin_user)
+    status, body = call_api(
+        "POST", ADMIN_LINKS, token=admin_token,
+        body={"partner_id": partner_user["id"], "name": " Fair 2027 ", "landing_path": "/fair"},
+    )
+    assert status == 201, body
+    code = body["code"]
+    assert len(code) == 10 and code.isalnum() and code.islower()
+    assert body["url"] == f"{Config.load().base_url}/r/{code}"
+    assert body["name"] == "Fair 2027"
+    assert body["is_default"] is False
+    assert body["landing_path"] == "/fair"
+    assert body["partner_id"] == partner_user["id"]
+    assert body["status"] == "live"
+    assert body["created_at"]
+    assert body["revoked_at"] is None
+    with get_conn() as conn:
+        stored = conn.execute(
+            "SELECT created_by FROM affiliate_links WHERE id = ?", (body["id"],)
+        ).fetchone()
+    assert stored["created_by"] == admin_user["id"]
+
+
+def test_admin_created_link_counts_toward_the_partners_limit(
+        enabled, admin_user, partner_user, call_api):
+    admin_token = login(call_api, admin_user)
+    partner_token = login(call_api, partner_user)
+    assert call_api(
+        "PATCH", "/api/affiliate/settings", token=admin_token, body={"max_links": 2},
+    )[0] == 200
+    assert call_api("POST", "/api/affiliate/me/link", body={}, token=partner_token)[0] == 200
+    status, admin_link = call_api(
+        "POST", ADMIN_LINKS, token=admin_token,
+        body={"partner_id": partner_user["id"], "name": "Fair 2027"},
+    )
+    assert status == 201, admin_link
+
+    before = _link_count()
+    status, partner_refused = call_api(
+        "POST", "/api/affiliate/me/links", body={"name": "Own"}, token=partner_token,
+    )
+    assert (status, partner_refused["code"]) == (409, "link_limit_reached")
+    status, admin_refused = call_api(
+        "POST", ADMIN_LINKS, token=admin_token,
+        body={"partner_id": partner_user["id"], "name": "Another"},
+    )
+    assert (status, admin_refused["code"]) == (409, "link_limit_reached")
+    assert _link_count() == before
+
+
+@pytest.mark.parametrize("partner_id", [True, "5", 0, -1, 99999, None, 1.5])
+def test_admin_link_create_refuses_bad_partner_id_with_nothing_stored(
+        admin_user, call_api, partner_id):
+    admin_token = login(call_api, admin_user)
+    before = _link_count()
+    status, body = call_api(
+        "POST", ADMIN_LINKS, token=admin_token,
+        body={"partner_id": partner_id, "name": "Fair 2027"},
+    )
+    assert (status, body["error"]) == (400, CHOOSE_PARTNER)
+    assert _link_count() == before
+
+
+def test_admin_link_create_refuses_missing_partner_id_and_non_active_partners(
+        admin_user, manager_user, partner_user, call_api):
+    admin_token = login(call_api, admin_user)
+    before = _link_count()
+
+    status, body = call_api("POST", ADMIN_LINKS, token=admin_token, body={"name": "Fair 2027"})
+    assert (status, body["error"]) == (400, CHOOSE_PARTNER)
+
+    for other in (admin_user, manager_user):
+        status, body = call_api(
+            "POST", ADMIN_LINKS, token=admin_token,
+            body={"partner_id": other["id"], "name": "Fair 2027"},
+        )
+        assert (status, body["error"]) == (400, CHOOSE_PARTNER)
+
+    with get_conn() as conn:
+        conn.execute("UPDATE users SET active = 0 WHERE id = ?", (partner_user["id"],))
+    status, body = call_api(
+        "POST", ADMIN_LINKS, token=admin_token,
+        body={"partner_id": partner_user["id"], "name": "Fair 2027"},
+    )
+    assert (status, body["error"]) == (400, CHOOSE_PARTNER)
+    assert _link_count() == before
+
+
+def test_admin_link_create_refuses_unknown_field_invalid_values_and_duplicate_name(
+        admin_user, partner_user, call_api):
+    admin_token = login(call_api, admin_user)
+    pid = partner_user["id"]
+
+    before = _link_count()
+    status, _ = call_api(
+        "POST", ADMIN_LINKS, token=admin_token,
+        body={"partner_id": pid, "name": "Fair", "note": "extra"},
+    )
+    assert status == 400
+    status, _ = call_api(
+        "POST", ADMIN_LINKS, token=admin_token,
+        body={"partner_id": pid, "name": "   "},
+    )
+    assert status == 400
+    status, _ = call_api(
+        "POST", ADMIN_LINKS, token=admin_token,
+        body={"partner_id": pid, "name": "Fair", "landing_path": "//evil.example"},
+    )
+    assert status == 400
+    assert _link_count() == before
+
+    status, created = call_api(
+        "POST", ADMIN_LINKS, token=admin_token,
+        body={"partner_id": pid, "name": "Fair 2027"},
+    )
+    assert status == 201, created
+    before_dup = _link_count()
+    status, dup = call_api(
+        "POST", ADMIN_LINKS, token=admin_token,
+        body={"partner_id": pid, "name": "FAIR 2027"},
+    )
+    assert (status, dup["code"]) == (409, "link_name_taken")
+    assert _link_count() == before_dup
+
+
+@pytest.mark.parametrize("who", ["manager_user", "partner_user", "observer"])
+def test_only_the_administrator_creates_links_for_partners(
+        who, request, admin_user, partner_user, partner_user_bronze, call_api):
+    token = (request.getfixturevalue("observer_token") if who == "observer"
+             else login(call_api, request.getfixturevalue(who)))
+    before = _link_count()
+    status, _ = call_api(
+        "POST", ADMIN_LINKS, token=token,
+        body={"partner_id": partner_user_bronze["id"], "name": "Fair 2027"},
+    )
+    assert status == 403
+    assert _link_count() == before
+
+
+def test_signed_out_cannot_call_admin_link_create(partner_user, call_api):
+    before = _link_count()
+    status, _ = call_api(
+        "POST", ADMIN_LINKS,
+        body={"partner_id": partner_user["id"], "name": "Fair 2027"},
+    )
+    assert status == 401
+    assert _link_count() == before
+
+
+def test_direct_admin_create_link_refuses_non_admin_callers(
+        manager_user, partner_user, partner_user_bronze):
+    before = _link_count()
+    for caller in (manager_user, partner_user):
+        with user_context(caller), pytest.raises(PermissionError):
+            affiliate.create_link(
+                caller, {"name": "Direct"}, partner_id=partner_user_bronze["id"],
+            )
+    assert _link_count() == before
+
+
+def test_concurrent_creates_at_limit_minus_one_store_only_one_link(
+        enabled, admin_user, partner_user):
+    with user_context(admin_user):
+        affiliate.update_settings(admin_user, {"max_links": 3})
+    link_for(partner_user)
+    campaign_for(partner_user, "Existing")
+
+    barrier = threading.Barrier(2)
+
+    def attempt(name):
+        with user_context(partner_user):
+            barrier.wait(timeout=5)
+            try:
+                return ("ok", affiliate.create_link(partner_user, {"name": name}))
+            except affiliate.AffiliateError as exc:
+                return ("err", exc.status, exc.code)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(attempt, ("Race A", "Race B")))
+
+    created = [r for r in results if r[0] == "ok"]
+    refused = [r for r in results if r[0] == "err"]
+    assert len(created) == 1
+    assert refused == [("err", 409, "link_limit_reached")]
+    with get_conn() as conn:
+        live = conn.execute(
+            "SELECT count(*) FROM affiliate_links WHERE partner_id = ? AND revoked_at IS NULL",
+            (partner_user["id"],),
+        ).fetchone()[0]
+    assert live == 3
+
+
+def test_row_cap_blocks_named_link_creates_even_when_rows_are_switched_off(
+        enabled, admin_user, partner_user, call_api, monkeypatch):
+    monkeypatch.setattr(affiliate, "MAX_LINK_ROWS", 3)
+    first = campaign_for(partner_user, "One")
+    second = campaign_for(partner_user, "Two")
+    campaign_for(partner_user, "Three")
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE affiliate_links SET revoked_at = now() WHERE id IN (?, ?)",
+            (first["id"], second["id"]),
+        )
+
+    before = _link_count()
+    assert before == 3
+    status, body = call_api(
+        "POST", "/api/affiliate/me/links",
+        body={"name": "Four"},
+        token=login(call_api, partner_user),
+    )
+    assert (status, body["code"]) == (409, "link_rows_exhausted")
+    status, body = call_api(
+        "POST", ADMIN_LINKS,
+        body={"partner_id": partner_user["id"], "name": "Four"},
+        token=login(call_api, admin_user),
+    )
+    assert (status, body["code"]) == (409, "link_rows_exhausted")
+    assert _link_count() == before
+
+
+def test_row_cap_bounds_new_default_link_while_live_default_keeps_returning(
+        enabled, partner_user, partner_user_bronze, call_api, monkeypatch):
+    monkeypatch.setattr(affiliate, "MAX_LINK_ROWS", 3)
+
+    # Partner with three switched-off rows and no live default cannot draw a new default.
+    link_for(partner_user)
+    campaign_for(partner_user, "One")
+    campaign_for(partner_user, "Two")
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE affiliate_links SET revoked_at = now() WHERE partner_id = ?",
+            (partner_user["id"],),
+        )
+    before_a = _link_count()
+    status, refused = call_api(
+        "POST", "/api/affiliate/me/link", body={}, token=login(call_api, partner_user),
+    )
+    assert (status, refused["code"]) == (409, "link_rows_exhausted")
+    assert _link_count() == before_a
+
+    # Partner with a live default plus two switched-off rows still gets the same default (200).
+    bronze_token = login(call_api, partner_user_bronze)
+    status, initial = call_api("POST", "/api/affiliate/me/link", body={}, token=bronze_token)
+    assert status == 200
+    default_code = initial["link"]["code"]
+    first_b = campaign_for(partner_user_bronze, "One")
+    second_b = campaign_for(partner_user_bronze, "Two")
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE affiliate_links SET revoked_at = now() WHERE id IN (?, ?)",
+            (first_b["id"], second_b["id"]),
+        )
+    before_b = _link_count()
+    status, again = call_api("POST", "/api/affiliate/me/link", body={}, token=bronze_token)
+    assert status == 200
+    assert again["link"]["code"] == default_code
+    assert _link_count() == before_b
