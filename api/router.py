@@ -576,8 +576,9 @@ ROUTES = [
     ("PUT",    r"^/api/affiliate/stripe-secret$",                  "can_manage_integrations", "affiliate_stripe_secret"),
     ("GET",    r"^/api/affiliate/me$",                             "is_partner", "affiliate_me"),
     ("POST",   r"^/api/affiliate/me/link$",                        "is_partner", "affiliate_my_link"),
-    # A partner's named links: he creates them himself.
+    # A partner's named links: he creates and switches them off himself.
     ("POST",   r"^/api/affiliate/me/links$",                       "is_partner", "affiliate_my_link_create"),
+    ("POST",   r"^/api/affiliate/me/links/(?P<id>\d+)/revoke$",    "is_partner", "affiliate_my_link_revoke"),
     # Staff read the orders; deciding about money is the administrator's.
     ("GET",    r"^/api/affiliate/conversions$",                    "is_staff", "affiliate_conversions"),
     ("POST",   r"^/api/affiliate/conversions/approve$",            "can_pay_commission", "affiliate_approve"),

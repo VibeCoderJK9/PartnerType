@@ -655,3 +655,187 @@ def test_partner_and_admin_link_creation_are_audited(
         ("affiliate_link", str(admin_link["id"]), admin_user["id"],
          f"Fair 2027 → {partner_user['id']}"),
     ]
+
+
+PREVIEW_UA = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"
+MAIN_LINK_REFUSED = "Link główny działa przez cały czas udziału partnera w programie."
+
+
+def test_a_partner_switches_off_his_link_and_its_history_stays(
+        admin_user, partner_user, call_api):
+    set_affiliate_settings(shop_url=SHOP, recurring_months="12")
+    secret = affiliate.create_webhook_secret(admin_user)["secret"]
+    token = login(call_api, partner_user)
+
+    status, created = call_api(
+        "POST", "/api/affiliate/me/links",
+        body={"name": "Newsletter", "landing_path": "/pricing"},
+        token=token,
+    )
+    assert status == 201, created
+    link_id, code = created["id"], created["code"]
+
+    visit = client().get(f"/r/{code}")
+    assert visit.status_code == 302
+    assert len(_clicks()) == 1
+    assert _clicks()[0]["link_id"] == link_id
+
+    order_resp = post_webhook(secret, {
+        **ORDER, "order_id": "SW-1", "ref": code, "subscription_id": "sub-sw-1",
+    })
+    assert order_resp.status_code == 200
+    assert order_resp.get_json()["status"] == "pending"
+
+    status, revoked = call_api(
+        "POST", f"/api/affiliate/me/links/{link_id}/revoke", body={}, token=token,
+    )
+    assert status == 200, revoked
+    assert revoked["id"] == link_id
+    assert revoked["code"] == code
+    assert revoked["name"] == "Newsletter"
+    assert revoked["status"] == "revoked"
+    assert revoked["revoked_at"]
+
+    app = client()
+    assert app.get(f"/r/{code}").status_code == 404
+    assert app.get(f"/r/{code}", headers={"User-Agent": PREVIEW_UA}).status_code == 404
+    assert app.head(f"/r/{code}").status_code == 404
+    assert len(_clicks()) == 1
+    assert _clicks()[0]["link_id"] == link_id
+
+    [conv] = conversions()
+    assert conv["link_id"] == link_id
+    assert conv["status"] == "pending"
+    with get_conn() as conn:
+        sub = conn.execute(
+            "SELECT link_id FROM affiliate_subscriptions WHERE subscription_id = 'sub-sw-1'",
+        ).fetchone()
+    assert sub["link_id"] == link_id
+
+
+def test_partner_revoke_is_one_way_and_refuses_bad_foreign_and_missing_ids(
+        enabled, partner_user, partner_user_bronze, call_api):
+    token = login(call_api, partner_user)
+    own = campaign_for(partner_user, "Newsletter")
+    foreign = campaign_for(partner_user_bronze, "Foreign")
+
+    status, first = call_api(
+        "POST", f"/api/affiliate/me/links/{own['id']}/revoke", body={}, token=token,
+    )
+    assert status == 200, first
+
+    status, again = call_api(
+        "POST", f"/api/affiliate/me/links/{own['id']}/revoke", body={}, token=token,
+    )
+    assert (status, again["code"]) == (409, "already_revoked")
+
+    non_numeric = client().post(
+        "/api/affiliate/me/links/abc/revoke",
+        json={},
+        headers={"Origin": "http://localhost:8000", "Cookie": f"ph_test_test_session={token}"},
+    )
+    assert non_numeric.status_code == 404
+
+    status, zero = call_api("POST", "/api/affiliate/me/links/0/revoke", body={}, token=token)
+    assert status == 400
+    assert zero["error"] == "Nieprawidłowy link."
+
+    with user_context(partner_user), pytest.raises(ValueError):
+        affiliate.revoke_link(partner_user, "abc", own=True)
+    with user_context(partner_user), pytest.raises(ValueError):
+        affiliate.revoke_link(partner_user, 0, own=True)
+
+    status, foreign_resp = call_api(
+        "POST", f"/api/affiliate/me/links/{foreign['id']}/revoke", body={}, token=token,
+    )
+    assert (status, foreign_resp["code"]) == (404, "not_found")
+    assert client().get(f"/r/{foreign['code']}").status_code == 302
+    with get_conn() as conn:
+        foreign_row = conn.execute(
+            "SELECT revoked_at FROM affiliate_links WHERE id = ?", (foreign["id"],),
+        ).fetchone()
+    assert foreign_row["revoked_at"] is None
+
+    status, missing = call_api(
+        "POST", "/api/affiliate/me/links/999999/revoke", body={}, token=token,
+    )
+    assert (status, missing["code"]) == (404, "not_found")
+    assert foreign_resp == missing
+
+
+def test_partner_cannot_switch_off_default_link(enabled, partner_user, call_api):
+    token = login(call_api, partner_user)
+    status, summary = call_api("POST", "/api/affiliate/me/link", body={}, token=token)
+    assert status == 200
+    default_id = summary["link"]["id"]
+    default_code = summary["link"]["code"]
+
+    status, refused = call_api(
+        "POST", f"/api/affiliate/me/links/{default_id}/revoke", body={}, token=token,
+    )
+    assert (status, refused["code"]) == (409, "default_link")
+    assert refused["error"] == MAIN_LINK_REFUSED
+
+    assert client().get(f"/r/{default_code}").status_code == 302
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT revoked_at FROM affiliate_links WHERE id = ?", (default_id,),
+        ).fetchone()
+    assert row["revoked_at"] is None
+
+
+def test_switching_off_a_named_link_frees_the_slot_at_the_limit(
+        enabled, admin_user, partner_user, call_api):
+    admin_token = login(call_api, admin_user)
+    partner_token = login(call_api, partner_user)
+
+    assert call_api(
+        "PATCH", "/api/affiliate/settings", token=admin_token, body={"max_links": 2},
+    )[0] == 200
+    assert call_api("POST", "/api/affiliate/me/link", body={}, token=partner_token)[0] == 200
+    status, first = call_api(
+        "POST", "/api/affiliate/me/links", body={"name": "Newsletter"}, token=partner_token,
+    )
+    assert status == 201, first
+
+    status, blocked = call_api(
+        "POST", "/api/affiliate/me/links", body={"name": "Blog"}, token=partner_token,
+    )
+    assert (status, blocked["code"]) == (409, "link_limit_reached")
+
+    status, revoked = call_api(
+        "POST", f"/api/affiliate/me/links/{first['id']}/revoke", body={}, token=partner_token,
+    )
+    assert status == 200, revoked
+
+    status, replacement = call_api(
+        "POST", "/api/affiliate/me/links", body={"name": "Blog"}, token=partner_token,
+    )
+    assert status == 201, replacement
+    assert replacement["name"] == "Blog"
+
+
+@pytest.mark.parametrize("who", ["admin_user", "manager_user", "observer"])
+def test_non_partner_cannot_use_partner_link_revoke_endpoint(
+        enabled, who, request, partner_user, call_api):
+    own = campaign_for(partner_user, "Newsletter")
+    token = (request.getfixturevalue("observer_token") if who == "observer"
+             else login(call_api, request.getfixturevalue(who)))
+    status, _ = call_api(
+        "POST", f"/api/affiliate/me/links/{own['id']}/revoke", body={}, token=token,
+    )
+    assert status == 403
+    with get_conn() as conn:
+        assert conn.execute(
+            "SELECT revoked_at FROM affiliate_links WHERE id = ?", (own["id"],),
+        ).fetchone()["revoked_at"] is None
+
+
+def test_signed_out_cannot_use_partner_link_revoke_endpoint(enabled, partner_user, call_api):
+    own = campaign_for(partner_user, "Newsletter")
+    status, _ = call_api("POST", f"/api/affiliate/me/links/{own['id']}/revoke", body={})
+    assert status == 401
+    with get_conn() as conn:
+        assert conn.execute(
+            "SELECT revoked_at FROM affiliate_links WHERE id = ?", (own["id"],),
+        ).fetchone()["revoked_at"] is None

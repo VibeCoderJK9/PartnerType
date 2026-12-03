@@ -673,6 +673,71 @@ def create_link(user, data, partner_id=_UNSET):
     return _link_view(row, Config.load().base_url)
 
 
+def revoke_link(user, link_id, own=False):
+    """Switch off a named referral link for good.
+
+    The default link (name IS NULL) stays active for as long as the partner
+    takes part in the programme; only named links may be switched off here.
+    """
+    if own:
+        if (user or {}).get("role") != "partner":
+            raise PermissionError(t("Only a partner has a referral link."))
+    else:
+        _require_link_admin(user)
+    link_id = None if isinstance(link_id, bool) else _positive_int(link_id)
+    if link_id is None:
+        raise ValueError(t("Invalid link."))
+    conn = get_conn()
+    try:
+        conn.begin()
+        if own:
+            row = conn.execute(
+                """UPDATE affiliate_links SET revoked_at = now()
+                    WHERE id = ? AND partner_id = ?
+                      AND revoked_at IS NULL AND name IS NOT NULL
+                RETURNING id, code, name, partner_id, revoked_at""",
+                (link_id, user["id"]),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                """UPDATE affiliate_links SET revoked_at = now()
+                    WHERE id = ? AND revoked_at IS NULL AND name IS NOT NULL
+                RETURNING id, code, name, partner_id, revoked_at""",
+                (link_id,),
+            ).fetchone()
+        if row is None:
+            existing = conn.execute(
+                "SELECT revoked_at, name, partner_id FROM affiliate_links WHERE id = ?",
+                (link_id,),
+            ).fetchone()
+            if existing is None or (own and existing["partner_id"] != user["id"]):
+                raise AffiliateError(404, "not_found", t("Link not found."))
+            if existing["revoked_at"] is not None:
+                raise AffiliateError(
+                    409, "already_revoked", t("This link is already switched off."))
+            if existing["name"] is None:
+                raise AffiliateError(
+                    409, "default_link",
+                    t("The main link stays active for as long as the partner takes part in "
+                      "the programme."))
+            raise AffiliateError(
+                409, "already_revoked", t("This link is already switched off."))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    audit.log(user, "affiliate.link_revoke", "affiliate_link", link_id, str(row["code"]))
+    return {
+        "id": row["id"],
+        "code": str(row["code"]),
+        "name": row["name"],
+        "status": "revoked",
+        "revoked_at": _iso(row["revoked_at"]),
+    }
+
+
 def ensure_link(user):
     """The partner's live referral link, created on first use."""
     if (user or {}).get("role") != "partner":
@@ -2659,6 +2724,10 @@ def _route_my_link_create(user, groups, qs, body):
     return 201, create_link(user, body)
 
 
+def _route_my_link_revoke(user, groups, qs, body):
+    return 200, revoke_link(user, groups["id"], own=True)
+
+
 def _route_link_create(user, groups, qs, body):
     data = body if isinstance(body, dict) else {}
     return 201, create_link(user, data, partner_id=data.get("partner_id"))
@@ -2776,6 +2845,7 @@ _ROUTES = {
     "affiliate_me": _route_me,
     "affiliate_my_link": _route_my_link,
     "affiliate_my_link_create": _route_my_link_create,
+    "affiliate_my_link_revoke": _route_my_link_revoke,
     "affiliate_link_create": _route_link_create,
     "affiliate_conversions": _route_conversions,
     "affiliate_approve": _route_approve,
