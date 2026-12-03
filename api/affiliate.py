@@ -77,6 +77,9 @@ KEY_AUTO_APPROVE = "affiliate_auto_approve"
 KEY_AUTO_APPROVE_DAYS = "affiliate_auto_approve_days"
 KEY_RECURRING_MONTHS = "affiliate_recurring_months"
 MAX_RECURRING_MONTHS = 60
+KEY_MAX_LINKS = "affiliate_max_links"
+MAX_LINKS_LIMIT = 100
+MAX_LINK_ROWS = 500
 # Calendar grace days beyond the configured renewal months so anniversary invoices
 # finalized a few hours late still qualify.
 RENEWAL_WINDOW_GRACE_DAYS = 3
@@ -88,6 +91,7 @@ DEFAULTS = {
     KEY_AUTO_APPROVE: "0",
     KEY_AUTO_APPROVE_DAYS: "14",
     KEY_RECURRING_MONTHS: "0",
+    KEY_MAX_LINKS: "10",
 }
 
 CONVERSION_STATUSES = (
@@ -189,6 +193,14 @@ def _parse_months(value, field):
     return str(value)
 
 
+def _parse_max_links(value, field):
+    if (isinstance(value, bool) or not isinstance(value, int)
+            or not 1 <= value <= MAX_LINKS_LIMIT):
+        raise ValueError(t("Field '{field}' must be a whole number from {min} to {max}.",
+                           field=field, min=1, max=MAX_LINKS_LIMIT))
+    return str(value)
+
+
 def parse_shop_url(value):
     """The one address /r/ may send a visitor to.
 
@@ -224,6 +236,7 @@ _SETTING_FIELDS = {
     "auto_approve": (KEY_AUTO_APPROVE, _parse_switch),
     "auto_approve_days": (KEY_AUTO_APPROVE_DAYS, _parse_days),
     "recurring_months": (KEY_RECURRING_MONTHS, _parse_months),
+    "max_links": (KEY_MAX_LINKS, _parse_max_links),
 }
 
 
@@ -265,6 +278,7 @@ def settings_view(user):
         "auto_approve": values[KEY_AUTO_APPROVE] == "1",
         "auto_approve_days": int(values[KEY_AUTO_APPROVE_DAYS]),
         "recurring_months": int(values[KEY_RECURRING_MONTHS]),
+        "max_links": int(values[KEY_MAX_LINKS]),
         "currency": values["currency"],
         "webhook_url": f"{base}/api/affiliate/webhook",
         "stripe_webhook_url": f"{base}/api/affiliate/stripe",
@@ -543,6 +557,22 @@ def _link_view(row, base_url):
     return view
 
 
+def _require_free_link_row(conn, partner_id):
+    """Cap total stored link rows per partner across live and switched-off rows.
+
+    The caller already holds the per-partner advisory lock.
+    """
+    rows = conn.execute(
+        "SELECT count(*) AS n FROM affiliate_links WHERE partner_id = ?",
+        (partner_id,),
+    ).fetchone()["n"]
+    if rows >= MAX_LINK_ROWS:
+        raise AffiliateError(
+            409, "link_rows_exhausted",
+            t("This partner has used all {max} links the programme keeps.",
+              max=MAX_LINK_ROWS))
+
+
 def create_link(user, data):
     """Create a named referral link for the signed-in partner."""
     if (user or {}).get("role") != "partner":
@@ -563,6 +593,18 @@ def create_link(user, data):
         conn.begin()
         conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",
                      (f"affiliate-link:{partner_id}",))
+        limit = int(_read_settings(conn)[KEY_MAX_LINKS])
+        live = conn.execute(
+            "SELECT count(*) AS n FROM affiliate_links "
+            "WHERE partner_id = ? AND revoked_at IS NULL",
+            (partner_id,),
+        ).fetchone()["n"]
+        if live >= limit:
+            raise AffiliateError(
+                409, "link_limit_reached",
+                t("All {max} active links are in use. Switch one off to create a new one.",
+                  max=limit))
+        _require_free_link_row(conn, partner_id)
         for _ in range(5):
             conn.execute("SAVEPOINT affiliate_link_code")
             try:

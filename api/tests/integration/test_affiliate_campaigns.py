@@ -262,3 +262,80 @@ def test_default_link_and_named_link_redirect_count_and_attribute_separately(
         ("DEF-1", partner_user["id"], default_link["id"]),
         ("NAM-1", partner_user["id"], named_link["id"]),
     ]
+
+
+def test_the_partners_next_link_is_refused_at_the_limit(
+        enabled, admin_user, partner_user, call_api):
+    admin_token = login(call_api, admin_user)
+    partner_token = login(call_api, partner_user)
+
+    status, settings = call_api(
+        "PATCH", "/api/affiliate/settings", token=admin_token, body={"max_links": 2},
+    )
+    assert status == 200 and settings["max_links"] == 2
+
+    status, default_body = call_api("POST", "/api/affiliate/me/link", body={}, token=partner_token)
+    assert status == 200 and default_body["link"]["code"]
+
+    status, named = call_api(
+        "POST", "/api/affiliate/me/links", body={"name": "Newsletter"}, token=partner_token,
+    )
+    assert status == 201, named
+
+    before = _link_count()
+    status, refused = call_api(
+        "POST", "/api/affiliate/me/links", body={"name": "Blog"}, token=partner_token,
+    )
+    assert status == 409
+    assert refused["code"] == "link_limit_reached"
+    assert _link_count() == before
+
+    # Switching a link off frees its slot.
+    with get_conn() as conn:
+        conn.execute("UPDATE affiliate_links SET revoked_at = now() WHERE id = ?", (named["id"],))
+    status, created = call_api(
+        "POST", "/api/affiliate/me/links", body={"name": "Blog"}, token=partner_token,
+    )
+    assert status == 201, created
+
+
+def test_lowering_max_links_keeps_existing_links_live_and_blocks_new_ones(
+        enabled, admin_user, partner_user, call_api):
+    admin_token = login(call_api, admin_user)
+    partner_token = login(call_api, partner_user)
+
+    status, _ = call_api(
+        "PATCH", "/api/affiliate/settings", token=admin_token, body={"max_links": 2},
+    )
+    assert status == 200
+    status, default_body = call_api("POST", "/api/affiliate/me/link", body={}, token=partner_token)
+    assert status == 200
+    default_code = default_body["link"]["code"]
+    status, named = call_api(
+        "POST", "/api/affiliate/me/links",
+        body={"name": "Newsletter", "landing_path": "/pricing"},
+        token=partner_token,
+    )
+    assert status == 201
+
+    status, lowered = call_api(
+        "PATCH", "/api/affiliate/settings", token=admin_token, body={"max_links": 1},
+    )
+    assert status == 200 and lowered["max_links"] == 1
+
+    with get_conn() as conn:
+        revoked = conn.execute(
+            "SELECT count(*) FROM affiliate_links WHERE partner_id = ? AND revoked_at IS NOT NULL",
+            (partner_user["id"],),
+        ).fetchone()[0]
+    assert revoked == 0
+    assert client().get(f"/r/{default_code}").status_code == 302
+    assert client().get(f"/r/{named['code']}").status_code == 302
+
+    before = _link_count()
+    status, refused = call_api(
+        "POST", "/api/affiliate/me/links", body={"name": "Second"}, token=partner_token,
+    )
+    assert status == 409
+    assert refused["code"] == "link_limit_reached"
+    assert _link_count() == before
