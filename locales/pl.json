@@ -2028,6 +2028,8 @@
     "aff_links_empty": "Linki partnerów pojawią się tutaj, gdy tylko je utworzą.",
     "aff_links_load_failed": "Nie udało się wczytać linków partnerów.",
     "aff_links_filter_all": "Wszystkie linki",
+    "aff_max_links": "Linki na partnera",
+    "aff_max_links_hint": "Ile aktywnych linków może mieć każdy partner, od 1 do 100. Po zmniejszeniu liczby istniejące linki dalej działają.",
     "wh_title": "Webhooki wychodzące",
     "wh_intro": "Wysyłaj podpisane powiadomienia o zdarzeniach przez HTTPS do swojego systemu lub narzędzia automatyzacji, gdy zmieniają się leady, konwersje, wypłaty lub partnerzy.",
     "wh_empty": "Tu pojawią się skonfigurowane adresy webhooków.",

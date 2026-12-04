@@ -27,6 +27,7 @@ const SETTINGS = {
   shop_url: "",
   cookie_days: 30,
   recurring_months: 0,
+  max_links: 10,
   auto_approve: false,
   auto_approve_days: 14,
   currency: "PLN",
@@ -98,13 +99,14 @@ describe("affiliate settings", () => {
     document.getElementById("aff-shop-url").value = "https://shop.example.com/";
     document.getElementById("aff-cookie-days").value = "45";
     document.getElementById("aff-recurring-months").value = "12";
+    document.getElementById("aff-max-links").value = "25";
     document.getElementById("aff-auto").checked = true;
     document.getElementById("aff-auto-days").value = "21";
     document.getElementById("aff-save").click();
     await flush();
     expect(ApiClient.patch).toHaveBeenCalledWith("/api/affiliate/settings", {
       shop_url: "https://shop.example.com/", cookie_days: 45, recurring_months: 12,
-      auto_approve: true, auto_approve_days: 21,
+      max_links: 25, auto_approve: true, auto_approve_days: 21,
     });
   });
 
@@ -125,6 +127,24 @@ describe("affiliate settings", () => {
     delete withoutMonths.recurring_months;
     await mount(withoutMonths);
     expect(document.getElementById("aff-recurring-months").value).toBe("0");
+  });
+
+  it("renders links per partner bounds with label and hint", async () => {
+    const host = await mount({ ...SETTINGS, max_links: 15 });
+    const input = document.getElementById("aff-max-links");
+    expect(input.type).toBe("number");
+    expect(input.min).toBe("1");
+    expect(input.max).toBe("100");
+    expect(input.value).toBe("15");
+    expect(host.textContent).toContain(pl.aff_max_links);
+    expect(host.textContent).toContain(pl.aff_max_links_hint);
+  });
+
+  it("defaults links per partner input to 10 when omitted from settings", async () => {
+    const withoutMaxLinks = { ...SETTINGS };
+    delete withoutMaxLinks.max_links;
+    await mount(withoutMaxLinks);
+    expect(document.getElementById("aff-max-links").value).toBe("10");
   });
 
   it("reports a refused save", async () => {

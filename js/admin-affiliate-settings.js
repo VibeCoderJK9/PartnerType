@@ -271,6 +271,12 @@
     body.appendChild(field('aff-recurring-months', App.t('aff_recurring_months'), recurringMonths,
       App.t('aff_recurring_months_hint')));
 
+    const maxLinks = textInput(String(settings.max_links ?? 10), 'number');
+    maxLinks.min = '1';
+    maxLinks.max = '100';
+    body.appendChild(field('aff-max-links', App.t('aff_max_links'), maxLinks,
+      App.t('aff_max_links_hint')));
+
     const auto = toggle('aff-auto', App.t('aff_auto_switch'), settings.auto_approve,
       App.t('aff_auto_hint'));
     body.appendChild(auto.row);
@@ -287,6 +293,7 @@
         shop_url: shop.value,
         cookie_days: Number.parseInt(cookieDays.value, 10),
         recurring_months: Number.parseInt(recurringMonths.value, 10),
+        max_links: Number.parseInt(maxLinks.value, 10),
         auto_approve: auto.input.checked,
         auto_approve_days: Number.parseInt(autoDays.value, 10),
       });
