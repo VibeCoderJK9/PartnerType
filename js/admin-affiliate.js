@@ -6,6 +6,8 @@
    unpaid commission of an order refunded after approval).
    Staff read the list; only the administrator sees the decision
    buttons, and the server refuses them from anyone else anyway.
+   Orders that wait for review show their reasons, and the list can show
+   only those.
    Order ids and partner names are drawn with textContent only.
    ============================================================ */
 
@@ -15,6 +17,15 @@
   const LIST_URL = '/api/affiliate/conversions';
   const STATUSES = ['pending', 'unattributed', 'approved', 'rejected', 'refunded',
     'refund_after_approval', 'reversed'];
+  // A client-side filter value next to the statuses: it asks for review=1.
+  const REVIEW = 'review';
+  // The reason codes the server sends, with the text each one is drawn with.
+  const FLAG_LABELS = {
+    self_referral: 'aff_flag_self_referral',
+    click_orders: 'aff_flag_click_orders',
+    refund_share: 'aff_flag_refund_share',
+    fast_purchase: 'aff_flag_fast_purchase',
+  };
   const BADGES = {
     pending: 'badge-warning',
     unattributed: 'badge-neutral',
@@ -59,6 +70,26 @@
     } catch {
       return false;
     }
+  }
+
+  function ownFlags(item) {
+    return Array.isArray(item.flags) ? item.flags : [];
+  }
+
+  function inheritedFlags(item) {
+    return Array.isArray(item.flags_inherited) ? item.flags_inherited : [];
+  }
+
+  /** A pending order that waits for review, on its own or behind its first payment. */
+  function hasReasons(item) {
+    return item.status === 'pending'
+      && (ownFlags(item).length > 0 || inheritedFlags(item).length > 0);
+  }
+
+  /** Translated labels of the known codes, in the order given. */
+  function reasonLabels(codes) {
+    return codes.filter((code) => Object.hasOwn(FLAG_LABELS, code))
+      .map((code) => App.t(FLAG_LABELS[code]));
   }
 
   function locale() {
@@ -297,6 +328,7 @@
     choose.id = 'aff-status-filter';
     choose.setAttribute('aria-label', App.t('aff_filter_status'));
     choose.appendChild(option(App.t('aff_status_all'), ''));
+    choose.appendChild(option(App.t('aff_status_review'), REVIEW));
     for (const value of STATUSES) {
       choose.appendChild(option(App.t(`aff_status_${value}`), value));
     }
@@ -316,6 +348,27 @@
       bar.appendChild(bulk);
     }
     return bar;
+  }
+
+  /** The status badge with one warning chip per known reason under it. */
+  function statusCell(item) {
+    const badge = el('span', `badge ${BADGES[item.status] || 'badge-neutral'}`,
+      App.t(`aff_status_${item.status}`));
+    const own = reasonLabels(ownFlags(item));
+    const held = item.status === 'pending' && item.is_renewal
+      ? reasonLabels(inheritedFlags(item)) : [];
+    if (!own.length && !held.length) return badge;
+    const wrap = el('div');
+    wrap.appendChild(badge);
+    for (const label of [...own, ...held]) {
+      const chip = el('span', 'badge badge-warning', label);
+      chip.style.cssText = 'margin:4px 4px 0 0';
+      wrap.appendChild(chip);
+    }
+    if (held.length) {
+      wrap.appendChild(el('div', 'text-xs text-tertiary', App.t('aff_flag_inherited')));
+    }
+    return wrap;
   }
 
   function table(items) {
@@ -339,8 +392,7 @@
         amount.appendChild(el('div', 'text-xs text-tertiary',
           App.t('aff_refunded_amount', { amount: money(item.refunded_amount, item.currency) })));
       }
-      const badge = el('span', `badge ${BADGES[item.status] || 'badge-neutral'}`,
-        App.t(`aff_status_${item.status}`));
+      const badge = statusCell(item);
       const cells = [
         checkbox(item),
         orderCell(item),
@@ -408,7 +460,8 @@
   async function refresh() {
     const seq = ++refreshSeq;
     const query = new URLSearchParams({ page: String(page) });
-    if (status) query.set('status', status);
+    if (status === REVIEW) query.set('review', '1');
+    else if (status) query.set('status', status);
     try {
       const body = await ApiClient.get(`${LIST_URL}?${query}`);
       if (seq !== refreshSeq) return false;
@@ -430,10 +483,11 @@
   async function load() {
     const host = document.getElementById('affiliate-sales');
     if (!host) return;
-    // A notification may link straight to one status (?status=...); only a
-    // known status is taken, anything else opens the default view.
+    // A notification may link straight to one status (?status=...) or to the
+    // orders to review (?status=review); only those are taken, anything else
+    // opens the default view.
     const requested = new URLSearchParams(window.location.search).get('status');
-    status = STATUSES.includes(requested) ? requested : 'pending';
+    status = STATUSES.includes(requested) || requested === REVIEW ? requested : 'pending';
     page = 1;
     selected = new Set();
     const [, people] = await Promise.allSettled([refresh(), ApiClient.get('/api/partners')]);

@@ -23,7 +23,7 @@ function order(overrides = {}) {
     id: 1, order_id: "A-1001", source: "webhook", status: "pending", amount: "1000.00",
     refunded_amount: null, currency: "PLN", occurred_at: "2026-11-01T10:00:00+00:00",
     partner_id: 5, partner_name: "Anna Partner", lead_id: null, commission: "70.00",
-    commission_paid: false, is_renewal: false,
+    commission_paid: false, is_renewal: false, flags: [], flags_inherited: [],
     attribution: null, coupon_code: null, coupon_ref: null, link_partner_name: null, ...overrides,
   };
 }
@@ -598,5 +598,78 @@ describe("affiliate sales", () => {
       expect(host.textContent).toContain("<b>Jan</b>");
       expect(host.textContent).toContain("<img src=y onerror=alert(3)>");
     });
+  });
+});
+
+describe("orders to review", () => {
+  beforeEach(() => sessionStorage.clear());
+
+  function chips(host, id) {
+    return [...host.querySelectorAll(`tr[data-id="${id}"] .badge-warning`)]
+      .map((chip) => chip.textContent);
+  }
+
+  it("shows one chip per known reason under the status, in the signed-in language", async () => {
+    const host = await mount([order({ flags: ["fast_purchase", "self_referral"] })]);
+    expect(chips(host, 1)).toEqual([pl.aff_status_pending, pl.aff_flag_fast_purchase,
+      pl.aff_flag_self_referral]);
+  });
+
+  it("shows no chip for an order without reasons", async () => {
+    const host = await mount([order()]);
+    expect(chips(host, 1)).toEqual([pl.aff_status_pending]);
+  });
+
+  it("draws no chip for an unknown reason code", async () => {
+    const host = await mount([order({ flags: ["other", "click_orders"] })]);
+    expect(chips(host, 1)).toEqual([pl.aff_status_pending, pl.aff_flag_click_orders]);
+    expect(host.textContent).not.toContain("other");
+  });
+
+  it("shows the inherited reasons and the note on a renewal held by its first payment", async () => {
+    const host = await mount([order({ is_renewal: true, flags: [],
+      flags_inherited: ["click_orders"] })]);
+    expect(chips(host, 1)).toEqual([pl.aff_status_pending, pl.aff_flag_click_orders]);
+    expect(host.querySelector('tr[data-id="1"]').textContent).toContain(pl.aff_flag_inherited);
+  });
+
+  it("keeps the reasons visible on a decided order", async () => {
+    const host = await mount([order({ status: "approved", flags: ["refund_share"] })]);
+    expect(chips(host, 1)).toContain(pl.aff_flag_refund_share);
+  });
+
+  it("offers the review filter and asks the server for it", async () => {
+    await mount([order({ flags: ["fast_purchase"] })]);
+    const select = document.getElementById("aff-status-filter");
+    const review = [...select.options].find((option) => option.value === "review");
+    expect(review.textContent).toBe(pl.aff_status_review);
+    select.value = "review";
+    select.dispatchEvent(new Event("change"));
+    await flush();
+    expect(ApiClient.get).toHaveBeenLastCalledWith("/api/affiliate/conversions?page=1&review=1");
+  });
+
+  it("opens the review filter from the link in the bell", async () => {
+    window.history.replaceState({}, "", "/pages/admin/affiliate.html?status=review");
+    try {
+      await mount([order({ flags: ["fast_purchase"] })]);
+      expect(ApiClient.get).toHaveBeenCalledWith("/api/affiliate/conversions?page=1&review=1");
+      expect(document.getElementById("aff-status-filter").value).toBe("review");
+    } finally {
+      window.history.replaceState({}, "", "/");
+    }
+  });
+
+  it("shows a moderator the reasons and no buttons", async () => {
+    const host = await mount([order({ flags: ["self_referral"] })], "manager");
+    expect(chips(host, 1)).toContain(pl.aff_flag_self_referral);
+    expect(rowButtons(host, 1)).toEqual([]);
+  });
+
+  it("draws a hostile order id as text", async () => {
+    const host = await mount([order({ order_id: "<img src=x onerror=alert(1)>",
+      flags: ["fast_purchase"] })]);
+    expect(host.querySelector("img")).toBeNull();
+    expect(host.textContent).toContain("<img src=x onerror=alert(1)>");
   });
 });
