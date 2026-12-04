@@ -80,8 +80,9 @@ context in `api/postgres.py`; with no context, protected tables return nothing (
   reading the `User-Agent` only in memory.
 - Named links are rows of `affiliate_links` with `name`, `landing_path` and `created_by` (migration
   0025). Each partner's default link is the live row with `name IS NULL`. PostgreSQL row-level
-  security (`UPDATE` policy) paired with the `affiliate_links_guard_columns` trigger restricts a
-  partner's updates to turning their own live row into a switched-off one; live link limits and the
+  security (`INSERT`/`UPDATE`/`DELETE` policies) paired with the `affiliate_links_guard_columns`
+  trigger restricts staff writes to the administrator and limits a partner's updates to switching
+  off their own live named rows while keeping the default row active; live link limits and the
   total row cap are enforced under a per-partner advisory lock.
 - An approved order becomes a won lead through `leads.create_affiliate_lead`, which reuses the
   commission rules; no other code writes affiliate money. Approving, rejecting, assigning and
