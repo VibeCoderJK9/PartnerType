@@ -1853,6 +1853,7 @@
     "aff_flag_click_orders": "Several orders from one click",
     "aff_flag_refund_share": "Many of this partner's recent orders were refunded",
     "aff_flag_fast_purchase": "Paid within seconds of the click",
+    "aff_flag_other": "Other reason",
     "aff_flag_inherited": "Waits for the decision on the first payment of this subscription",
     "aff_flag_confirm": "Order {order} is marked for review: {reasons}. Approve this order?",
     "aff_result_flagged": "Left for review: {orders}. Approve each one on its own.",

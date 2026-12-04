@@ -92,10 +92,15 @@
       && inheritedFlags(item).length > 0;
   }
 
-  /** Translated labels of the known codes, in the order given. */
+  /**
+   * Translated labels of the codes, in the order given. A code this page does
+   * not know yet reads as "Other reason", so a flagged order always shows that
+   * it waits for review; each label appears once.
+   */
   function reasonLabels(codes) {
-    return codes.filter((code) => Object.hasOwn(FLAG_LABELS, code))
-      .map((code) => App.t(FLAG_LABELS[code]));
+    const labels = codes.map((code) => App.t(
+      Object.hasOwn(FLAG_LABELS, code) ? FLAG_LABELS[code] : 'aff_flag_other'));
+    return [...new Set(labels)];
   }
 
   function locale() {
@@ -375,7 +380,7 @@
     return bar;
   }
 
-  /** The status badge with one warning chip per known reason under it. */
+  /** The status badge with one warning chip per reason under it. */
   function statusCell(item) {
     const badge = el('span', `badge ${BADGES[item.status] || 'badge-neutral'}`,
       App.t(`aff_status_${item.status}`));

@@ -1889,6 +1889,7 @@
     "aff_flag_click_orders": "Kilka zamówień z jednego kliknięcia",
     "aff_flag_refund_share": "Wiele ostatnich zamówień partnera zostało zwróconych",
     "aff_flag_fast_purchase": "Zapłacono kilka sekund po kliknięciu",
+    "aff_flag_other": "Inny powód",
     "aff_flag_inherited": "Czeka na decyzję o pierwszej płatności tej subskrypcji",
     "aff_flag_confirm": "Zamówienie {order} jest oznaczone do sprawdzenia: {reasons}. Zatwierdzić je?",
     "aff_result_flagged": "Czeka na sprawdzenie: {orders}. Zatwierdź każde osobno.",

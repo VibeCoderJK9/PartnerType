@@ -620,10 +620,23 @@ describe("orders to review", () => {
     expect(chips(host, 1)).toEqual([pl.aff_status_pending]);
   });
 
-  it("draws no chip for an unknown reason code", async () => {
-    const host = await mount([order({ flags: ["other", "click_orders"] })]);
-    expect(chips(host, 1)).toEqual([pl.aff_status_pending, pl.aff_flag_click_orders]);
-    expect(host.textContent).not.toContain("other");
+  it("shows a generic chip for a reason code the page does not know", async () => {
+    const host = await mount([order({ flags: ["new_signal", "click_orders", "later_signal"] })]);
+    expect(chips(host, 1)).toEqual([pl.aff_status_pending, pl.aff_flag_other,
+      pl.aff_flag_click_orders]);
+    expect(host.textContent).not.toContain("new_signal");
+    expect(host.querySelector('tr[data-id="1"] input[type="checkbox"]')).toBeNull();
+  });
+
+  it("names an unknown reason in the confirmation", async () => {
+    window.confirm = vi.fn(() => true);
+    const host = await mount([order({ flags: ["new_signal"] })]);
+    host.querySelector('tr[data-id="1"] button').click();
+    await flush();
+    expect(window.confirm).toHaveBeenCalledWith(App.t("aff_flag_confirm",
+      { order: "A-1001", reasons: pl.aff_flag_other }));
+    expect(ApiClient.post).toHaveBeenCalledWith("/api/affiliate/conversions/approve",
+      { ids: [1], confirm_flagged: true });
   });
 
   it("shows the inherited reasons and the note on a renewal held by its first payment", async () => {
