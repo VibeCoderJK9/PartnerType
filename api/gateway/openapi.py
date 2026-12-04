@@ -69,6 +69,7 @@ _RESPONSE_SCHEMA = {
     "list_products": "RecordList",
     "list_partners": "RecordList",
     "list_reminders": "RecordList",
+    "list_affiliate_links": "RecordList",
 }
 
 
