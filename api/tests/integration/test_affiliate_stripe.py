@@ -1317,7 +1317,9 @@ def test_a_checkout_paid_seconds_after_the_click_is_flagged(stripe, partner_user
 
 
 def test_a_checkout_without_an_event_time_falls_back_to_the_session_time(stripe, partner_user):
-    click = click_for(link_for(partner_user), partner_user, age_seconds=30)
+    # The session was created 60 s ago, 5 s after this click; the arrival time
+    # would lie 65 s after it and give no fast purchase.
+    click = click_for(link_for(partner_user), partner_user, age_seconds=65)
     assert _send(_session(ref=click)).get_json()["status"] == "pending"
     [row] = conversions()
     assert row["flags"] == ["fast_purchase"]
