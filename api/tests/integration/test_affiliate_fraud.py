@@ -439,3 +439,108 @@ def test_an_order_assigned_by_hand_starts_without_reasons(
     assert _row(conversion_id)["flags"] == []
     assert _results(affiliate.approve(admin_user, [conversion_id])) == [
         (conversion_id, "approved")]
+
+
+# ─── The staff list: reasons and the "to review" filter ──────────────────────
+
+LIST = "/api/affiliate/conversions"
+
+
+@pytest.fixture
+def observer_token(call_api, admin_user):
+    status, body = call_api("POST", "/api/users", token=login(call_api, admin_user), body={
+        "name": "Test Obserwator", "email": "obserwator@test.pl",
+        "password": "ObserwatorPass123!", "company": "PartnerType", "role": "observer"})
+    assert status == 201, body
+    _, session = call_api("POST", "/api/auth/login", body={
+        "email": "obserwator@test.pl", "password": "ObserwatorPass123!", "role": "observer"})
+    return session["token"]
+
+
+@pytest.fixture
+def review_data(secret, recurring, partner_user, admin_user):
+    """A pending flagged order A, a pending clean order B, an approved order C
+    and a rejected order D that carry reasons, and a subscription whose pending
+    first payment E is flagged and whose renewal F is pending."""
+    _pending(secret, partner_user, "A", "fast_purchase")
+    _pending(secret, partner_user, "B")
+    approved = _pending(secret, partner_user, "C")
+    affiliate.approve(admin_user, [approved])
+    flag_order(approved, "click_orders")
+    rejected = _pending(secret, partner_user, "D")
+    affiliate.reject(admin_user, [rejected])
+    flag_order(rejected, "self_referral")
+    first = _subscription_order(secret, "E", "sub-review", ref=recurring)
+    flag_order(first, "fast_purchase")
+    _subscription_order(secret, "F", "sub-review")
+
+
+def _staff_list(call_api, user, query=""):
+    status, body = call_api("GET", f"{LIST}{query}", token=login(call_api, user))
+    assert status == 200, body
+    return body
+
+
+@pytest.mark.parametrize("who", ["admin_user", "manager_user"])
+def test_staff_read_own_and_inherited_reasons(who, request, review_data, call_api):
+    body = _staff_list(call_api, request.getfixturevalue(who))
+    by_order = {item["order_id"]: item for item in body["items"]}
+    assert (by_order["A"]["flags"], by_order["A"]["flags_inherited"]) == (["fast_purchase"], [])
+    assert (by_order["B"]["flags"], by_order["B"]["flags_inherited"]) == ([], [])
+    assert (by_order["C"]["flags"], by_order["C"]["flags_inherited"]) == (["click_orders"], [])
+    assert (by_order["D"]["flags"], by_order["D"]["flags_inherited"]) == (["self_referral"], [])
+    assert (by_order["E"]["flags"], by_order["E"]["flags_inherited"]) == (["fast_purchase"], [])
+    assert (by_order["F"]["flags"], by_order["F"]["flags_inherited"]) == ([], ["fast_purchase"])
+
+
+@pytest.mark.parametrize("who", ["admin_user", "manager_user"])
+def test_the_review_filter_lists_exactly_the_orders_waiting_for_a_person(
+        who, request, review_data, call_api):
+    body = _staff_list(call_api, request.getfixturevalue(who), "?review=1")
+    assert sorted(item["order_id"] for item in body["items"]) == ["A", "E", "F"]
+    assert body["total"] == 3
+
+
+def test_the_review_filter_combines_with_the_other_filters(
+        review_data, admin_user, partner_user_bronze, call_api):
+    body = _staff_list(call_api, admin_user, "?review=1&status=approved")
+    assert (body["items"], body["total"]) == ([], 0)
+    body = _staff_list(call_api, admin_user, f"?review=1&partner_id={partner_user_bronze['id']}")
+    assert (body["items"], body["total"]) == ([], 0)
+    body = _staff_list(call_api, admin_user, "?review=1&status=pending")
+    assert body["total"] == 3
+
+
+def test_a_renewal_stops_waiting_once_its_first_payment_is_decided(
+        review_data, admin_user, call_api):
+    affiliate.approve(admin_user, [_id_of("E")], confirm_flagged=True)
+    body = _staff_list(call_api, admin_user, "?review=1")
+    assert sorted(item["order_id"] for item in body["items"]) == ["A"]
+    by_order = {item["order_id"]: item for item in _staff_list(call_api, admin_user)["items"]}
+    assert by_order["F"]["flags_inherited"] == []
+
+
+@pytest.mark.parametrize("value", ["0", "true", "2", "yes"])
+def test_any_other_review_value_is_refused(value, review_data, admin_user, call_api):
+    status, body = call_api("GET", f"{LIST}?review={value}", token=login(call_api, admin_user))
+    assert status == 400
+    assert body["error"] == "Pole 'review' musi mieć wartość 1."
+
+
+def test_a_blank_review_is_dropped_before_it_reaches_the_list(
+        review_data, admin_user, call_api):
+    plain = _staff_list(call_api, admin_user)
+    blank = _staff_list(call_api, admin_user, "?review=")
+    assert blank["total"] == plain["total"] == 6
+    assert [item["id"] for item in blank["items"]] == [item["id"] for item in plain["items"]]
+
+
+@pytest.mark.parametrize("who", ["partner_user", "observer"])
+def test_partners_and_observers_never_read_the_reasons(who, request, review_data, call_api):
+    token = (request.getfixturevalue("observer_token") if who == "observer"
+             else login(call_api, request.getfixturevalue(who)))
+    for query in ("", "?review=1"):
+        status, _ = call_api("GET", f"{LIST}{query}", token=token)
+        assert status == 403
+    status, _ = call_api("GET", LIST)
+    assert status == 401
