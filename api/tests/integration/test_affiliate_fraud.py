@@ -184,7 +184,11 @@ def _row(conversion_id):
 
 def _pending(secret, partner_user, order_id, *codes):
     """A pending order of the partner, with the given review reasons."""
-    result = _report(secret, order_id, link_for(partner_user)["code"])
+    with get_conn() as conn:
+        link = conn.execute("SELECT code FROM affiliate_links WHERE partner_id = ?",
+                            (partner_user["id"],)).fetchone()
+    code = link["code"] if link else link_for(partner_user)["code"]
+    result = _report(secret, order_id, code)
     flag_order(result["conversion_id"], *codes)
     return result["conversion_id"]
 

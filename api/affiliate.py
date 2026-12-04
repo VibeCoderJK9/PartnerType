@@ -2036,11 +2036,13 @@ def _partner_is_active(conn, partner_id):
     return partner is not None and bool(partner["active"]) and partner["role"] == "partner"
 
 
-def _approve(conn, ids, actor_id, automatic=False):
+def _approve(conn, ids, actor_id, automatic=False, confirm_flagged=False):
     """Approve the pending conversions among `ids` inside the caller's
     transaction; return one result per id, in order. An automatic approval
     also leaves alone any order with a refund or a review reason, which
-    waits for a person."""
+    waits for a person. An order with a review reason answers `flagged` and
+    stays pending, unless `confirm_flagged` is true and it is the only id of
+    the request: a flagged order is approved one at a time."""
     from api import leads
     recurring_months = int(_read_settings(conn)[KEY_RECURRING_MONTHS])
     rows = _locked(conn, ids)
@@ -2068,6 +2070,11 @@ def _approve(conn, ids, actor_id, automatic=False):
             results.append({"id": conversion_id, "result": "recurring_disabled",
                             "status": row["status"]})
             continue
+        reasons = list(row["flags"] or [])
+        if reasons and not (confirm_flagged is True and len(ids) == 1):
+            results.append({"id": conversion_id, "result": "flagged",
+                            "status": row["status"]})
+            continue
         value = money(row["amount"]) - money(row["refunded_amount"] or 0)
         lead_id, commission = leads.create_affiliate_lead(
             conn, partner_id=row["partner_id"], order_id=row["order_id"],
@@ -2081,7 +2088,7 @@ def _approve(conn, ids, actor_id, automatic=False):
         webhooks.on_conversion_approved(conn, conversion_id, automatic)
         results.append({"id": conversion_id, "result": "approved", "lead_id": lead_id,
                         "commission": commission, "partner_id": row["partner_id"],
-                        "order_id": row["order_id"]})
+                        "order_id": row["order_id"], "flags": reasons})
     return results
 
 
@@ -2102,7 +2109,8 @@ def _after_approval(results, user, actor_id):
                 body_key="ntf_affiliate_approved_body",
                 params={"order": item["order_id"], "amount": f"{item['commission']:.2f}"}),
             lambda: audit.log(user, "affiliate.approve", "lead", item["lead_id"],
-                              f"{item['order_id']} | {item['commission']:.2f}"),
+                              f"{item['order_id']} | {item['commission']:.2f}"
+                              + (f" | {','.join(item['flags'])}" if item.get("flags") else "")),
         ):
             try:
                 effect()
@@ -2112,18 +2120,25 @@ def _after_approval(results, user, actor_id):
 
 
 def _public_results(results):
-    return [{key: value for key, value in item.items() if key != "partner_id"}
+    return [{key: value for key, value in item.items() if key not in ("partner_id", "flags")}
             for item in results]
 
 
-def approve(user, ids):
-    """The administrator approves the selected pending orders, all or none."""
+def approve(user, ids, confirm_flagged=False):
+    """The administrator approves the selected pending orders, all or none.
+
+    An order with a review reason is approved one at a time, with
+    `confirm_flagged` true; in a request with several ids such orders answer
+    `flagged` and stay pending."""
     _require_decider(user)
     ids = _parse_ids(ids)
+    if not isinstance(confirm_flagged, bool):
+        raise ValueError(t("Field '{field}' accepts only true or false.",
+                           field="confirm_flagged"))
     conn = get_conn()
     try:
         conn.begin()
-        results = _approve(conn, ids, user["id"])
+        results = _approve(conn, ids, user["id"], confirm_flagged=confirm_flagged)
         conn.commit()
     except Exception:
         conn.rollback()
@@ -3183,7 +3198,7 @@ def _route_conversions(user, groups, qs, body):
 
 
 def _route_approve(user, groups, qs, body):
-    return 200, {"results": approve(user, body.get("ids"))}
+    return 200, {"results": approve(user, body.get("ids"), body.get("confirm_flagged", False))}
 
 
 def _route_reject(user, groups, qs, body):
