@@ -37,6 +37,19 @@ def _age(order_id, days):
                 WHERE order_id = ?""", (days, days, order_id))
 
 
+def test_the_third_order_from_one_click_waits_for_a_person(secret, partner_user):
+    link = link_for(partner_user)
+    click = click_for(link, partner_user, age_seconds=3600)
+
+    for number in (1, 2, 3, 4):
+        assert _report(secret, f"C-{number}", click)["status"] == "pending"
+
+    assert _flags_of("C-1") == []
+    assert _flags_of("C-2") == []
+    assert _flags_of("C-3") == ["click_orders"]
+    assert _flags_of("C-4") == ["click_orders"]
+
+
 def test_an_order_paid_seconds_after_its_click_waits_for_a_person(
         secret, partner_user, admin_user, call_api):
     set_affiliate_settings(auto_approve="1", auto_approve_days="14")

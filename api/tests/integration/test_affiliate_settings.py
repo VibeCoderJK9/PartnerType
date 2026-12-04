@@ -31,6 +31,8 @@ def test_review_signals_are_on_by_default(admin_token, call_api):
     assert status == 200
     assert body["flag_fast_purchase"] is True
     assert body["fast_purchase_seconds"] == 10
+    assert body["flag_click_orders"] is True
+    assert body["click_orders_limit"] == 3
 
 
 def test_the_administrator_changes_the_settings(admin_token, call_api):
@@ -84,6 +86,13 @@ def test_nobody_else_configures_it(who, request, admin_user, call_api):
     {"flag_fast_purchase": "yes"},
     {"flag_fast_purchase": 1},
     {"flag_fast_purchase": None},
+    {"click_orders_limit": 1},
+    {"click_orders_limit": 51},
+    {"click_orders_limit": True},
+    {"click_orders_limit": "3"},
+    {"click_orders_limit": None},
+    {"click_orders_limit": 2.5},
+    {"flag_click_orders": "no"},
     {"currency": "EUR"},
     {"shop_url": "http://shop.example.com/"},
     {"shop_url": "javascript:alert(1)"},
@@ -211,6 +220,66 @@ def test_invalid_fast_purchase_values_leave_the_stored_values_unchanged(admin_to
         assert response["error"]
     _, view = call_api("GET", "/api/affiliate/settings", token=admin_token)
     assert (view["fast_purchase_seconds"], view["flag_fast_purchase"]) == (30, False)
+
+
+@pytest.mark.parametrize("limit", [2, 3, 50])
+def test_click_orders_limit_saves_within_bounds_and_is_audited(
+        admin_token, call_api, mocker, limit):
+    mocker.stopall()
+    status, body = call_api("PATCH", "/api/affiliate/settings", token=admin_token,
+                            body={"click_orders_limit": limit})
+    assert status == 200
+    assert body["click_orders_limit"] == limit
+    _, view = call_api("GET", "/api/affiliate/settings", token=admin_token)
+    assert view["click_orders_limit"] == limit
+    with get_conn() as conn:
+        entry = conn.execute(
+            """SELECT action, entity, entity_id, detail FROM audit_log
+                WHERE action = 'affiliate.settings'
+                  AND entity_id = 'affiliate_click_orders_limit'
+                ORDER BY id DESC LIMIT 1""",
+        ).fetchone()
+    assert entry is not None
+    assert (entry["action"], entry["entity"], entry["entity_id"], entry["detail"]) == (
+        "affiliate.settings", "settings", "affiliate_click_orders_limit", str(limit))
+
+
+@pytest.mark.parametrize("switch", [True, False])
+def test_the_click_orders_switch_saves_and_is_audited(admin_token, call_api, mocker, switch):
+    mocker.stopall()
+    status, body = call_api("PATCH", "/api/affiliate/settings", token=admin_token,
+                            body={"flag_click_orders": switch})
+    assert status == 200
+    assert body["flag_click_orders"] is switch
+    _, view = call_api("GET", "/api/affiliate/settings", token=admin_token)
+    assert view["flag_click_orders"] is switch
+    with get_conn() as conn:
+        entry = conn.execute(
+            """SELECT detail FROM audit_log
+                WHERE action = 'affiliate.settings'
+                  AND entity_id = 'affiliate_flag_click_orders'
+                ORDER BY id DESC LIMIT 1""",
+        ).fetchone()
+    assert entry is not None and entry["detail"] == ("1" if switch else "0")
+
+
+def test_invalid_click_orders_values_leave_the_stored_values_unchanged(admin_token, call_api):
+    status, body = call_api("PATCH", "/api/affiliate/settings", token=admin_token, body={
+        "click_orders_limit": 7, "flag_click_orders": False})
+    assert status == 200
+    assert (body["click_orders_limit"], body["flag_click_orders"]) == (7, False)
+    for bad in (1, 51, True, False, "3", None, 2.5):
+        status, response = call_api("PATCH", "/api/affiliate/settings", token=admin_token,
+                                    body={"click_orders_limit": bad})
+        assert status == 400, bad
+        assert response["error"]
+    for bad in ("no", 1, None, "true"):
+        status, response = call_api("PATCH", "/api/affiliate/settings", token=admin_token,
+                                    body={"flag_click_orders": bad})
+        assert status == 400, bad
+        assert response["error"]
+    _, view = call_api("GET", "/api/affiliate/settings", token=admin_token)
+    assert (view["click_orders_limit"], view["flag_click_orders"]) == (7, False)
 
 
 @pytest.mark.parametrize("who", ["manager_user", "partner_user"])
