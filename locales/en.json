@@ -1989,6 +1989,7 @@
     "aff_link_col_partner": "Partner",
     "aff_links_empty": "Partners' links appear here as soon as they create them.",
     "aff_links_load_failed": "The partner links could not be loaded.",
+    "aff_links_filter_all": "All links",
     "wh_title": "Outgoing webhooks",
     "wh_intro": "Send signed event notices over HTTPS to your own system or automation tool whenever leads, conversions, payouts or partners change.",
     "wh_empty": "Configured webhook addresses appear here.",

@@ -231,4 +231,230 @@ describe("affiliate partner links", () => {
     expect(document.body.textContent).toContain(pl.aff_links_load_failed);
     expect(document.getElementById("aff-link-create")).not.toBeNull();
   });
+
+  describe("switching links off", () => {
+    let confirm;
+    beforeEach(() => {
+      confirm = vi.fn(() => true);
+      window.confirm = confirm;
+    });
+
+    it("switches off a live named link after confirmation and refreshes", async () => {
+      const named = link({
+        id: 11,
+        code: "jan-fair",
+        name: "Fair 2027",
+        is_default: false,
+        landing_path: "/fair",
+        partner_id: 6,
+        partner_name: "Jan Partner",
+      });
+      const host = await mount([link(), named]);
+      expect(host.querySelector("#aff-link-revoke-10")).toBeNull();
+      const btn = host.querySelector("#aff-link-revoke-11");
+      expect(btn).not.toBeNull();
+
+      respond([link(), { ...named, status: "revoked", revoked_at: "2026-12-03T10:00:00+00:00" }]);
+      btn.click();
+      await flush();
+
+      expect(confirm).toHaveBeenCalledWith(App.t("aff_link_revoke_q", { name: "Fair 2027" }));
+      expect(ApiClient.post).toHaveBeenCalledWith("/api/affiliate/links/11/revoke", {});
+      expect(showToast).toHaveBeenCalledWith("success", pl.aff_link_revoked, "");
+      const row = host.querySelector("tr[data-id='11']");
+      expect(row.textContent).toContain(pl.aff_link_off);
+      expect(row.querySelector(".badge-neutral")).not.toBeNull();
+      expect(row.querySelector("#aff-link-revoke-11")).toBeNull();
+      expect(row.querySelector("#aff-link-qr-svg-11")).toBeNull();
+      expect(row.querySelector("#aff-link-qr-png-11")).toBeNull();
+    });
+
+    it("sends nothing when switch-off confirmation is declined", async () => {
+      const named = link({ id: 11, name: "Fair 2027", is_default: false });
+      const host = await mount([named]);
+      confirm.mockReturnValue(false);
+      host.querySelector("#aff-link-revoke-11").click();
+      await flush();
+      expect(ApiClient.post).not.toHaveBeenCalled();
+      expect(showToast).not.toHaveBeenCalled();
+    });
+
+    it("reports a refused switch-off with the server message", async () => {
+      const named = link({ id: 11, name: "Fair 2027", is_default: false });
+      const host = await mount([named]);
+      ApiClient.post.mockRejectedValue(new Error("Ten link jest już wyłączony."));
+      host.querySelector("#aff-link-revoke-11").click();
+      await flush();
+      expect(showToast).toHaveBeenCalledWith("error", pl.aff_action_failed,
+        "Ten link jest już wyłączony.");
+    });
+
+    it("omits switch-off on the default link and on switched-off rows", async () => {
+      const host = await mount([
+        link({ id: 10, is_default: true, status: "live" }),
+        link({
+          id: 12, name: "Old", is_default: false, status: "revoked",
+          revoked_at: "2026-12-03T10:00:00+00:00",
+        }),
+      ]);
+      expect(host.querySelector("#aff-link-revoke-10")).toBeNull();
+      expect(host.querySelector("#aff-link-revoke-12")).toBeNull();
+    });
+  });
+
+  it("offers SVG and PNG QR download anchors on live rows and omits them on switched-off rows", async () => {
+    const host = await mount([
+      link({ id: 10, code: "anna-main", is_default: true, status: "live" }),
+      link({
+        id: 11, code: "jan-fair", name: "Fair 2027", is_default: false, status: "live",
+      }),
+      link({
+        id: 12, code: "old-link", name: "Old", is_default: false, status: "revoked",
+        revoked_at: "2026-12-03T10:00:00+00:00",
+      }),
+    ]);
+    for (const [id, code] of [[10, "anna-main"], [11, "jan-fair"]]) {
+      const svg = host.querySelector(`#aff-link-qr-svg-${id}`);
+      const png = host.querySelector(`#aff-link-qr-png-${id}`);
+      expect(svg).not.toBeNull();
+      expect(png).not.toBeNull();
+      expect(svg.tagName).toBe("A");
+      expect(png.tagName).toBe("A");
+      expect(svg.getAttribute("href")).toBe(`/api/affiliate/links/${id}/qr?format=svg`);
+      expect(png.getAttribute("href")).toBe(`/api/affiliate/links/${id}/qr?format=png`);
+      expect(svg.getAttribute("download")).toBe(`partnertype-link-${code}.svg`);
+      expect(png.getAttribute("download")).toBe(`partnertype-link-${code}.png`);
+      expect(svg.textContent).toBe(pl.aff_link_qr_svg);
+      expect(png.textContent).toBe(pl.aff_link_qr_png);
+    }
+    expect(host.querySelector("#aff-link-qr-svg-12")).toBeNull();
+    expect(host.querySelector("#aff-link-qr-png-12")).toBeNull();
+  });
+
+  it("filters by partner and status and pages through results", async () => {
+    const host = await mount([link()], "admin", { total: 120, per_page: 50 });
+    expect(host.textContent).toContain(App.t("aff_page", { page: 1, pages: 3 }));
+    expect(host.querySelector("#aff-links-prev").disabled).toBe(true);
+    expect(host.querySelector("#aff-links-next").disabled).toBe(false);
+
+    const statusOptions = [...host.querySelectorAll("#aff-links-filter-status option")];
+    expect(statusOptions.map((o) => [o.value, o.textContent])).toEqual([
+      ["", pl.aff_links_filter_all],
+      ["live", pl.aff_link_live],
+      ["revoked", pl.aff_link_off],
+    ]);
+
+    host.querySelector("#aff-links-next").click();
+    await flush();
+    expect(ApiClient.get).toHaveBeenCalledWith("/api/affiliate/links?page=2");
+
+    const partnerFilter = host.querySelector("#aff-links-filter-partner");
+    partnerFilter.value = "6";
+    partnerFilter.dispatchEvent(new Event("change"));
+    await flush();
+    expect(ApiClient.get).toHaveBeenCalledWith("/api/affiliate/links?partner_id=6&page=1");
+
+    const statusFilter = host.querySelector("#aff-links-filter-status");
+    statusFilter.value = "live";
+    statusFilter.dispatchEvent(new Event("change"));
+    await flush();
+    expect(ApiClient.get).toHaveBeenCalledWith("/api/affiliate/links?partner_id=6&status=live&page=1");
+
+    host.querySelector("#aff-links-next").click();
+    await flush();
+    expect(ApiClient.get).toHaveBeenCalledWith("/api/affiliate/links?partner_id=6&status=live&page=2");
+
+    host.querySelector("#aff-links-prev").click();
+    await flush();
+    expect(ApiClient.get).toHaveBeenCalledWith("/api/affiliate/links?partner_id=6&status=live&page=1");
+  });
+
+  it("shows no pager for a single page", async () => {
+    const host = await mount([link()]);
+    expect(host.querySelector("#aff-links-next")).toBeNull();
+  });
+
+  it("ignores stale responses when a newer filter request finishes first", async () => {
+    const host = await mount([link()]);
+    let resolveSlow;
+    const slow = new Promise((resolve) => { resolveSlow = resolve; });
+    const fastItems = [link({ id: 20, name: "Fast", is_default: false })];
+    ApiClient.get.mockReset()
+      .mockReturnValueOnce(slow)
+      .mockResolvedValueOnce({ items: fastItems, page: 1, per_page: 50, total: 1 });
+
+    const statusFilter = host.querySelector("#aff-links-filter-status");
+    statusFilter.value = "revoked";
+    statusFilter.dispatchEvent(new Event("change"));
+    statusFilter.value = "live";
+    statusFilter.dispatchEvent(new Event("change"));
+    await flush();
+
+    expect(host.querySelector("tr[data-id='20']")).not.toBeNull();
+
+    resolveSlow({ items: [link({ id: 99, name: "Stale", is_default: false })], page: 1, per_page: 50, total: 1 });
+    await flush();
+    expect(host.querySelector("tr[data-id='20']")).not.toBeNull();
+    expect(host.querySelector("tr[data-id='99']")).toBeNull();
+  });
+
+  it("gives a manager the read-only list with numbers and QR anchors and no create or revoke controls", async () => {
+    const host = await mount([
+      link({ id: 10, clicks: 12 }),
+      link({
+        id: 11, code: "jan-fair", name: "Fair 2027", is_default: false,
+        landing_path: "/fair", partner_id: 6, partner_name: "Jan Partner",
+        clicks: 3, purchases: 1, approved_commission: "40.00",
+      }),
+    ], "manager");
+
+    expect(host.querySelector("#aff-links-table")).not.toBeNull();
+    expect(host.textContent).toContain("Anna Partner");
+    expect(host.textContent).toContain("Fair 2027");
+    expect(host.textContent).toContain(formatPln("40.00"));
+    expect(host.querySelector("#aff-link-create")).toBeNull();
+    expect(host.querySelector("#aff-link-partner")).toBeNull();
+    expect(host.querySelector("#aff-link-name")).toBeNull();
+    expect(host.querySelector("#aff-link-page")).toBeNull();
+    expect(host.querySelector("#aff-link-revoke-10")).toBeNull();
+    expect(host.querySelector("#aff-link-revoke-11")).toBeNull();
+    expect(host.querySelector("tbody button")).toBeNull();
+    expect(host.querySelector("#aff-link-qr-svg-10")).not.toBeNull();
+    expect(host.querySelector("#aff-link-qr-png-11")).not.toBeNull();
+    expect(host.querySelector("#aff-links-filter-partner")).not.toBeNull();
+    expect(host.querySelector("#aff-links-filter-status")).not.toBeNull();
+  });
+
+  it("renders hostile partner names, link names and landing paths strictly as text", async () => {
+    const xss = "<img src=x onerror=alert(1)>";
+    const scriptXss = "<script>alert(1)</script>";
+    sessionStorage.setItem("ph_session", JSON.stringify({ role: "admin" }));
+    document.body.innerHTML = '<div id="affiliate-links"></div>';
+    ApiClient.get.mockReset().mockImplementation((url) => Promise.resolve(url === "/api/partners"
+      ? { partners: [{ id: 9, name: xss }] }
+      : {
+        items: [link({
+          id: 15,
+          name: xss,
+          is_default: false,
+          partner_id: 9,
+          partner_name: scriptXss,
+          landing_path: "/shop?<b>1</b>",
+        })],
+        page: 1,
+        per_page: 50,
+        total: 1,
+      }));
+    await AffiliateLinks.load();
+    const host = document.getElementById("affiliate-links");
+    const row = host.querySelector("tr[data-id='15']");
+    expect(row.textContent).toContain(xss);
+    expect(row.textContent).toContain(scriptXss);
+    expect(row.textContent).toContain("/shop?<b>1</b>");
+    expect(host.querySelector("#aff-link-partner").textContent).toContain(xss);
+    expect(host.querySelector("#aff-links-filter-partner").textContent).toContain(xss);
+    expect(host.querySelector("img")).toBeNull();
+    expect(host.querySelector("script")).toBeNull();
+    expect(host.querySelector("b")).toBeNull();
+  });
 });

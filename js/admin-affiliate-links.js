@@ -17,6 +17,8 @@
 
   let data = null;
   let partners = [];
+  let partnerFilter = '';
+  let statusFilter = '';
   let page = 1;
   let busy = false;
   let rerenderBound = false;
@@ -89,7 +91,10 @@
 
   async function refresh() {
     const seq = ++refreshSeq;
-    const query = new URLSearchParams({ page: String(page) });
+    const query = new URLSearchParams();
+    if (partnerFilter) query.set('partner_id', partnerFilter);
+    if (statusFilter) query.set('status', statusFilter);
+    query.set('page', String(page));
     try {
       const body = await ApiClient.get(`${LINKS_URL}?${query}`);
       if (seq !== refreshSeq) return false;
@@ -127,6 +132,23 @@
     }
   }
 
+  async function revoke(item) {
+    if (!window.confirm(App.t('aff_link_revoke_q', { name: linkLabel(item) }))) return;
+    if (busy) return;
+    busy = true;
+    let shouldRender = true;
+    try {
+      await ApiClient.post(`${LINKS_URL}/${Number(item.id)}/revoke`, {});
+      showToast('success', App.t('aff_link_revoked'), '');
+      shouldRender = await refresh();
+    } catch (error) {
+      showToast('error', App.t('aff_action_failed'), error?.message || '');
+    } finally {
+      busy = false;
+      if (shouldRender) render();
+    }
+  }
+
   function form() {
     const wrap = el('div');
     wrap.style.marginBottom = '16px';
@@ -153,7 +175,71 @@
     return wrap;
   }
 
+  function filters() {
+    const bar = el('div');
+    bar.style.cssText = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px';
+    const byPartner = document.createElement('select');
+    byPartner.className = 'form-input';
+    byPartner.id = 'aff-links-filter-partner';
+    byPartner.setAttribute('aria-label', App.t('aff_link_col_partner'));
+    byPartner.appendChild(option(App.t('all_partners'), ''));
+    for (const item of partners) {
+      byPartner.appendChild(option(item.name || item.email || String(item.id), String(item.id)));
+    }
+    byPartner.value = partnerFilter;
+    byPartner.addEventListener('change', async () => {
+      partnerFilter = byPartner.value;
+      page = 1;
+      if (await refresh()) render();
+    });
+
+    const byStatus = document.createElement('select');
+    byStatus.className = 'form-input';
+    byStatus.id = 'aff-links-filter-status';
+    byStatus.setAttribute('aria-label', App.t('aff_filter_status'));
+    byStatus.append(
+      option(App.t('aff_links_filter_all'), ''),
+      option(App.t('aff_link_live'), 'live'),
+      option(App.t('aff_link_off'), 'revoked'),
+    );
+    byStatus.value = statusFilter;
+    byStatus.addEventListener('change', async () => {
+      statusFilter = byStatus.value;
+      page = 1;
+      if (await refresh()) render();
+    });
+    bar.append(byPartner, byStatus);
+    return bar;
+  }
+
+  function qrAnchor(item, fmt, textKey) {
+    const id = Number(item.id);
+    const anchor = el('a', 'btn btn-secondary btn-sm', App.t(textKey));
+    anchor.id = `aff-link-qr-${fmt}-${id}`;
+    anchor.href = `${LINKS_URL}/${id}/qr?format=${fmt}`;
+    anchor.setAttribute('download', `partnertype-link-${item.code || id}.${fmt}`);
+    return anchor;
+  }
+
+  function actions(item, admin) {
+    const cell = el('div');
+    cell.style.cssText = 'display:flex;gap:6px;align-items:center;flex-wrap:wrap';
+    if (item.status !== 'live') return cell;
+    cell.append(
+      qrAnchor(item, 'svg', 'aff_link_qr_svg'),
+      qrAnchor(item, 'png', 'aff_link_qr_png'),
+    );
+    if (admin && !item.is_default) {
+      const off = button('btn btn-danger btn-sm', App.t('aff_link_revoke'),
+        `aff-link-revoke-${Number(item.id)}`);
+      off.addEventListener('click', () => revoke(item));
+      cell.appendChild(off);
+    }
+    return cell;
+  }
+
   function table(items) {
+    const admin = isAdmin();
     const wrap = el('div', 'table-scroll');
     const tbl = el('table', 'data-table');
     tbl.id = 'aff-links-table';
@@ -164,6 +250,7 @@
       'aff_pending_commission', 'aff_approved_commission', 'aff_link_col_status',
     ];
     for (const key of keys) head.appendChild(el('th', '', App.t(key)));
+    head.appendChild(el('th', ''));
     const thead = el('thead');
     thead.appendChild(head);
     const tbody = el('tbody');
@@ -184,6 +271,7 @@
         money(item.pending_commission, item.currency),
         money(item.approved_commission, item.currency),
         badge,
+        actions(item, admin),
       ];
       for (const cell of cells) {
         const td = el('td');
@@ -198,6 +286,26 @@
     return wrap;
   }
 
+  function pager() {
+    const pages = Math.max(1, Math.ceil((data.total || 0) / (data.per_page || 50)));
+    if (pages <= 1) return null;
+    const bar = el('div');
+    bar.style.cssText = 'display:flex;gap:8px;align-items:center;margin-top:12px';
+    const move = (step) => async () => {
+      page += step;
+      if (await refresh()) render();
+    };
+    const prev = button('btn btn-secondary btn-sm', App.t('aff_prev'), 'aff-links-prev');
+    prev.disabled = page <= 1;
+    prev.addEventListener('click', move(-1));
+    const next = button('btn btn-secondary btn-sm', App.t('aff_next'), 'aff-links-next');
+    next.disabled = page >= pages;
+    next.addEventListener('click', move(1));
+    bar.append(prev, el('span', 'text-sm text-secondary',
+      App.t('aff_page', { page, pages })), next);
+    return bar;
+  }
+
   function render() {
     const host = document.getElementById('affiliate-links');
     if (!host) return;
@@ -210,12 +318,15 @@
     body.appendChild(el('div', 'form-hint', App.t('aff_links_admin_intro')));
     body.lastChild.style.margin = '0 0 16px';
     if (isAdmin()) body.appendChild(form());
+    body.appendChild(filters());
     if (!data) {
       body.appendChild(el('p', 'text-sm text-tertiary', App.t('aff_links_load_failed')));
     } else if (!data.items.length) {
       body.appendChild(el('p', 'text-sm text-tertiary', App.t('aff_links_empty')));
     } else {
       body.appendChild(table(data.items));
+      const bar = pager();
+      if (bar) body.appendChild(bar);
     }
     host.appendChild(root);
   }
@@ -223,6 +334,8 @@
   async function load() {
     const host = document.getElementById('affiliate-links');
     if (!host) return;
+    partnerFilter = '';
+    statusFilter = '';
     page = 1;
     const [, people] = await Promise.allSettled([refresh(), ApiClient.get(PARTNERS_URL)]);
     partners = people.status === 'fulfilled' && Array.isArray(people.value?.partners)
