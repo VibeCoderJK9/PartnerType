@@ -27,6 +27,7 @@ const SUMMARY = {
 async function mount(summary) {
   document.body.innerHTML = '<p id="affiliate-off" hidden></p>'
     + '<div id="affiliate-card" hidden><div id="affiliate-card-body"></div></div>'
+    + '<div id="affiliate-links-card" hidden><div id="affiliate-links-body"></div></div>'
     + '<div id="affiliate-codes-card" hidden><div id="affiliate-codes-body"></div></div>';
   ApiClient.get.mockReset();
   if (summary instanceof Error) ApiClient.get.mockRejectedValue(summary);
@@ -383,6 +384,189 @@ describe("sales without a link and the Link or Code badge", () => {
     });
     expect(card.querySelector("img")).toBeNull();
     expect(card.textContent).not.toContain("onerror");
+  });
+});
+
+describe("my links", () => {
+  const linksCard = () => document.getElementById("affiliate-links-card");
+  const LINK_DEFAULT = {
+    id: 1,
+    code: "abcde12345",
+    url: "https://partners.example.com/r/abcde12345",
+    name: null,
+    is_default: true,
+    landing_path: null,
+    status: "live",
+    clicks: 12,
+    purchases: 2,
+    renewals: 0,
+    pending_count: 0,
+    pending_commission: "0.00",
+    approved_commission: "140.00",
+  };
+  const LINK_NEWSLETTER = {
+    id: 2,
+    code: "news123456",
+    url: "https://partners.example.com/r/news123456",
+    name: "Newsletter",
+    is_default: false,
+    landing_path: "/pricing",
+    status: "live",
+    clicks: 3,
+    purchases: 1,
+    renewals: 0,
+    pending_count: 1,
+    pending_commission: "35.00",
+    approved_commission: "0.00",
+  };
+  const WITH_LINKS = {
+    ...SUMMARY,
+    links: [LINK_DEFAULT, LINK_NEWSLETTER],
+    max_links: 10,
+    link_slots_left: 8,
+  };
+
+  it("creates a link and shows it with its results", async () => {
+    await mount(WITH_LINKS);
+    expect(linksCard().hidden).toBe(false);
+    expect(linksCard().textContent).toContain(pl.aff_links_hint);
+
+    const headers = [...linksCard().querySelectorAll("thead th")].map((th) => th.textContent);
+    expect(headers).not.toContain(pl.aff_renewals);
+
+    const rows = linksCard().querySelectorAll("tbody tr");
+    expect(rows).toHaveLength(2);
+    expect(rows[0].querySelector("td").textContent).toBe(pl.aff_default_link_name);
+    expect(rows[0].querySelector("input").value).toBe(LINK_DEFAULT.url);
+    expect(rows[0].textContent).toContain("12");
+    expect(rows[0].textContent).toContain("2");
+    expect(rows[0].textContent).toContain(money(140));
+    expect(rows[0].textContent).toContain(pl.aff_link_live);
+
+    const newsCells = [...rows[1].querySelectorAll("td")];
+    expect(newsCells[0].textContent).toBe("Newsletter");
+    expect(newsCells[1].querySelector("input").value).toBe(LINK_NEWSLETTER.url);
+    expect(newsCells[2].textContent).toBe("/pricing");
+    expect(newsCells[3].textContent).toBe("3");
+    expect(newsCells[4].textContent).toBe("1");
+    expect(newsCells[5].textContent).toBe(money(35));
+    expect(newsCells[6].textContent).toBe(money(0));
+    expect(newsCells[7].textContent).toBe(pl.aff_link_live);
+
+    const created = {
+      id: 3,
+      code: "ig12345678",
+      url: "https://partners.example.com/r/ig12345678",
+      name: "Instagram",
+      is_default: false,
+      landing_path: "/offer",
+      status: "live",
+      clicks: 0,
+      purchases: 0,
+      renewals: 0,
+      pending_count: 0,
+      pending_commission: "0.00",
+      approved_commission: "0.00",
+    };
+    ApiClient.post.mockResolvedValue(created);
+    ApiClient.get.mockResolvedValue({
+      ...WITH_LINKS,
+      links: [LINK_DEFAULT, created, LINK_NEWSLETTER],
+      link_slots_left: 7,
+    });
+
+    document.getElementById("affiliate-link-name").value = "Instagram";
+    document.getElementById("affiliate-link-page").value = "/offer";
+    document.getElementById("affiliate-link-create").click();
+    await flush();
+
+    expect(ApiClient.post).toHaveBeenCalledWith("/api/affiliate/me/links", {
+      name: "Instagram",
+      landing_path: "/offer",
+    });
+    expect(ApiClient.get).toHaveBeenCalledTimes(2);
+    expect(ApiClient.get).toHaveBeenLastCalledWith("/api/affiliate/me");
+    expect(showToast).toHaveBeenCalledWith("success", pl.aff_link_created, "");
+    const updatedRows = linksCard().querySelectorAll("tbody tr");
+    expect(updatedRows).toHaveLength(3);
+    expect(updatedRows[1].textContent).toContain("Instagram");
+    expect(updatedRows[1].textContent).toContain("/offer");
+    expect(updatedRows[1].querySelectorAll("td")[3].textContent).toBe("0");
+    expect(updatedRows[1].querySelectorAll("td")[4].textContent).toBe("0");
+  });
+
+  it("sends an empty landing_path when the page field is left blank", async () => {
+    await mount(WITH_LINKS);
+    ApiClient.post.mockResolvedValue({ id: 4, code: "yt12345678" });
+    ApiClient.get.mockResolvedValue(WITH_LINKS);
+
+    document.getElementById("affiliate-link-name").value = "YouTube";
+    document.getElementById("affiliate-link-page").value = "";
+    document.getElementById("affiliate-link-create").click();
+    await flush();
+
+    expect(ApiClient.post).toHaveBeenCalledWith("/api/affiliate/me/links", {
+      name: "YouTube",
+      landing_path: "",
+    });
+  });
+
+  it("reports a rejected link creation and keeps the typed values", async () => {
+    await mount(WITH_LINKS);
+    const refusal = "Ta nazwa jest już używana przez aktywny link.";
+    ApiClient.post.mockRejectedValue(new Error(refusal));
+
+    document.getElementById("affiliate-link-name").value = "Newsletter";
+    document.getElementById("affiliate-link-page").value = "/pricing";
+    document.getElementById("affiliate-link-create").click();
+    await flush();
+
+    expect(showToast).toHaveBeenCalledWith("error", pl.aff_action_failed, refusal);
+    expect(document.getElementById("affiliate-link-name").value).toBe("Newsletter");
+    expect(document.getElementById("affiliate-link-page").value).toBe("/pricing");
+    expect(document.getElementById("affiliate-link-create").disabled).toBe(false);
+  });
+
+  it("stays hidden when the programme is off or the summary fails", async () => {
+    await mount({ ...WITH_LINKS, enabled: false });
+    expect(linksCard().hidden).toBe(true);
+    expect(document.getElementById("affiliate-links-body").children).toHaveLength(0);
+
+    await mount(new Error("offline"));
+    expect(linksCard().hidden).toBe(true);
+    expect(document.getElementById("affiliate-links-body").children).toHaveLength(0);
+  });
+
+  it("shows the renewals column when recurring commission is on or a link has renewals", async () => {
+    await mount({ ...WITH_LINKS, recurring_months: 12 });
+    const headers = [...linksCard().querySelectorAll("thead th")].map((th) => th.textContent);
+    expect(headers).toContain(pl.aff_renewals);
+
+    await mount({
+      ...WITH_LINKS,
+      recurring_months: 0,
+      links: [LINK_DEFAULT, { ...LINK_NEWSLETTER, renewals: 2 }],
+    });
+    const rows = linksCard().querySelectorAll("tbody tr");
+    expect([...linksCard().querySelectorAll("thead th")].map((th) => th.textContent))
+      .toContain(pl.aff_renewals);
+    expect(rows[1].querySelectorAll("td")[5].textContent).toBe("2");
+  });
+
+  it("copies a link short URL from its row and marks switched-off links neutrally", async () => {
+    await mount({
+      ...WITH_LINKS,
+      links: [LINK_DEFAULT, { ...LINK_NEWSLETTER, status: "revoked" }],
+    });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(window.navigator, "clipboard", { value: { writeText }, configurable: true });
+    const rows = linksCard().querySelectorAll("tbody tr");
+    rows[0].querySelector("td:nth-child(2) button").click();
+    await flush();
+    expect(writeText).toHaveBeenCalledWith(LINK_DEFAULT.url);
+    expect(showToast).toHaveBeenCalledWith("success", pl.aff_link_copied, "");
+    expect(rows[1].textContent).toContain(pl.aff_link_off);
+    expect(rows[1].querySelector(".badge-neutral")).not.toBeNull();
   });
 });
 
