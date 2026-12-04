@@ -28,12 +28,14 @@ BOT_TOKEN_USER_AGENTS = [
     "Applebot/0.1",
     "Mozilla/5.0 (compatible; ArchiveBot; +https://example.invalid/bot)",
     "SimplePreviewBot",
+    "Pinterest/0.2 (+https://www.pinterest.com/bot.html)",
 ]
 
 SUBSTRING_SAMPLES = {
     "crawler": "Mozilla/5.0 (compatible; ExampleCrawler/1.0; +https://example.invalid)",
     "spider": "Mozilla/5.0 (compatible; Baiduspider/2.0; +http://www.baidu.com/search/spider.html)",
     "slurp": "Mozilla/5.0 (compatible; Yahoo! Slurp; http://help.yahoo.com/help/us/ysearch/slurp)",
+    "slackbot": "Slackbot 1.0 (+https://api.slack.com/robots)",
     "facebookexternalhit": "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
     "facebot": "Facebot/1.0",
     "whatsapp/": "WhatsApp/2.23.20.0 A",

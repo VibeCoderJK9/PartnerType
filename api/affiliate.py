@@ -418,7 +418,9 @@ MAX_LANDING_PATH = 300
 _LINK_FIELDS = {"name", "landing_path"}
 _ADMIN_LINK_FIELDS = {"partner_id", "name", "landing_path"}
 _UNSET = object()
-_BIDI_CONTROLS = frozenset((*range(0x202A, 0x202F), *range(0x2066, 0x206A)))
+_BIDI_CONTROLS = frozenset((
+    0x061C, 0x200B, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A), 0xFEFF,
+))
 _PERCENT_RE = re.compile(r"%([0-9A-Fa-f]{2})?")
 _DEFAULT_PORTS = {"https": 443, "http": 80}
 
@@ -670,7 +672,7 @@ def create_link(user, data, partner_id=_UNSET):
     finally:
         conn.close()
     audit.log(user, "affiliate.link_create", "affiliate_link", row["id"],
-              f"{name} → {owner_id}")
+              f"{row['code']} → {owner_id}")
     from api.config import Config
     return _link_view(row, Config.load().base_url)
 
@@ -764,8 +766,8 @@ def ensure_link(user):
                 conn.execute("SAVEPOINT affiliate_link_code")
                 try:
                     conn.execute(
-                        "INSERT INTO affiliate_links (partner_id, code) VALUES (?, ?)",
-                        (user["id"], _new_code()),
+                        "INSERT INTO affiliate_links (partner_id, code, created_by) VALUES (?, ?, ?)",
+                        (user["id"], _new_code(), user["id"]),
                     )
                     break
                 except IntegrityError as exc:
@@ -1404,11 +1406,12 @@ def shop_address(shop_url, code, click_id=None):
     return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", urlencode(query), ""))
 
 
-_BOT_TOKEN_RE = re.compile(r"bot(?:[/;)\-]|\s\(|$)")
+_BOT_TOKEN_RE = re.compile(r"bot(?:[/;).\-]|\s\(|$)")
 _BOT_SUBSTRINGS = (
     "crawler",
     "spider",
     "slurp",
+    "slackbot",
     "facebookexternalhit",
     "facebot",
     "whatsapp/",
@@ -2840,7 +2843,7 @@ def revoke_coupon(user, coupon_id):
             "revoked_at": _iso(row["revoked_at"])}
 
 
-def list_links(user, filters):
+def _list_links(user, filters, per_page=PAGE_SIZE):
     """Referral links for the producer's staff: live ones first, newest first."""
     from api.authz import is_staff
     if not is_staff(user):
@@ -2879,7 +2882,7 @@ def list_links(user, filters):
                   {clause}
                  ORDER BY (k.revoked_at IS NULL) DESC, k.id DESC
                  LIMIT ? OFFSET ?""",
-            params + [PAGE_SIZE, (page - 1) * PAGE_SIZE],
+            params + [per_page, (page - 1) * per_page],
         ).fetchall()
         link_ids, click_rows, order_rows = _fetch_link_activity(
             conn, [row["id"] for row in rows],
@@ -2892,9 +2895,14 @@ def list_links(user, filters):
     return {
         "items": [{**_link_view(row, base_url), **results[row["id"]]} for row in rows],
         "page": page,
-        "per_page": PAGE_SIZE,
+        "per_page": per_page,
         "total": total,
     }
+
+
+def list_links(user, filters):
+    """Referral links for the producer's staff: live ones first, newest first."""
+    return _list_links(user, filters, per_page=PAGE_SIZE)
 
 
 def _route_my_link(user, groups, qs, body):
@@ -3061,16 +3069,20 @@ def read_links(user, status=None, partner_id=None, limit=20):
             raise ValueError(t("Invalid partner."))
     if limit is None:
         limit = 20
-    if isinstance(limit, bool):
+    if isinstance(limit, (bool, float)):
         raise ValueError(t("The limit must be an integer."))
-    limit = max(1, min(int(limit), PAGE_SIZE))
+    try:
+        limit = int(limit)
+    except (TypeError, ValueError):
+        raise ValueError(t("The limit must be an integer."))
+    limit = max(1, min(limit, PAGE_SIZE))
     if role != "partner":
         filters = {}
         if status is not None:
             filters["status"] = status
         if partner_id is not None:
             filters["partner_id"] = partner_id
-        return list_links(user, filters)["items"][:limit]
+        return _list_links(user, filters, per_page=limit)["items"]
     if partner_id is not None and partner_id != user["id"]:
         return []
     conn = get_conn()

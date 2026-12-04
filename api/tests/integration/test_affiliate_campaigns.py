@@ -181,6 +181,9 @@ def test_hostile_or_malformed_landing_path_is_refused_with_nothing_stored(
     "a" * 61,
     "",
     "   ",
+    chr(0x200B),
+    "Newsletter" + chr(0x200B),
+    chr(0xFEFF) + "Promo",
     "a" + chr(0x202E) + "b",
     "a\x07b",
     None,
@@ -652,10 +655,13 @@ def test_partner_and_admin_link_creation_are_audited(
 
     assert [(e["entity"], e["entity_id"], e["user_id"], e["detail"]) for e in entries] == [
         ("affiliate_link", str(partner_link["id"]), partner_user["id"],
-         f"Newsletter → {partner_user['id']}"),
+         f"{partner_link['code']} → {partner_user['id']}"),
         ("affiliate_link", str(admin_link["id"]), admin_user["id"],
-         f"Fair 2027 → {partner_user['id']}"),
+         f"{admin_link['code']} → {partner_user['id']}"),
     ]
+    for entry in entries:
+        assert "Newsletter" not in entry["detail"]
+        assert "Fair 2027" not in entry["detail"]
 
 
 PREVIEW_UA = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"
@@ -1787,3 +1793,34 @@ def test_partner_cannot_revoke_or_download_qr_while_programme_is_off_while_staff
         "POST", f"{ADMIN_LINKS}/{created['id']}/revoke", body={}, token=admin_token,
     )
     assert status == 200 and admin_rev["status"] == "revoked"
+
+
+def test_read_links_validates_limit_and_caps_staff_query_size(
+        enabled, admin_user, partner_user, monkeypatch):
+    from api.i18n import use_language
+
+    for bad_limit in ("abc", [], True, False, 1.5):
+        with user_context(admin_user), pytest.raises(ValueError) as caught:
+            affiliate.read_links(admin_user, limit=bad_limit)
+        assert str(caught.value) == "Limit musi być liczbą całkowitą."
+
+    with use_language("en"), user_context(admin_user), pytest.raises(ValueError) as caught_en:
+        affiliate.read_links(admin_user, limit="abc")
+    assert str(caught_en.value) == "The limit must be an integer."
+
+    for idx in range(6):
+        campaign_for(partner_user, f"Cap-{idx}")
+
+    seen_ids = []
+    orig_fetch = affiliate._fetch_link_activity
+
+    def spy_fetch(conn, link_ids):
+        seen_ids.append(list(link_ids))
+        return orig_fetch(conn, link_ids)
+
+    monkeypatch.setattr(affiliate, "_fetch_link_activity", spy_fetch)
+    with user_context(admin_user):
+        items = affiliate.read_links(admin_user, limit=2)
+    assert len(items) == 2
+    assert len(seen_ids) == 1
+    assert len(seen_ids[0]) == 2

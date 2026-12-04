@@ -18,6 +18,11 @@ def test_a_partner_gets_one_link_and_keeps_it(enabled, partner_user, call_api):
     assert status == 200
     code = first["link"]["code"]
     assert len(code) == 10 and code.isalnum() and code.islower()
+    with get_conn() as conn:
+        created_by = conn.execute(
+            "SELECT created_by FROM affiliate_links WHERE code = ?", (code,),
+        ).fetchone()["created_by"]
+    assert created_by == partner_user["id"]
     _, again = call_api("POST", "/api/affiliate/me/link", body={}, token=token)
     assert again["link"]["code"] == code
     status, summary = call_api("GET", "/api/affiliate/me", token=token)
