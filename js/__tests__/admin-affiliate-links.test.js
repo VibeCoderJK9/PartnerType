@@ -101,8 +101,21 @@ describe("affiliate partner links", () => {
     expect(ApiClient.get).toHaveBeenCalledWith("/api/affiliate/links?page=1");
     expect(host.querySelector(".panel-title").textContent).toBe(pl.aff_links_admin_title);
 
+    const tbl = host.querySelector("#aff-links-table");
+    expect(tbl.classList.contains("data-table")).toBe(true);
+    expect(tbl.classList.contains("aff-links-table")).toBe(true);
+    const headers = [...tbl.querySelectorAll("thead th")].map((th) => th.textContent);
+    expect(headers[2]).toBe(pl.aff_link_col_url);
+    expect(headers[2]).not.toBe(pl.aff_my_link);
+
     const annaRow = host.querySelector("#aff-links-table tr[data-id='10']");
-    const annaCells = [...annaRow.querySelectorAll("td")].map((td) => td.textContent);
+    const annaTds = [...annaRow.querySelectorAll("td")];
+    const annaCells = annaTds.map((td) => td.textContent);
+    expect(annaTds[0].classList.contains("aff-link-cell-wrap")).toBe(false);
+    expect(annaTds[1].classList.contains("aff-link-cell-wrap")).toBe(false);
+    expect(annaTds[2].classList.contains("aff-link-cell-wrap")).toBe(true);
+    expect(annaTds[3].classList.contains("aff-link-cell-wrap")).toBe(true);
+    expect(annaTds[10].querySelector(".aff-link-actions")).not.toBeNull();
     expect(annaCells.slice(0, 10)).toEqual([
       "Anna Partner",
       pl.aff_default_link_name,
@@ -219,7 +232,60 @@ describe("affiliate partner links", () => {
   it("shows the empty state when no links exist", async () => {
     const host = await mount([]);
     expect(host.textContent).toContain(pl.aff_links_empty);
+    expect(host.textContent).not.toContain(pl.aff_links_empty_filtered);
     expect(host.querySelector("#aff-links-table")).toBeNull();
+  });
+
+  it("shows the filtered empty message when partner or status filters match no links", async () => {
+    const host = await mount([link()]);
+    respond([]);
+
+    // Active partner filter only.
+    const partnerSelect = host.querySelector("#aff-links-filter-partner");
+    partnerSelect.value = "6";
+    partnerSelect.dispatchEvent(new Event("change"));
+    await flush();
+    expect(host.textContent).toContain(pl.aff_links_empty_filtered);
+    expect(host.textContent).not.toContain(pl.aff_links_empty);
+    expect(host.querySelector("#aff-links-table")).toBeNull();
+
+    // Active partner and status filters together.
+    const statusSelectBoth = host.querySelector("#aff-links-filter-status");
+    statusSelectBoth.value = "revoked";
+    statusSelectBoth.dispatchEvent(new Event("change"));
+    await flush();
+    expect(host.textContent).toContain(pl.aff_links_empty_filtered);
+    expect(host.textContent).not.toContain(pl.aff_links_empty);
+
+    // Clear partner filter; status filter remains active.
+    const partnerSelectClear = host.querySelector("#aff-links-filter-partner");
+    partnerSelectClear.value = "";
+    partnerSelectClear.dispatchEvent(new Event("change"));
+    await flush();
+    expect(host.textContent).toContain(pl.aff_links_empty_filtered);
+    expect(host.textContent).not.toContain(pl.aff_links_empty);
+
+    // Clear status filter; no filter remains active.
+    const statusSelectClear = host.querySelector("#aff-links-filter-status");
+    statusSelectClear.value = "";
+    statusSelectClear.dispatchEvent(new Event("change"));
+    await flush();
+    expect(host.textContent).toContain(pl.aff_links_empty);
+    expect(host.textContent).not.toContain(pl.aff_links_empty_filtered);
+  });
+
+  it("shows the filtered empty message for a manager when a filter matches no links", async () => {
+    const host = await mount([link()], "manager");
+    respond([]);
+
+    const statusSelect = host.querySelector("#aff-links-filter-status");
+    statusSelect.value = "revoked";
+    statusSelect.dispatchEvent(new Event("change"));
+    await flush();
+    expect(host.textContent).toContain(pl.aff_links_empty_filtered);
+    expect(host.textContent).not.toContain(pl.aff_links_empty);
+    expect(host.querySelector("#aff-links-table")).toBeNull();
+    expect(host.querySelector("#aff-link-create")).toBeNull();
   });
 
   it("shows a load error when the list request fails", async () => {

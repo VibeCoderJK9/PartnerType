@@ -242,8 +242,7 @@
   }
 
   function actions(item, admin) {
-    const cell = el('div');
-    cell.style.cssText = 'display:flex;gap:6px;align-items:center;flex-wrap:wrap';
+    const cell = el('div', 'aff-link-actions');
     if (item.status !== 'live') return cell;
     cell.append(
       qrAnchor(item, 'svg', 'aff_link_qr_svg'),
@@ -261,11 +260,11 @@
   function table(items) {
     const admin = isAdmin();
     const wrap = el('div', 'table-scroll');
-    const tbl = el('table', 'data-table');
+    const tbl = el('table', 'data-table aff-links-table');
     tbl.id = 'aff-links-table';
     const head = el('tr');
     const keys = [
-      'aff_link_col_partner', 'aff_link_col_name', 'aff_my_link', 'aff_link_col_page',
+      'aff_link_col_partner', 'aff_link_col_name', 'aff_link_col_url', 'aff_link_col_page',
       'aff_clicks', 'aff_purchases', 'aff_renewals',
       'aff_pending_commission', 'aff_approved_commission', 'aff_link_col_status',
     ];
@@ -293,12 +292,12 @@
         badge,
         actions(item, admin),
       ];
-      for (const cell of cells) {
-        const td = el('td');
+      cells.forEach((cell, index) => {
+        const td = el('td', index === 2 || index === 3 ? 'aff-link-cell-wrap' : '');
         if (cell instanceof Node) td.appendChild(cell);
         else td.textContent = String(cell ?? '');
         row.appendChild(td);
-      }
+      });
       tbody.appendChild(row);
     }
     tbl.append(thead, tbody);
@@ -342,7 +341,9 @@
     if (!data) {
       body.appendChild(el('p', 'text-sm text-tertiary', App.t('aff_links_load_failed')));
     } else if (!data.items.length) {
-      body.appendChild(el('p', 'text-sm text-tertiary', App.t('aff_links_empty')));
+      const hasFilter = Boolean(partnerFilter || statusFilter);
+      body.appendChild(el('p', 'text-sm text-tertiary',
+        App.t(hasFilter ? 'aff_links_empty_filtered' : 'aff_links_empty')));
     } else {
       body.appendChild(table(data.items));
       const bar = pager();
