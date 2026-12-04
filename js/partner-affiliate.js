@@ -192,24 +192,30 @@
   function linkRow(item, showRenewals) {
     const row = el('tr');
     row.dataset.id = String(item.id);
-    const urlWrap = el('div');
-    urlWrap.style.cssText = 'display:flex;gap:8px;align-items:center';
-    const urlInput = document.createElement('input');
-    urlInput.className = 'form-input';
-    urlInput.readOnly = true;
-    urlInput.value = item.url || '';
-    urlInput.setAttribute('aria-label', App.t('aff_my_link'));
-    const copyBtn = el('button', 'btn btn-secondary btn-sm', App.t('int_copy'));
-    copyBtn.type = 'button';
-    copyBtn.addEventListener('click', () => copy(urlInput.value, urlInput));
-    urlWrap.append(urlInput, copyBtn);
-
     const live = item.status === 'live';
+
+    let urlCell;
+    if (live) {
+      const urlWrap = el('div', 'aff-link-url');
+      const urlInput = document.createElement('input');
+      urlInput.className = 'form-input aff-link-url-input';
+      urlInput.readOnly = true;
+      urlInput.value = item.url || '';
+      urlInput.title = item.url || '';
+      urlInput.setAttribute('aria-label', App.t('aff_my_link'));
+      const copyBtn = el('button', 'btn btn-secondary btn-sm', App.t('int_copy'));
+      copyBtn.type = 'button';
+      copyBtn.addEventListener('click', () => copy(urlInput.value, urlInput));
+      urlWrap.append(urlInput, copyBtn);
+      urlCell = urlWrap;
+    } else {
+      urlCell = el('span', 'text-tertiary', item.url || '—');
+    }
+
     const statusBadge = el('span', live ? 'badge badge-success' : 'badge badge-neutral',
       App.t(live ? 'aff_link_live' : 'aff_link_off'));
 
-    const actions = el('div');
-    actions.style.cssText = 'display:flex;gap:6px;align-items:center;flex-wrap:wrap';
+    const actions = el('div', 'aff-link-actions');
     if (live) {
       actions.append(
         qrAnchor(item, 'svg', 'aff_link_qr_svg'),
@@ -226,7 +232,7 @@
 
     const cells = [
       item.is_default ? App.t('aff_default_link_name') : (item.name || ''),
-      urlWrap,
+      urlCell,
       item.landing_path || '—',
       String(item.clicks ?? 0),
       String(item.purchases ?? 0),
@@ -238,12 +244,12 @@
       statusBadge,
       actions,
     );
-    for (const cell of cells) {
-      const td = el('td');
+    cells.forEach((cell, index) => {
+      const td = el('td', index === 2 || (index === 1 && !live) ? 'aff-link-cell-wrap' : '');
       if (cell instanceof Node) td.appendChild(cell);
       else td.textContent = String(cell ?? '');
       row.appendChild(td);
-    }
+    });
     return row;
   }
 
@@ -285,9 +291,9 @@
         || summary.links.some((item) => (item.renewals || 0) > 0);
       const wrap = el('div', 'table-scroll');
       wrap.style.marginTop = '12px';
-      const tbl = el('table', 'data-table');
+      const tbl = el('table', 'data-table aff-links-table');
       const head = el('tr');
-      const headers = ['aff_link_col_name', 'aff_my_link', 'aff_link_col_page',
+      const headers = ['aff_link_col_name', 'aff_link_col_url', 'aff_link_col_page',
         'aff_clicks', 'aff_purchases'];
       if (showRenewals) headers.push('aff_renewals');
       headers.push('aff_pending_commission', 'aff_approved_commission', 'aff_link_col_status');

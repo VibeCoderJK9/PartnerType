@@ -431,13 +431,30 @@ describe("my links", () => {
     expect(linksCard().hidden).toBe(false);
     expect(linksCard().textContent).toContain(pl.aff_links_hint);
 
+    const table = linksCard().querySelector("table");
+    expect(table.classList.contains("data-table")).toBe(true);
+    expect(table.classList.contains("aff-links-table")).toBe(true);
+
     const headers = [...linksCard().querySelectorAll("thead th")].map((th) => th.textContent);
+    expect(pl.aff_link_col_url).toBe("Link");
+    expect(headers[1]).toBe(pl.aff_link_col_url);
+    expect(headers[1]).not.toBe(pl.aff_my_link);
+    expect(document.getElementById("affiliate-link").getAttribute("aria-label")).toBe(pl.aff_my_link);
     expect(headers).not.toContain(pl.aff_renewals);
 
     const rows = linksCard().querySelectorAll("tbody tr");
     expect(rows).toHaveLength(2);
     expect(rows[0].querySelector("td").textContent).toBe(pl.aff_default_link_name);
-    expect(rows[0].querySelector("input").value).toBe(LINK_DEFAULT.url);
+    const defaultUrlTd = rows[0].querySelectorAll("td")[1];
+    expect(defaultUrlTd.classList.contains("aff-link-cell-wrap")).toBe(false);
+    const defaultInput = defaultUrlTd.querySelector(".aff-link-url > input.form-input.aff-link-url-input");
+    expect(defaultInput).not.toBeNull();
+    expect(defaultInput.readOnly).toBe(true);
+    expect(defaultInput.value).toBe(LINK_DEFAULT.url);
+    expect(defaultInput.title).toBe(LINK_DEFAULT.url);
+    expect(defaultInput.getAttribute("aria-label")).toBe(pl.aff_my_link);
+    expect(defaultUrlTd.querySelector(".aff-link-url > button").textContent).toBe(pl.int_copy);
+    expect(rows[0].querySelector(".aff-link-actions")).not.toBeNull();
     expect(rows[0].textContent).toContain("12");
     expect(rows[0].textContent).toContain("2");
     expect(rows[0].textContent).toContain(money(140));
@@ -445,7 +462,11 @@ describe("my links", () => {
 
     const newsCells = [...rows[1].querySelectorAll("td")];
     expect(newsCells[0].textContent).toBe("Newsletter");
-    expect(newsCells[1].querySelector("input").value).toBe(LINK_NEWSLETTER.url);
+    expect(newsCells[1].classList.contains("aff-link-cell-wrap")).toBe(false);
+    const newsInput = newsCells[1].querySelector(".aff-link-url > input.form-input.aff-link-url-input");
+    expect(newsInput.value).toBe(LINK_NEWSLETTER.url);
+    expect(newsInput.title).toBe(LINK_NEWSLETTER.url);
+    expect(newsCells[2].classList.contains("aff-link-cell-wrap")).toBe(true);
     expect(newsCells[2].textContent).toBe("/pricing");
     expect(newsCells[3].textContent).toBe("3");
     expect(newsCells[4].textContent).toBe("1");
@@ -567,6 +588,52 @@ describe("my links", () => {
     expect(showToast).toHaveBeenCalledWith("success", pl.aff_link_copied, "");
     expect(rows[1].textContent).toContain(pl.aff_link_off);
     expect(rows[1].querySelector(".badge-neutral")).not.toBeNull();
+  });
+
+  it("renders switched-off link URLs as plain muted text without input or copy button", async () => {
+    await mount({
+      ...WITH_LINKS,
+      links: [
+        LINK_DEFAULT,
+        { ...LINK_NEWSLETTER, status: "revoked" },
+        { ...LINK_NEWSLETTER, id: 7, code: "gone123456", name: "Gone", url: null, status: "revoked" },
+        { ...LINK_NEWSLETTER, id: 8, code: "empty12345", name: "Empty", url: "", status: "revoked" },
+      ],
+    });
+    const rows = linksCard().querySelectorAll("tbody tr");
+    const revokedWithUrl = rows[1].querySelectorAll("td");
+    expect(revokedWithUrl[1].classList.contains("aff-link-cell-wrap")).toBe(true);
+    expect(revokedWithUrl[1].querySelector("input")).toBeNull();
+    expect(revokedWithUrl[1].querySelector("button")).toBeNull();
+    const muted = revokedWithUrl[1].querySelector("span.text-tertiary");
+    expect(muted).not.toBeNull();
+    expect(muted.textContent).toBe(LINK_NEWSLETTER.url);
+    expect(revokedWithUrl[2].classList.contains("aff-link-cell-wrap")).toBe(true);
+
+    const revokedNullUrl = rows[2].querySelectorAll("td")[1];
+    expect(revokedNullUrl.classList.contains("aff-link-cell-wrap")).toBe(true);
+    expect(revokedNullUrl.querySelector("input, button")).toBeNull();
+    expect(revokedNullUrl.querySelector("span.text-tertiary").textContent).toBe("—");
+
+    const revokedEmptyUrl = rows[3].querySelectorAll("td")[1];
+    expect(revokedEmptyUrl.querySelector("span.text-tertiary").textContent).toBe("—");
+  });
+
+  it("renders hostile URL text on a switched-off link strictly as plain text", async () => {
+    const hostileUrl = '<script>window.pwnedLinkUrl=1</script><img src=x onerror="alert(1)">';
+    await mount({
+      ...WITH_LINKS,
+      links: [
+        LINK_DEFAULT,
+        { ...LINK_NEWSLETTER, id: 9, name: "Hostile", url: hostileUrl, status: "revoked" },
+      ],
+    });
+    const revokedRow = linksCard().querySelectorAll("tbody tr")[1];
+    const urlCell = revokedRow.querySelectorAll("td")[1];
+    expect(linksCard().querySelector("script, img")).toBeNull();
+    expect(urlCell.querySelector("input, button")).toBeNull();
+    expect(urlCell.querySelector("span.text-tertiary").textContent).toBe(hostileUrl);
+    expect(window.pwnedLinkUrl).toBeUndefined();
   });
 
   it("switches off a live named link after confirmation and reloads", async () => {
