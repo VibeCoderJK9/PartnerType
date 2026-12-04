@@ -46,6 +46,7 @@ AFFILIATE_STATUSES = (
     "pending", "unattributed", "approved", "rejected", "refunded",
     "refund_after_approval", "reversed",
 )
+AFFILIATE_LINK_STATUSES = ("live", "revoked")
 
 TOOL_REGISTRY = {
     "list_leads": {
@@ -119,6 +120,21 @@ TOOL_REGISTRY = {
         "parameters": _object_schema({
             "status": {"type": "string", "enum": list(AFFILIATE_STATUSES),
                        "description": "Optional order status"},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+        }),
+    },
+    "list_affiliate_links": {
+        "roles": ("admin", "partner"),
+        "risk": "read",
+        "description": (
+            "Referral links (the affiliate programme) the signed-in user may "
+            "see, with clicks, purchases, renewals, pending orders and "
+            "commission per link. A partner gets only his own. Reading only: "
+            "links are created and switched off in the Affiliate page."
+        ),
+        "parameters": _object_schema({
+            "status": {"type": "string", "enum": list(AFFILIATE_LINK_STATUSES),
+                       "description": "Optional link status (live or revoked)"},
             "limit": {"type": "integer", "minimum": 1, "maximum": 20},
         }),
     },
@@ -390,6 +406,27 @@ GATEWAY_TOOL_REGISTRY = {
         }),
         "handler": "list_affiliate_orders",
     },
+    "list_affiliate_links": {
+        "roles": ("admin", "manager", "partner"),
+        "risk": "read",
+        "title": "Affiliate links",
+        "description": (
+            "Partners' named referral links with clicks, purchases, renewals "
+            "and pending orders per link (partners: only their own). "
+            "Commission appears only when the administrator shares the "
+            "commission group, the partner's name only with the contact "
+            "group. Read only. " + _UNTRUSTED_NOTE
+        ),
+        "input_schema": _object_schema({
+            "status": {"type": "string", "enum": list(AFFILIATE_LINK_STATUSES),
+                       "description": "Only links with this status."},
+            "partner_id": {"type": "integer", "minimum": 1,
+                           "description": "Only this partner's links (staff only)."},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 50,
+                      "description": "How many links, 1..50 (default 20)."},
+        }),
+        "handler": "list_affiliate_links",
+    },
     "list_reminders": {
         "roles": _STAFF_GATEWAY_ROLES,
         "risk": "read",
@@ -557,6 +594,14 @@ def _get_partners_count(user, args, lang="en"):
 def _list_affiliate_orders(user, args, lang="en"):
     from api import affiliate
     items = affiliate.read_orders(user, args.get("status"), _bounded_limit(args.get("limit")))
+    return {"ok": True, "count": len(items), "untrusted_data": items}
+
+
+def _list_affiliate_links(user, args, lang="en"):
+    from api import affiliate
+    items = affiliate.read_links(
+        user, args.get("status"), None, _bounded_limit(args.get("limit"))
+    )
     return {"ok": True, "count": len(items), "untrusted_data": items}
 
 
@@ -1003,6 +1048,7 @@ _HANDLERS = {
     "list_products": _list_products,
     "get_partners_count_by_tier": _get_partners_count,
     "list_affiliate_orders": _list_affiliate_orders,
+    "list_affiliate_links": _list_affiliate_links,
     "list_custom_labels": _list_custom_labels,
     "prepare_translate_labels": _prepare_translate_labels,
     "prepare_create_lead": _prepare_create_lead,
@@ -1097,7 +1143,7 @@ def gateway_tools_for_user(user, protocol_version=None):
             continue
         schema = copy.deepcopy(spec["input_schema"])
         properties = schema.get("properties", {})
-        if "status" in properties:
+        if name == "list_leads" and "status" in properties:
             if stage_keys is None:
                 stage_keys = list(lead_stages.get_active_stage_keys())
             properties["status"]["enum"] = stage_keys

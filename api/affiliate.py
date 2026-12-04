@@ -2995,6 +2995,48 @@ def read_orders(user, status=None, limit=20):
     return items
 
 
+def read_links(user, status=None, partner_id=None, limit=20):
+    """Referral links the user may see with their results, for the assistant
+    and the gateway. Reading only: no link is created or switched off here."""
+    role = (user or {}).get("role")
+    if role not in ("admin", "manager", "partner"):
+        raise PermissionError(t("Access denied."))
+    if status is not None and status not in ("live", "revoked"):
+        raise ValueError(t("Unknown link status."))
+    if partner_id is not None:
+        partner_id = None if isinstance(partner_id, bool) else _positive_int(partner_id)
+        if partner_id is None:
+            raise ValueError(t("Invalid partner."))
+    if limit is None:
+        limit = 20
+    if isinstance(limit, bool):
+        raise ValueError(t("The limit must be an integer."))
+    limit = max(1, min(int(limit), PAGE_SIZE))
+    if role != "partner":
+        filters = {}
+        if status is not None:
+            filters["status"] = status
+        if partner_id is not None:
+            filters["partner_id"] = partner_id
+        return list_links(user, filters)["items"][:limit]
+    if partner_id is not None and partner_id != user["id"]:
+        return []
+    conn = get_conn()
+    try:
+        rows = _links_of(conn, user["id"])
+        if status == "live":
+            rows = [row for row in rows if row["revoked_at"] is None]
+        elif status == "revoked":
+            rows = [row for row in rows if row["revoked_at"] is not None]
+        rows = rows[:limit]
+        results = link_results(conn, [row["id"] for row in rows])
+    finally:
+        conn.close()
+    from api.config import Config
+    base_url = Config.load().base_url
+    return [{**_link_view(row, base_url), **results[row["id"]]} for row in rows]
+
+
 def _route_stripe_secret(user, groups, qs, body):
     return 200, set_stripe_secret(user, body.get("secret"))
 
