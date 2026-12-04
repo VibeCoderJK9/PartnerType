@@ -1,5 +1,6 @@
 """Orders that wait for a person: review reasons on arrival and every approval path."""
 import contextvars
+import hashlib
 import threading
 from datetime import datetime, timedelta, timezone
 
@@ -876,3 +877,37 @@ def test_partners_and_observers_never_read_the_reasons(who, request, review_data
         assert status == 403
     status, _ = call_api("GET", LIST)
     assert status == 401
+
+
+def _sha(email):
+    return hashlib.sha256(email.encode("utf-8")).hexdigest()
+
+
+def test_an_order_with_the_partners_own_email_waits_for_review(secret, partner_user):
+    link = link_for(partner_user)
+    click = click_for(link, partner_user, age_seconds=3600)
+    own = _sha(partner_user["email"])
+
+    assert _report(secret, "S-CLICK", click, buyer_email_sha256=own)["status"] == "pending"
+    assert _report(secret, "S-CODE", link["code"], buyer_email_sha256=own)["status"] == "pending"
+
+    assert _flags_of("S-CLICK") == ["self_referral"]
+    assert _flags_of("S-CODE") == ["self_referral"]
+
+
+def test_an_order_with_another_buyers_hash_is_not_flagged(secret, partner_user):
+    link = link_for(partner_user)
+    click = click_for(link, partner_user, age_seconds=3600)
+
+    _report(secret, "S-OTHER", click, buyer_email_sha256=_sha("anna@example.com"))
+
+    assert _flags_of("S-OTHER") == []
+
+
+def test_an_order_without_a_buyer_hash_is_not_checked(secret, partner_user):
+    link = link_for(partner_user)
+    click = click_for(link, partner_user, age_seconds=3600)
+
+    _report(secret, "S-NONE", click)
+
+    assert _flags_of("S-NONE") == []

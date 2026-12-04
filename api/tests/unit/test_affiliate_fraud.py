@@ -80,3 +80,18 @@ def test_only_the_last_orders_of_the_window_are_judged():
     rows = _window(5, 0) + _window(15, 15)
     assert affiliate._refund_share_hit(rows, 30, 5, 5) is False
     assert affiliate._refund_share_hit(rows, 30, 5, 20) is True
+
+
+def test_the_email_hash_matches_the_pinned_vector():
+    assert affiliate._email_hash(" Anna@Example.com ") == (
+        "f7d54c22dda5b1780276601cd005909b70543fc4a6ba72d735b4cb9bbb611f01")
+    assert affiliate._email_hash("anna@example.com") == affiliate._email_hash("ANNA@EXAMPLE.COM")
+
+
+@pytest.mark.parametrize("value", [None, 123, "", "   ", "a" * 321, ["anna@example.com"], b"a@b.c"])
+def test_a_value_without_a_usable_email_has_no_hash(value):
+    assert affiliate._email_hash(value) is None
+
+
+def test_an_email_of_the_longest_valid_size_is_hashed():
+    assert affiliate._email_hash("a" * 320) is not None
