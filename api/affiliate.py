@@ -941,8 +941,9 @@ def parse_event(body, currency, now=None):
 
     Unknown fields are refused rather than ignored, so a shop that sends buyer
     data by mistake learns it at once instead of believing it is stored. The
-    one buyer field accepted is `buyer_email_sha256` (on `order.paid` only): a
-    hash used once for the self-referral comparison and never stored.
+    one buyer field accepted is `buyer_email_sha256` (a value on `order.paid`
+    only; `null` or "" counts as not sent on any event): a hash used once for
+    the self-referral comparison and never stored.
     """
     now = now or datetime.now(timezone.utc)
     if not isinstance(body, dict):
@@ -953,7 +954,9 @@ def parse_event(body, currency, now=None):
     event = body.get("event")
     if event not in EVENTS:
         raise _bad(N_("Field 'event' must be one of: {values}."), values=", ".join(EVENTS))
-    if "buyer_email_sha256" in body and event != ORDER_PAID:
+    # `null` or an empty string counts as not sent on every event, so a shop
+    # that serialises one order shape for all events keeps its refunds working.
+    if body.get("buyer_email_sha256") not in (None, "") and event != ORDER_PAID:
         raise _bad(N_("Field 'buyer_email_sha256' belongs to order.paid only."))
     if event == PING:
         return {"event": PING}

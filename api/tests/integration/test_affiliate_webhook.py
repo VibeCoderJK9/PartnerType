@@ -457,7 +457,7 @@ def test_a_malformed_buyer_hash_is_refused_without_echoing_it(secret, sent):
     assert conversions() == []
 
 
-@pytest.mark.parametrize("sent", [_GOOD_HASH, None, "", "not a hash"])
+@pytest.mark.parametrize("sent", [_GOOD_HASH, _GOOD_HASH.upper(), "not a hash", 0, False, []])
 @pytest.mark.parametrize("event", ["order.refunded", "ping"])
 def test_the_buyer_hash_belongs_to_order_paid_only(secret, event, sent):
     payload = {"event": event, "buyer_email_sha256": sent}
@@ -468,6 +468,24 @@ def test_the_buyer_hash_belongs_to_order_paid_only(secret, event, sent):
     assert response.get_json()["code"] == "invalid_body"
     assert "buyer_email_sha256" in response.get_json()["error"]
     assert conversions() == []
+
+
+@pytest.mark.parametrize("sent", [None, ""])
+def test_an_empty_buyer_hash_on_a_ping_counts_as_not_sent(secret, sent):
+    response = post_webhook(secret, {"event": "ping", "buyer_email_sha256": sent})
+    assert response.status_code == 200
+    assert response.get_json() == {"status": "ok"}
+
+
+@pytest.mark.parametrize("sent", [None, ""])
+def test_an_empty_buyer_hash_on_a_refund_counts_as_not_sent(secret, partner_user, sent):
+    link = link_for(partner_user)
+    assert post_webhook(secret, {**ORDER, "ref": link["code"]}).status_code == 200
+    response = post_webhook(secret, {"event": "order.refunded", "order_id": ORDER["order_id"],
+                                     "buyer_email_sha256": sent})
+    assert response.status_code == 200
+    [row] = conversions()
+    assert row["status"] == "refunded"
 
 
 @pytest.mark.parametrize("sent", [_GOOD_HASH, _GOOD_HASH.upper(), None, ""])
