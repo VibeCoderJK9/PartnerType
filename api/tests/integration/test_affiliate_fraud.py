@@ -1,6 +1,7 @@
 """Orders that wait for a person: review reasons on arrival and every approval path."""
 import contextvars
 import hashlib
+import json
 import logging
 import threading
 from datetime import datetime, timedelta, timezone
@@ -1098,6 +1099,13 @@ def _assert_nothing_kept(partner, probe, caplog, answers):
         assert forbidden not in answered, "answered"
     with get_conn() as conn:
         assert conn.execute("SELECT count(*) AS n FROM webhook_events").fetchone()["n"] > 0
+        # The sweep covers the bell and the flag audit entry of the flagged order.
+        assert conn.execute(
+            "SELECT count(*) AS n FROM notifications "
+            "WHERE title_key = 'ntf_affiliate_flagged_title'").fetchone()["n"] > 0
+        assert conn.execute(
+            "SELECT count(*) AS n FROM audit_log WHERE action = 'affiliate.flag'"
+        ).fetchone()["n"] > 0
     assert any("self_referral" in (row["flags"] or []) for row in conversions())
 
 
@@ -1143,3 +1151,186 @@ def test_the_stripe_door_keeps_no_buyer_email_or_hash(
     assert _flags_of("cs_priv_1") == ["self_referral"]
     assert _flags_of("in_priv_1") == []
     _assert_nothing_kept(partner_user, probe, caplog, answers)
+
+
+# ─── The administrators' bell and the audit log ──────────────────────────────
+
+REVIEW_LINK = "affiliate.html?status=review"
+
+
+@pytest.fixture
+def bell(mocker):
+    """The two mocks the global fixture installs for the bell and the audit log."""
+    from api import audit, notifications
+    return notifications.notify_all_admins, audit.log
+
+
+def _flag_entries(log):
+    """The audit calls of flagged arrivals (the fixtures log other actions too)."""
+    return [call.args for call in log.call_args_list if call.args[1] == "affiliate.flag"]
+
+
+def _fast_click(partner):
+    return click_for(link_for(partner), partner, age_seconds=2)
+
+
+def test_a_flagged_order_rings_the_bell_and_is_audited(secret, partner_user, bell):
+    notify, log = bell
+    _report(secret, "BELL-1", _fast_click(partner_user))
+    assert _flags_of("BELL-1") == ["fast_purchase"]
+    conversion_id = _id_of("BELL-1")
+
+    notify.assert_called_once_with(
+        "warning", "Order to review: BELL-1",
+        "Open the order under Affiliate to see the reasons.", REVIEW_LINK,
+        title_key="ntf_affiliate_flagged_title", body_key="ntf_affiliate_flagged_body",
+        params={"order": "BELL-1"})
+    assert _flag_entries(log) == [
+        (None, "affiliate.flag", "affiliate_conversion", conversion_id,
+         "BELL-1 | fast_purchase")]
+
+
+def test_the_bell_texts_exist_in_polish():
+    from api.i18n import t, use_language
+    with use_language("pl"):
+        assert t("Order to review: {order}", order="A-1") == "Zamówienie do sprawdzenia: A-1"
+        assert t("Open the order under Affiliate to see the reasons.") == (
+            "Otwórz zamówienie w Afiliacji, aby zobaczyć powody.")
+
+
+def test_every_reason_of_the_order_is_in_the_audit_detail(secret, partner_user, bell):
+    notify, log = bell
+    link = link_for(partner_user)
+    click = click_for(link, partner_user, age_seconds=2)
+    for number in (1, 2, 3):
+        _report(secret, f"TWO-{number}", click)
+    # The first two orders carry one reason each, the third has two.
+    assert _flags_of("TWO-3") == ["click_orders", "fast_purchase"]
+    assert notify.call_count == 3
+    assert _flag_entries(log)[-1] == (
+        None, "affiliate.flag", "affiliate_conversion", _id_of("TWO-3"),
+        "TWO-3 | click_orders,fast_purchase")
+
+
+def test_a_retried_delivery_says_nothing_more(secret, partner_user, bell):
+    notify, log = bell
+    click = _fast_click(partner_user)
+    first = _report(secret, "RETRY-1", click)
+    again = _report(secret, "RETRY-1", click)
+    assert again["conversion_id"] == first["conversion_id"]
+    assert notify.call_count == 1
+    assert len(_flag_entries(log)) == 1
+
+
+def test_a_clean_order_rings_no_bell(secret, partner_user, bell):
+    notify, log = bell
+    _report(secret, "CLEAN-1", click_for(link_for(partner_user), partner_user, age_seconds=3600))
+    assert _flags_of("CLEAN-1") == []
+    notify.assert_not_called()
+    assert _flag_entries(log) == []
+
+
+def test_an_order_without_a_partner_rings_no_bell(secret, bell):
+    notify, log = bell
+    assert post_webhook(secret, {**ORDER, "order_id": "NOBODY-1"}).status_code == 200
+    notify.assert_not_called()
+    assert _flag_entries(log) == []
+
+
+def test_a_renewal_behind_a_flagged_first_payment_rings_no_bell(
+        secret, recurring, partner_user, bell):
+    notify, log = bell
+    click = click_for({"id": link_id(recurring)}, partner_user, age_seconds=2)
+    _subscription_order(secret, "BELL-HELD-1", "sub-bell", ref=click)
+    assert notify.call_count == 1 and len(_flag_entries(log)) == 1
+
+    _subscription_order(secret, "BELL-HELD-2", "sub-bell")
+    assert _flags_of("BELL-HELD-2") == []
+    assert notify.call_count == 1
+    assert len(_flag_entries(log)) == 1
+
+
+def test_an_order_that_arrives_already_refunded_rings_no_bell(secret, partner_user, bell):
+    notify, log = bell
+    click = _fast_click(partner_user)
+    post_webhook(secret, {"event": "order.refunded", "order_id": "BELL-EARLY"})
+    assert _report(secret, "BELL-EARLY", click)["status"] == "refunded"
+    notify.assert_not_called()
+    assert _flag_entries(log) == []
+
+
+def test_a_flagged_stripe_order_rings_the_bell_and_is_audited(stripe, partner_user, bell):
+    notify, log = bell
+    code = link_for(partner_user)["code"]
+    checkout = _stripe_session(ref=code, session_id="cs_bell_1")
+    checkout["data"]["object"]["customer_email"] = partner_user["email"]
+    assert _stripe_send(checkout).status_code == 200
+    assert _flags_of("cs_bell_1") == ["self_referral"]
+
+    assert notify.call_count == 1
+    assert notify.call_args.kwargs["params"] == {"order": "cs_bell_1"}
+    assert _flag_entries(log) == [
+        (None, "affiliate.flag", "affiliate_conversion", _id_of("cs_bell_1"),
+         "cs_bell_1 | self_referral")]
+
+
+def test_every_active_administrator_gets_one_bell_and_nobody_else(
+        secret, partner_user, admin_user, manager_user, mocker, call_api):
+    mocker.stopall()
+    with get_conn() as conn:
+        conn.execute(
+            """INSERT INTO users (email, password, name, role, level, active)
+               VALUES ('admin.two@test.pl', 'x', 'Second Admin', 'admin', 'bronze', 1),
+                      ('admin.gone@test.pl', 'x', 'Former Admin', 'admin', 'bronze', 0)""")
+    link = link_for(partner_user)
+    _report(secret, "REAL-1", click_for(link, partner_user, age_seconds=2))
+    _report(secret, "REAL-CLEAN", click_for(link, partner_user))
+
+    with get_conn() as conn:
+        rows = [dict(row) for row in conn.execute(
+            """SELECT n.user_id, u.role, u.active, n.type, n.link, n.title_key, n.body_key,
+                      n.params, n.title
+                 FROM notifications n JOIN users u ON u.id = n.user_id
+                WHERE n.title_key = 'ntf_affiliate_flagged_title'""").fetchall()]
+        audit_rows = [dict(row) for row in conn.execute(
+            "SELECT * FROM audit_log WHERE action = 'affiliate.flag'").fetchall()]
+        admins = {row["id"] for row in conn.execute(
+            "SELECT id FROM users WHERE role = 'admin' AND active = 1").fetchall()}
+    assert len(admins) == 2
+    assert {row["user_id"] for row in rows} == admins
+    assert len(rows) == 2
+    for row in rows:
+        assert (row["type"], row["link"], row["body_key"]) == (
+            "warning", REVIEW_LINK, "ntf_affiliate_flagged_body")
+        assert json.loads(row["params"]) == {"order": "REAL-1"}
+        assert "REAL-1" in row["title"]
+    assert len(audit_rows) == 1
+    entry = audit_rows[0]
+    assert entry["user_id"] is None
+    assert (entry["entity"], entry["entity_id"]) == ("affiliate_conversion", str(_id_of("REAL-1")))
+    assert entry["detail"] == "REAL-1 | fast_purchase"
+
+
+def test_a_failing_bell_never_fails_the_order(secret, partner_user, bell, caplog):
+    notify, log = bell
+    notify.side_effect = RuntimeError("buyer-secret-detail")
+    caplog.set_level(logging.DEBUG)
+
+    result = _report(secret, "BROKEN-1", _fast_click(partner_user))
+
+    assert result["status"] == "pending"
+    assert _flags_of("BROKEN-1") == ["fast_purchase"]
+    assert len(_flag_entries(log)) == 1
+    assert "affiliate_flag_effect_failed type=RuntimeError" in caplog.text
+    assert "buyer-secret-detail" not in caplog.text
+
+
+def test_a_failing_audit_write_never_fails_the_order(secret, partner_user, bell):
+    notify, log = bell
+    log.side_effect = RuntimeError("audit down")
+
+    result = _report(secret, "BROKEN-2", _fast_click(partner_user))
+
+    assert result["status"] == "pending"
+    assert _flags_of("BROKEN-2") == ["fast_purchase"]
+    notify.assert_called_once()
