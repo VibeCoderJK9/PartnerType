@@ -324,3 +324,118 @@ def test_the_answer_never_carries_the_reasons_or_the_partner(
     assert status == 200
     for item in body["results"]:
         assert "partner_id" not in item and "flags" not in item
+
+
+# ─── Renewals behind a flagged first payment ─────────────────────────────────
+
+def _subscription_order(secret, order_id, subscription_id, ref=None):
+    payload = {**ORDER, "order_id": order_id, "subscription_id": subscription_id}
+    if ref:
+        payload["ref"] = ref
+    response = post_webhook(secret, payload)
+    assert response.status_code == 200, response.get_json()
+    assert response.get_json()["status"] == "pending"
+    return response.get_json()["conversion_id"]
+
+
+def _id_of(order_id):
+    return next(row["id"] for row in conversions() if row["order_id"] == order_id)
+
+
+def _results(items):
+    return [(item["id"], item["result"]) for item in items]
+
+
+def link_id(code):
+    with get_conn() as conn:
+        return conn.execute("SELECT id FROM affiliate_links WHERE code = ?",
+                            (code,)).fetchone()["id"]
+
+
+@pytest.fixture
+def recurring(secret, partner_user):
+    set_affiliate_settings(recurring_months="12", auto_approve="1", auto_approve_days="14")
+    return link_for(partner_user)["code"]
+
+
+def test_a_renewal_waits_behind_a_flagged_first_payment(
+        secret, recurring, partner_user, admin_user):
+    click = click_for({"id": link_id(recurring)}, partner_user, age_seconds=2)
+    first = _subscription_order(secret, "HELD-1", "sub-held-1", ref=click)
+    renewal = _subscription_order(secret, "HELD-2", "sub-held-1")
+    assert _flags_of("HELD-1") == ["fast_purchase"]
+    assert _flags_of("HELD-2") == []
+
+    assert _results(affiliate.approve(admin_user, [renewal])) == [(renewal, "flagged")]
+    _age("HELD-2", 30)
+    assert affiliate.auto_approve() == 0
+    assert _row(renewal)["status"] == "pending"
+
+    [result] = affiliate.approve(admin_user, [renewal], confirm_flagged=True)
+    assert result["result"] == "approved"
+    assert _row(renewal)["status"] == "approved"
+    assert _row(first)["status"] == "pending"
+
+
+def test_the_hold_lifts_when_the_first_payment_is_approved(
+        secret, recurring, partner_user, admin_user):
+    first = _subscription_order(secret, "LIFT-1", "sub-lift", ref=recurring)
+    flag_order(first, "click_orders")
+    one = _subscription_order(secret, "LIFT-2", "sub-lift")
+    two = _subscription_order(secret, "LIFT-3", "sub-lift")
+
+    assert _results(affiliate.approve(admin_user, [one, two])) == [
+        (one, "flagged"), (two, "flagged")]
+    [approved] = affiliate.approve(admin_user, [first], confirm_flagged=True)
+    assert approved["result"] == "approved"
+
+    assert _results(affiliate.approve(admin_user, [one])) == [(one, "approved")]
+    _age("LIFT-3", 30)
+    assert affiliate.auto_approve() == 1
+    assert _row(two)["status"] == "approved"
+
+
+def test_a_renewal_follows_the_existing_rule_when_the_first_payment_is_rejected(
+        secret, recurring, partner_user, admin_user):
+    first = _subscription_order(secret, "GONE-1", "sub-gone", ref=recurring)
+    flag_order(first, "refund_share")
+    renewal = _subscription_order(secret, "GONE-2", "sub-gone")
+    affiliate.reject(admin_user, [first])
+
+    assert _results(affiliate.approve(admin_user, [renewal])) == [
+        (renewal, "initial_order_cancelled")]
+    assert _results(affiliate.approve(admin_user, [renewal], confirm_flagged=True)) == [
+        (renewal, "initial_order_cancelled")]
+    _age("GONE-2", 30)
+    assert affiliate.auto_approve() == 0
+    assert _row(renewal)["status"] == "pending"
+
+
+def test_a_renewal_of_a_clean_first_payment_is_approved_as_before(
+        secret, recurring, partner_user, admin_user):
+    _subscription_order(secret, "CLEAN-A1", "sub-clean-a", ref=recurring)
+    pending_renewal = _subscription_order(secret, "CLEAN-A2", "sub-clean-a")
+    assert _results(affiliate.approve(admin_user, [pending_renewal])) == [
+        (pending_renewal, "approved")]
+
+    first = _subscription_order(secret, "CLEAN-B1", "sub-clean-b", ref=recurring)
+    affiliate.approve(admin_user, [first])
+    later = _subscription_order(secret, "CLEAN-B2", "sub-clean-b")
+    _age("CLEAN-B2", 30)
+    assert affiliate.auto_approve() == 1
+    assert _row(later)["status"] == "approved"
+
+
+def test_an_order_assigned_by_hand_starts_without_reasons(
+        secret, admin_user, partner_user, call_api):
+    set_affiliate_settings(auto_approve="1")
+    conversion_id = post_webhook(secret, {**ORDER, "order_id": "HAND-1",
+                                          "ref": "unknown-click-0123456789"}
+                                 ).get_json()["conversion_id"]
+    status, body = call_api("POST", f"/api/affiliate/conversions/{conversion_id}/assign",
+                            body={"partner_id": partner_user["id"]},
+                            token=login(call_api, admin_user))
+    assert status == 200 and body["status"] == "pending"
+    assert _row(conversion_id)["flags"] == []
+    assert _results(affiliate.approve(admin_user, [conversion_id])) == [
+        (conversion_id, "approved")]
