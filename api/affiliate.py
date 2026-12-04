@@ -14,7 +14,7 @@ with the instance's affiliate secret.
     PartnerType-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>." + body)>
 
 An order keeps only its order id, net amount, currency, time, partner code or
-click id and the SHA-256 of the body. The buyer's e-mail, when the shop sends
+click id and a keyed HMAC-SHA256 digest of the body. The buyer's e-mail, when the shop sends
 its SHA-256 (as `buyer_email_sha256`) or Stripe sends the address itself, is
 read in memory for one comparison with the partner's e-mail and stored
 nowhere; the buyer's name and IP address are never read. See
