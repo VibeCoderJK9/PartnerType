@@ -2675,6 +2675,9 @@ def list_conversions(user, filters):
         partner_id = _positive_int(partner_id)
         if partner_id is None:
             raise ValueError(t("Invalid partner."))
+    review = filters.get("review")
+    if review is not None and review != "1":
+        raise ValueError(t("Field 'review' must be 1."))
     page = filters.get("page") or "1"
     page = int(page) if str(page).isdigit() and 0 < int(page) <= 10000 else 1
     where, params = [], []
@@ -2684,6 +2687,11 @@ def list_conversions(user, filters):
     if partner_id:
         where.append("c.partner_id = ?")
         params.append(partner_id)
+    if review:
+        # Pending orders with reasons of their own, or whose renewal waits
+        # behind a pending first payment that has reasons.
+        where.append("c.status = 'pending' AND (cardinality(c.flags) > 0"
+                     f" OR {_held_by_first_payment_cond('c')})")
     clause = ("WHERE " + " AND ".join(where)) if where else ""
     conn = get_conn()
     try:
@@ -2695,6 +2703,13 @@ def list_conversions(user, filters):
             f"""SELECT c.id, c.order_id, c.source, c.status, c.amount, c.refunded_amount,
                        c.currency, c.occurred_at, c.received_at, c.partner_id,
                        c.is_renewal, c.flags,
+                       (SELECT h.flags FROM affiliate_conversions h
+                         WHERE c.status = 'pending' AND c.is_renewal
+                           AND c.subscription_id IS NOT NULL
+                           AND h.subscription_id = c.subscription_id
+                           AND NOT h.is_renewal AND h.status = 'pending'
+                           AND cardinality(h.flags) > 0
+                         ORDER BY h.id LIMIT 1) AS flags_inherited,
                        (c.is_renewal AND c.subscription_id IS NOT NULL
                         AND EXISTS (SELECT 1 FROM affiliate_conversions init
                                      WHERE init.subscription_id = c.subscription_id
@@ -2748,6 +2763,7 @@ def list_conversions(user, filters):
             "commission_paid": bool(row["commission_paid_at"]),
             "is_renewal": bool(row["is_renewal"]),
             "flags": list(row["flags"] or []),
+            "flags_inherited": list(row["flags_inherited"] or []),
             "initial_order_cancelled": bool(row["initial_order_cancelled"]),
             "partner_active": bool(row["partner_active"]),
             "partner_state": partner_state,

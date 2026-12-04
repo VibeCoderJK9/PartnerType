@@ -177,6 +177,7 @@
   "Field 'operation_id' may contain ASCII characters only.": "Pole 'operation_id' może zawierać wyłącznie znaki ASCII.",
   "Field 'order_id' is required: up to {max} printable ASCII characters.": "Pole 'order_id' jest wymagane: do {max} drukowalnych znaków ASCII.",
   "Field 'ref' must be a partner code or a click id.": "Pole 'ref' musi być kodem partnera albo identyfikatorem kliknięcia.",
+  "Field 'review' must be 1.": "Pole 'review' musi mieć wartość 1.",
   "Field 'subscription_id' must be up to {max} printable ASCII characters.": "Pole 'subscription_id' może zawierać do {max} drukowalnych znaków ASCII.",
   "Field 'won_to' cannot be earlier than 'won_from'.": "Pole 'won_to' nie może być wcześniejsze niż 'won_from'.",
   "Field '{field}' accepts only true or false.": "Pole '{field}' przyjmuje tylko wartość prawda/fałsz.",
