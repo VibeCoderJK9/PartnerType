@@ -1497,6 +1497,8 @@ def record_order(event, body_sha256, source="webhook", payment_ref=None, other_r
         ).fetchone()
         webhooks.on_conversion_created(conn, row["id"])
         conn.commit()
+        if flags:
+            _announce_flags(row["id"], event["order_id"], flags)
         return 200, _conversion_result(row)
     except Exception:
         conn.rollback()
@@ -1567,6 +1569,34 @@ def record_refund(event):
     if status == "refund_after_approval" and row["status"] == "approved":
         _notify_admins_of_late_refund(event["order_id"])
     return 200, {"status": status, "conversion_id": row["id"]}
+
+
+def _announce_flags(conversion_id, order_id, flags):
+    """Tell the administrators that an order waits for review; never raises.
+
+    One bell notification to every active administrator and one audit entry
+    of the system, both written after the arrival is committed so that a
+    failing side effect cannot undo the order. The bell names the order only;
+    the reasons are read in the order list. The audit detail is the order id
+    and the reason codes.
+    """
+    from api import notifications as notif
+    for effect in (
+        lambda: notif.notify_all_admins(
+            "warning",
+            t("Order to review: {order}", order=order_id),
+            t("Open the order under Affiliate to see the reasons."),
+            "affiliate.html?status=review",
+            title_key="ntf_affiliate_flagged_title",
+            body_key="ntf_affiliate_flagged_body",
+            params={"order": order_id}),
+        lambda: audit.log(None, "affiliate.flag", "affiliate_conversion", conversion_id,
+                          f"{order_id} | {','.join(flags)}"),
+    ):
+        try:
+            effect()
+        except Exception as exc:
+            logger.warning("affiliate_flag_effect_failed type=%s", type(exc).__name__)
 
 
 def _notify_admins_of_late_refund(order_id):
