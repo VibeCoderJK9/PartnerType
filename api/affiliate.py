@@ -84,6 +84,8 @@ MAX_LINKS_LIMIT = 100
 KEY_FLAG_FAST_PURCHASE = "affiliate_flag_fast_purchase"
 KEY_FAST_PURCHASE_SECONDS = "affiliate_fast_purchase_seconds"
 FAST_PURCHASE_MAX_SECONDS = 120
+KEY_FLAG_CLICK_ORDERS = "affiliate_flag_click_orders"
+KEY_CLICK_ORDERS_LIMIT = "affiliate_click_orders_limit"
 MAX_LINK_ROWS = 500
 # Calendar grace days beyond the configured renewal months so anniversary invoices
 # finalized a few hours late still qualify.
@@ -99,6 +101,8 @@ DEFAULTS = {
     KEY_MAX_LINKS: "10",
     KEY_FLAG_FAST_PURCHASE: "1",
     KEY_FAST_PURCHASE_SECONDS: "10",
+    KEY_FLAG_CLICK_ORDERS: "1",
+    KEY_CLICK_ORDERS_LIMIT: "3",
 }
 
 CONVERSION_STATUSES = (
@@ -255,6 +259,8 @@ _SETTING_FIELDS = {
     "flag_fast_purchase": (KEY_FLAG_FAST_PURCHASE, _parse_switch),
     "fast_purchase_seconds": (KEY_FAST_PURCHASE_SECONDS,
                               _int_range(1, FAST_PURCHASE_MAX_SECONDS)),
+    "flag_click_orders": (KEY_FLAG_CLICK_ORDERS, _parse_switch),
+    "click_orders_limit": (KEY_CLICK_ORDERS_LIMIT, _int_range(2, 50)),
 }
 
 
@@ -299,6 +305,8 @@ def settings_view(user):
         "max_links": int(values[KEY_MAX_LINKS]),
         "flag_fast_purchase": values[KEY_FLAG_FAST_PURCHASE] == "1",
         "fast_purchase_seconds": int(values[KEY_FAST_PURCHASE_SECONDS]),
+        "flag_click_orders": values[KEY_FLAG_CLICK_ORDERS] == "1",
+        "click_orders_limit": int(values[KEY_CLICK_ORDERS_LIMIT]),
         "currency": values["currency"],
         "webhook_url": f"{base}/api/affiliate/webhook",
         "stripe_webhook_url": f"{base}/api/affiliate/stripe",
@@ -1199,9 +1207,20 @@ def _fraud_flags(conn, settings, event, partner_id, click_id, attribution):
     its `occurred_at`. Renewals, discount-code orders and orders without a
     click row are never flagged for this reason.
 
+    Several orders from one click: a link order is flagged when the orders
+    already stored for its click (renewals excluded, any status or
+    attribution) plus this one reach the configured limit. The caller holds
+    the click lock while this counts.
+
     Reads through the caller's open `conn` and never commits.
     """
     flags = []
+    if settings[KEY_FLAG_CLICK_ORDERS] == "1" and attribution == "link" and click_id:
+        prior = conn.execute(
+            """SELECT count(*) AS n FROM affiliate_conversions
+                WHERE click_id = ? AND NOT is_renewal""", (click_id,)).fetchone()["n"]
+        if prior + 1 >= int(settings[KEY_CLICK_ORDERS_LIMIT]):
+            flags.append("click_orders")
     if settings[KEY_FLAG_FAST_PURCHASE] == "1" and attribution == "link" and click_id:
         row = conn.execute(
             """SELECT EXTRACT(EPOCH FROM (CAST(? AS timestamptz) - created_at)) AS seconds
@@ -1334,6 +1353,10 @@ def record_order(event, body_sha256, source="webhook", payment_ref=None, other_r
             status = "refunded"
         flags = []
         if status == "pending" and not is_renewal:
+            if click_id:
+                # Taken last, and only here: concurrent orders of one click are
+                # counted one after the other.
+                _lock(conn, f"affiliate-click:{click_id}")
             flags = _fraud_flags(
                 conn, _read_settings(conn), event, partner_id, click_id, attribution)
         row = conn.execute(
