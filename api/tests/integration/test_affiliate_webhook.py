@@ -430,6 +430,55 @@ def test_an_invalid_body_is_refused(secret, payload):
     assert conversions() == []
 
 
+_GOOD_HASH = "f7d54c22dda5b1780276601cd005909b70543fc4a6ba72d735b4cb9bbb611f01"
+
+
+@pytest.mark.parametrize("sent", [
+    _GOOD_HASH[:63],
+    _GOOD_HASH + "0",
+    "g" * 64,
+    "partner.gold@test.pl",
+    " " + _GOOD_HASH,
+    12345,
+    [_GOOD_HASH],
+    {"hash": _GOOD_HASH},
+    True,
+])
+def test_a_malformed_buyer_hash_is_refused_without_echoing_it(secret, sent):
+    response = post_webhook(secret, {**ORDER, "buyer_email_sha256": sent})
+    assert response.status_code == 400
+    body = response.get_json()
+    assert body["code"] == "invalid_body"
+    assert "buyer_email_sha256" in body["error"]
+    assert str(sent) not in response.get_data(as_text=True)
+    if isinstance(sent, str):
+        assert sent.strip() not in response.get_data(as_text=True)
+    assert conversions() == []
+
+
+@pytest.mark.parametrize("sent", [_GOOD_HASH, None, "", "not a hash"])
+@pytest.mark.parametrize("event", ["order.refunded", "ping"])
+def test_the_buyer_hash_belongs_to_order_paid_only(secret, event, sent):
+    payload = {"event": event, "buyer_email_sha256": sent}
+    if event == "order.refunded":
+        payload["order_id"] = ORDER["order_id"]
+    response = post_webhook(secret, payload)
+    assert response.status_code == 400
+    assert response.get_json()["code"] == "invalid_body"
+    assert "buyer_email_sha256" in response.get_json()["error"]
+    assert conversions() == []
+
+
+@pytest.mark.parametrize("sent", [_GOOD_HASH, _GOOD_HASH.upper(), None, ""])
+def test_a_well_formed_buyer_hash_is_accepted_and_never_shown(secret, sent):
+    response = post_webhook(secret, {**ORDER, "buyer_email_sha256": sent})
+    assert response.status_code == 200
+    assert set(response.get_json()) == {"status", "conversion_id"}
+    [row] = conversions()
+    stored = " ".join(str(value) for value in row.values()).lower()
+    assert _GOOD_HASH not in stored
+
+
 @pytest.mark.parametrize("raw", [b"not json", b"[1, 2]", b"\xff\xfe"])
 def test_a_body_that_is_not_a_json_object_is_refused(secret, raw):
     assert post_webhook(secret, None, raw=raw).status_code == 400

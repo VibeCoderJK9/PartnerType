@@ -1321,3 +1321,116 @@ def test_a_checkout_without_an_event_time_falls_back_to_the_session_time(stripe,
     assert _send(_session(ref=click)).get_json()["status"] == "pending"
     [row] = conversions()
     assert row["flags"] == ["fast_purchase"]
+
+
+def _buyer(event, details=..., customer_email=...):
+    """Set the e-mail fields of a Checkout event; leave a field out of the
+    call to keep what the helper made."""
+    obj = event["data"]["object"]
+    if details is not ...:
+        obj["customer_details"] = details
+    if customer_email is not ...:
+        obj["customer_email"] = customer_email
+    return event
+
+
+def _flags():
+    return [row["flags"] for row in conversions()]
+
+
+def test_a_checkout_with_the_partners_email_in_its_details_is_flagged(stripe, partner_user):
+    event = _buyer(_session(ref=link_for(partner_user)["code"]),
+                   details={"email": " Partner.Gold@Test.PL ", "name": "Buyer Example"})
+    assert _send(event).get_json()["status"] == "pending"
+    assert _flags() == [["self_referral"]]
+
+
+def test_a_checkout_with_the_partners_email_in_customer_email_is_flagged(stripe, partner_user):
+    event = _buyer(_session(ref=link_for(partner_user)["code"]),
+                   details=None, customer_email="partner.gold@test.pl")
+    assert _send(event).get_json()["status"] == "pending"
+    assert _flags() == [["self_referral"]]
+
+
+def test_a_checkout_through_a_discount_code_is_compared_as_well(stripe, partner_user):
+    coupon_for(partner_user, discount_code="SUMMER10", promotion_id=PROMOTION)
+    event = _buyer(_session(discounts=_promoted()), details={"email": "partner.gold@test.pl"})
+    assert _send(event).get_json()["status"] == "pending"
+    [row] = conversions()
+    assert (row["attribution"], row["flags"]) == ("code", ["self_referral"])
+
+
+@pytest.mark.parametrize("details, customer_email", [
+    ({"email": "other@test.pl"}, "other@test.pl"),
+    ({"email": "partner.gold+shop@test.pl"}, None),
+    (None, "partner.gold+shop@test.pl"),
+    ({"email": 123}, None),
+    ({"email": {"value": "partner.gold@test.pl"}}, None),
+    ({"email": ["partner.gold@test.pl"]}, 456),
+    ({"email": None}, None),
+    ("partner.gold@test.pl", None),
+    (None, None),
+    ({}, ""),
+])
+def test_any_other_address_or_a_value_that_is_not_text_leaves_the_order_unflagged(
+        stripe, partner_user, details, customer_email):
+    event = _buyer(_session(ref=link_for(partner_user)["code"]),
+                   details=details, customer_email=customer_email)
+    assert _send(event).get_json()["status"] == "pending"
+    assert _flags() == [[]]
+
+
+def test_a_checkout_without_any_email_field_is_not_checked(stripe, partner_user):
+    event = _session(ref=link_for(partner_user)["code"])
+    del event["data"]["object"]["customer_details"]
+    assert _send(event).get_json()["status"] == "pending"
+    assert _flags() == [[]]
+
+
+def test_the_switch_ends_the_stripe_check_too(stripe, partner_user):
+    set_affiliate_settings(flag_self_referral="0")
+    event = _buyer(_session(ref=link_for(partner_user)["code"]),
+                   details={"email": "partner.gold@test.pl"})
+    assert _send(event).get_json()["status"] == "pending"
+    assert _flags() == [[]]
+
+
+def _trial(partner_user, sub_id):
+    set_affiliate_settings(recurring_months="12")
+    trial = _send(_subscription(ref=link_for(partner_user)["code"],
+                                session_id=f"cs_{sub_id}", sub_id=sub_id,
+                                invoice_id=f"in_{sub_id}_0", total=0, tax=0,
+                                paid="no_payment_required"))
+    assert trial.get_json() == {"status": "subscription_recorded"}
+
+
+@pytest.mark.parametrize("make", [_invoice_basil, _invoice_pre_basil])
+def test_the_first_paid_invoice_after_a_trial_is_compared_by_its_customer_email(
+        stripe, partner_user, make):
+    _trial(partner_user, "sub_self")
+    first = make(sub_id="sub_self", invoice_id="in_self_1")
+    first["data"]["object"]["customer_email"] = "Partner.Gold@Test.PL"
+    assert _send(first).get_json()["status"] == "pending"
+    later = make(sub_id="sub_self", invoice_id="in_self_2")
+    later["data"]["object"]["customer_email"] = "partner.gold@test.pl"
+    assert _send(later).get_json()["status"] == "pending"
+    rows = {row["order_id"]: (row["is_renewal"], row["flags"]) for row in conversions()}
+    assert rows == {"in_self_1": (False, ["self_referral"]), "in_self_2": (True, [])}
+
+
+@pytest.mark.parametrize("make", [_invoice_basil, _invoice_pre_basil])
+def test_the_first_paid_invoice_of_another_buyer_is_not_flagged(stripe, partner_user, make):
+    _trial(partner_user, "sub_other")
+    first = make(sub_id="sub_other", invoice_id="in_other_1")
+    assert _send(first).get_json()["status"] == "pending"
+    assert _flags() == [[]]
+
+
+@pytest.mark.parametrize("value", [123, {"a": 1}, None, ""])
+def test_a_customer_email_that_is_not_text_on_an_invoice_is_ignored(
+        stripe, partner_user, value):
+    _trial(partner_user, "sub_junk")
+    first = _invoice_basil(sub_id="sub_junk", invoice_id="in_junk_1")
+    first["data"]["object"]["customer_email"] = value
+    assert _send(first).get_json()["status"] == "pending"
+    assert _flags() == [[]]

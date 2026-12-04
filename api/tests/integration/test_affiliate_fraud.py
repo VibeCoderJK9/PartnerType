@@ -911,3 +911,93 @@ def test_an_order_without_a_buyer_hash_is_not_checked(secret, partner_user):
     _report(secret, "S-NONE", click)
 
     assert _flags_of("S-NONE") == []
+
+
+def _own_hash(partner_user):
+    return _sha(partner_user["email"])
+
+
+def test_the_hash_may_come_in_upper_case_hex(secret, partner_user):
+    link = link_for(partner_user)
+    _report(secret, "U-1", link["code"], buyer_email_sha256=_own_hash(partner_user).upper())
+    assert _flags_of("U-1") == ["self_referral"]
+
+
+def test_the_partners_email_is_normalised_like_the_buyers(secret, partner_user):
+    with get_conn() as conn:
+        conn.execute("UPDATE users SET email = ? WHERE id = ?",
+                     (" Partner.Gold@Test.PL ", partner_user["id"]))
+    link = link_for(partner_user)
+    _report(secret, "N-1", link["code"], buyer_email_sha256=_sha("partner.gold@test.pl"))
+    assert _flags_of("N-1") == ["self_referral"]
+    # A shop that hashes the address as typed, without trimming and lower-casing,
+    # sends another value.
+    _report(secret, "N-2", link["code"],
+            buyer_email_sha256=hashlib.sha256(b"Partner.Gold@Test.PL").hexdigest())
+    assert _flags_of("N-2") == []
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_an_empty_hash_means_it_was_not_sent(secret, partner_user, value):
+    link = link_for(partner_user)
+    _report(secret, "E-1", link["code"], buyer_email_sha256=value)
+    assert _flags_of("E-1") == []
+
+
+def test_a_discount_code_order_of_the_partner_is_flagged(secret, partner_user):
+    coupon_for(partner_user, discount_code="SUMMER10")
+    _report(secret, "K-1", None, coupon="SUMMER10", buyer_email_sha256=_own_hash(partner_user))
+    [row] = conversions()
+    assert (row["attribution"], row["flags"]) == ("code", ["self_referral"])
+
+
+def test_the_hash_of_another_partners_email_is_not_flagged(
+        secret, partner_user, partner_user_bronze):
+    link = link_for(partner_user)
+    _report(secret, "O-1", link["code"], buyer_email_sha256=_sha(partner_user_bronze["email"]))
+    assert _flags_of("O-1") == []
+
+
+@pytest.mark.parametrize("email", [
+    "other@test.pl",
+    "partner.gold+shop@test.pl",
+    "partner.gold@test.pl.example",
+    "artner.gold@test.pl",
+])
+def test_only_the_full_login_email_matches(secret, partner_user, email):
+    assert partner_user["email"] == "partner.gold@test.pl"
+    link = link_for(partner_user)
+    _report(secret, "F-1", link["code"], buyer_email_sha256=_sha(email))
+    assert _flags_of("F-1") == []
+
+
+def test_the_switch_ends_the_check_for_later_orders_and_keeps_earlier_flags(
+        secret, partner_user):
+    link = link_for(partner_user)
+    young = click_for(link, partner_user, age_seconds=2)
+    _report(secret, "W-1", young, buyer_email_sha256=_own_hash(partner_user))
+    assert _flags_of("W-1") == ["self_referral", "fast_purchase"]
+
+    set_fraud_settings(flag_self_referral="0")
+    _report(secret, "W-2", click_for(link, partner_user, age_seconds=2),
+            buyer_email_sha256=_own_hash(partner_user))
+    assert _flags_of("W-2") == ["fast_purchase"]
+    assert _flags_of("W-1") == ["self_referral", "fast_purchase"]
+
+
+def test_a_retry_with_the_field_answers_the_stored_order_and_changes_nothing(
+        secret, partner_user):
+    link = link_for(partner_user)
+    first = _report(secret, "R-1", link["code"])
+    again = _report(secret, "R-1", link["code"], buyer_email_sha256=_own_hash(partner_user))
+    assert again["conversion_id"] == first["conversion_id"]
+    assert len(conversions()) == 1
+    assert _flags_of("R-1") == []
+
+
+def test_an_order_without_a_partner_has_nothing_to_compare(secret, partner_user):
+    response = post_webhook(secret, {**ORDER, "order_id": "X-1",
+                                     "buyer_email_sha256": _own_hash(partner_user)})
+    assert response.status_code == 200
+    [row] = conversions()
+    assert (row["status"], row["flags"]) == ("unattributed", [])

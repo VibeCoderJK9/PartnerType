@@ -37,6 +37,7 @@ def test_review_signals_are_on_by_default(admin_token, call_api):
     assert body["refund_share_percent"] == 30
     assert body["refund_share_window"] == 20
     assert body["refund_share_min_orders"] == 5
+    assert body["flag_self_referral"] is True
 
 
 def test_the_administrator_changes_the_settings(admin_token, call_api):
@@ -446,3 +447,45 @@ def test_settings_changes_are_audited(admin_token, call_api, mocker):
              body={"enabled": True, "cookie_days": 10})
     actions = [call.args[1] for call in log.call_args_list]
     assert actions.count("affiliate.settings") == 2
+
+
+@pytest.mark.parametrize("switch", [True, False])
+def test_the_self_referral_switch_saves_and_is_audited(admin_token, call_api, mocker, switch):
+    mocker.stopall()
+    status, body = call_api("PATCH", "/api/affiliate/settings", token=admin_token,
+                            body={"flag_self_referral": switch})
+    assert status == 200
+    assert body["flag_self_referral"] is switch
+    _, view = call_api("GET", "/api/affiliate/settings", token=admin_token)
+    assert view["flag_self_referral"] is switch
+    with get_conn() as conn:
+        entry = conn.execute(
+            """SELECT action, entity, entity_id, detail FROM audit_log
+                WHERE action = 'affiliate.settings'
+                  AND entity_id = 'affiliate_flag_self_referral'
+                ORDER BY id DESC LIMIT 1""",
+        ).fetchone()
+    assert entry is not None
+    assert (entry["action"], entry["entity"], entry["entity_id"], entry["detail"]) == (
+        "affiliate.settings", "settings", "affiliate_flag_self_referral", "1" if switch else "0")
+
+
+def test_invalid_self_referral_values_leave_the_stored_value_unchanged(admin_token, call_api):
+    status, _ = call_api("PATCH", "/api/affiliate/settings", token=admin_token,
+                         body={"flag_self_referral": False})
+    assert status == 200
+    for bad in ("yes", 1, None, "true"):
+        status, response = call_api("PATCH", "/api/affiliate/settings", token=admin_token,
+                                    body={"flag_self_referral": bad})
+        assert status == 400, bad
+        assert response["error"]
+    _, view = call_api("GET", "/api/affiliate/settings", token=admin_token)
+    assert view["flag_self_referral"] is False
+
+
+@pytest.mark.parametrize("who", ["manager_user", "partner_user"])
+def test_non_admin_cannot_change_the_self_referral_switch(who, request, admin_user, call_api):
+    token = login(call_api, request.getfixturevalue(who))
+    status, _ = call_api("PATCH", "/api/affiliate/settings", token=token,
+                         body={"flag_self_referral": False})
+    assert status == 403
