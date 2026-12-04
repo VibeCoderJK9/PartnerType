@@ -75,7 +75,8 @@ def test_only_the_order_facts_and_a_hash_of_the_body_are_kept(secret, partner_us
     raw = json.dumps(payload).encode()
     assert post_webhook(secret, None, raw=raw).status_code == 200
     [row] = conversions()
-    assert row["body_sha256"] == hashlib.sha256(raw).hexdigest()
+    assert row["body_sha256"] == affiliate._body_digest(raw)
+    assert row["body_sha256"] != hashlib.sha256(raw).hexdigest()
     assert row["occurred_at"] == occurred
     stored = " ".join(str(value) for value in row.values())
     assert raw.decode() not in stored

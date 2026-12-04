@@ -498,8 +498,9 @@ your own systems as signed events; see [docs/WEBHOOKS.md](WEBHOOKS.md).
 
 Only the order id, optional subscription id, net amount, currency, order time, the partner code or
 click id, whether a link or a discount code brought the order, the discount code it matched, the
-code text the shop sent and the partner of a link that a code overrode, and a SHA-256 of the
-webhook body. An order may also carry review reason codes. The buyer's e-mail (as
+code text the shop sent and the partner of a link that a code overrode, and a keyed digest of the
+webhook body (HMAC-SHA256 under a key derived from the instance session secret, so nobody can test
+a guessed buyer e-mail against it). An order may also carry review reason codes. The buyer's e-mail (as
 `buyer_email_sha256` or from Stripe) is read in memory for one comparison and kept nowhere; buyer
 names and IP addresses are never read, and webhook bodies are kept nowhere. A subscription record
 stores only the source, subscription id, partner/link/click reference and start time. A referral

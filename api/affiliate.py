@@ -401,6 +401,21 @@ def _cipher():
     return Fernet(base64.urlsafe_b64encode(digest))
 
 
+def _body_digest(body):
+    """The keyed digest of a received order body that is kept with the order.
+
+    An HMAC-SHA256 under a key derived from the instance session secret (its
+    own derivation), so a reader of the database who guesses a buyer e-mail
+    cannot rebuild a body that carries it (the generic `buyer_email_sha256`
+    field or Stripe's own e-mail fields) and test the guess against the
+    stored value. Nothing compares stored digests; a rotated session secret
+    only changes the digests of later orders.
+    """
+    material = config_secret("PARTNERTYPE_SESSION_SECRET", True).encode()
+    key = hashlib.sha256(b"partnertype-affiliate-body:" + material).digest()
+    return hmac.new(key, body, hashlib.sha256).hexdigest()
+
+
 def _fingerprint(raw):
     return raw[:len(SECRET_PREFIX) + FINGERPRINT_CHARS]
 
@@ -1840,7 +1855,7 @@ def receive_webhook(headers, body, address=None, test_event=False):
             return 200, {"status": "ok"}
         if not enabled:
             raise disabled
-        body_sha256 = hashlib.sha256(body).hexdigest()
+        body_sha256 = _body_digest(body)
         if event["event"] == ORDER_PAID:
             return record_order(event, body_sha256)
         return record_refund(event)
@@ -1956,7 +1971,7 @@ def _stripe_order(obj, currency, body, event_created=None):
     # invoice is the only handle a later refund can be matched by.
     invoice = _stripe_id(obj.get("invoice"))
     payment_ref = _stripe_id(payment) or invoice
-    return record_order(event, hashlib.sha256(body).hexdigest(), source="stripe",
+    return record_order(event, _body_digest(body), source="stripe",
                         payment_ref=payment_ref, other_refs=(invoice,),
                         subscription_id=sub_id)
 
@@ -2103,7 +2118,7 @@ def _stripe_invoice(obj, currency, body):
         else event["occurred_at"]
     )
     return record_order(
-        event, hashlib.sha256(body).hexdigest(), source="stripe",
+        event, _body_digest(body), source="stripe",
         payment_ref=primary, other_refs=others, subscription_id=sub_id,
         require_subscription=True, window_at=window_at,
     )

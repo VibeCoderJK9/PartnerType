@@ -88,8 +88,9 @@ context in `api/postgres.py`; with no context, protected tables return nothing (
   commission rules; no other code writes affiliate money. Approving, rejecting, assigning and
   reversing are the administrator's clicks. The assistant and the gateway only read
   (`list_affiliate_orders` and `list_affiliate_links`).
-- Store only the order facts and a SHA-256 of the webhook body, keeping buyer data and webhook
-  bodies out of the database.
+- Store only the order facts and a keyed digest of the webhook body (HMAC-SHA256 under a key
+  derived from the session secret, so a guessed buyer e-mail cannot be tested against it), keeping
+  buyer data and webhook bodies out of the database.
 - Review reasons (migration 0026) are codes in `affiliate_conversions.flags`, written once by
   `record_order` inside the arrival transaction, with the per-click count taken under an advisory
   lock acquired last. `auto_approve` excludes them in its candidate statement and `_approve`

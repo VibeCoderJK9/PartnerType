@@ -1153,6 +1153,36 @@ def test_the_stripe_door_keeps_no_buyer_email_or_hash(
     _assert_nothing_kept(partner_user, probe, caplog, answers)
 
 
+def _stored_digest(order_id):
+    return next(row for row in conversions() if row["order_id"] == order_id)["body_sha256"]
+
+
+def test_the_stored_digest_of_a_body_with_a_buyer_hash_needs_the_instance_key(
+        secret, partner_user):
+    code = link_for(partner_user)["code"]
+    raw = json.dumps({**ORDER, "order_id": "D-1", "ref": code,
+                      "buyer_email_sha256": _sha(BUYER)}).encode()
+    assert post_webhook(secret, None, raw=raw).status_code == 200
+
+    stored = _stored_digest("D-1")
+    # A guessed e-mail rebuilds the same body, and its plain SHA-256 matches nothing.
+    assert stored != hashlib.sha256(raw).hexdigest()
+    assert stored == affiliate._body_digest(raw)
+
+
+def test_the_stored_digest_of_a_stripe_event_with_a_buyer_email_needs_the_instance_key(
+        stripe, partner_user):
+    code = link_for(partner_user)["code"]
+    checkout = _stripe_session(ref=code, session_id="cs_digest_1")
+    checkout["data"]["object"]["customer_email"] = BUYER
+    raw = json.dumps(checkout).encode()
+    assert _stripe_send(checkout).status_code == 200
+
+    stored = _stored_digest("cs_digest_1")
+    assert stored != hashlib.sha256(raw).hexdigest()
+    assert stored == affiliate._body_digest(raw)
+
+
 # ─── The administrators' bell and the audit log ──────────────────────────────
 
 REVIEW_LINK = "affiliate.html?status=review"
