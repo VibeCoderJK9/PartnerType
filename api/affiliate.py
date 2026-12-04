@@ -86,6 +86,10 @@ KEY_FAST_PURCHASE_SECONDS = "affiliate_fast_purchase_seconds"
 FAST_PURCHASE_MAX_SECONDS = 120
 KEY_FLAG_CLICK_ORDERS = "affiliate_flag_click_orders"
 KEY_CLICK_ORDERS_LIMIT = "affiliate_click_orders_limit"
+KEY_FLAG_REFUND_SHARE = "affiliate_flag_refund_share"
+KEY_REFUND_SHARE_PERCENT = "affiliate_refund_share_percent"
+KEY_REFUND_SHARE_WINDOW = "affiliate_refund_share_window"
+KEY_REFUND_SHARE_MIN_ORDERS = "affiliate_refund_share_min_orders"
 MAX_LINK_ROWS = 500
 # Calendar grace days beyond the configured renewal months so anniversary invoices
 # finalized a few hours late still qualify.
@@ -103,6 +107,10 @@ DEFAULTS = {
     KEY_FAST_PURCHASE_SECONDS: "10",
     KEY_FLAG_CLICK_ORDERS: "1",
     KEY_CLICK_ORDERS_LIMIT: "3",
+    KEY_FLAG_REFUND_SHARE: "1",
+    KEY_REFUND_SHARE_PERCENT: "30",
+    KEY_REFUND_SHARE_WINDOW: "20",
+    KEY_REFUND_SHARE_MIN_ORDERS: "5",
 }
 
 CONVERSION_STATUSES = (
@@ -261,6 +269,10 @@ _SETTING_FIELDS = {
                               _int_range(1, FAST_PURCHASE_MAX_SECONDS)),
     "flag_click_orders": (KEY_FLAG_CLICK_ORDERS, _parse_switch),
     "click_orders_limit": (KEY_CLICK_ORDERS_LIMIT, _int_range(2, 50)),
+    "flag_refund_share": (KEY_FLAG_REFUND_SHARE, _parse_switch),
+    "refund_share_percent": (KEY_REFUND_SHARE_PERCENT, _int_range(1, 100)),
+    "refund_share_window": (KEY_REFUND_SHARE_WINDOW, _int_range(5, 100)),
+    "refund_share_min_orders": (KEY_REFUND_SHARE_MIN_ORDERS, _int_range(1, 100)),
 }
 
 
@@ -307,6 +319,10 @@ def settings_view(user):
         "fast_purchase_seconds": int(values[KEY_FAST_PURCHASE_SECONDS]),
         "flag_click_orders": values[KEY_FLAG_CLICK_ORDERS] == "1",
         "click_orders_limit": int(values[KEY_CLICK_ORDERS_LIMIT]),
+        "flag_refund_share": values[KEY_FLAG_REFUND_SHARE] == "1",
+        "refund_share_percent": int(values[KEY_REFUND_SHARE_PERCENT]),
+        "refund_share_window": int(values[KEY_REFUND_SHARE_WINDOW]),
+        "refund_share_min_orders": int(values[KEY_REFUND_SHARE_MIN_ORDERS]),
         "currency": values["currency"],
         "webhook_url": f"{base}/api/affiliate/webhook",
         "stripe_webhook_url": f"{base}/api/affiliate/stripe",
@@ -1197,6 +1213,29 @@ def _first_payment_flags(conn, subscription_id):
     return list(row["flags"]) if row else []
 
 
+def _fully_refunded(row):
+    """Whether an order ended in a full refund: refunded or reversed, or
+    refunded in full after its approval. A partial refund, a rejection and a
+    pending or approved order do not count."""
+    status = row["status"]
+    if status in ("refunded", "reversed"):
+        return True
+    return (status == "refund_after_approval"
+            and money(row["refunded_amount"] or 0) >= money(row["amount"]))
+
+
+def _refund_share_hit(rows, percent, min_orders, window):
+    """Whether the share of fully refunded orders among the latest `window`
+    of `rows` (newest first) reaches `percent`, with at least `min_orders`
+    of them (never more than the window itself). Whole numbers only."""
+    judged = list(rows)[:window]
+    total = len(judged)
+    if total == 0 or total < min(min_orders, window):
+        return False
+    refunded = sum(1 for row in judged if _fully_refunded(row))
+    return refunded * 100 >= percent * total
+
+
 def _fraud_flags(conn, settings, event, partner_id, click_id, attribution):
     """The review reasons of an order that has just arrived, in `FLAG_CODES`
     order; an order with any reason waits for a person.
@@ -1212,6 +1251,10 @@ def _fraud_flags(conn, settings, event, partner_id, click_id, attribution):
     attribution) plus this one reach the configured limit. The caller holds
     the click lock while this counts.
 
+    Refund share: when the partner's latest orders (renewals left out, the
+    arriving order not yet among them) ended in a full refund often enough,
+    his new link or code order is flagged. Nothing about it is stored.
+
     Reads through the caller's open `conn` and never commits.
     """
     flags = []
@@ -1221,6 +1264,16 @@ def _fraud_flags(conn, settings, event, partner_id, click_id, attribution):
                 WHERE click_id = ? AND NOT is_renewal""", (click_id,)).fetchone()["n"]
         if prior + 1 >= int(settings[KEY_CLICK_ORDERS_LIMIT]):
             flags.append("click_orders")
+    if settings[KEY_FLAG_REFUND_SHARE] == "1" and partner_id:
+        recent = conn.execute(
+            """SELECT status, amount, refunded_amount FROM affiliate_conversions
+                WHERE partner_id = ? AND NOT is_renewal
+                ORDER BY id DESC LIMIT ?""",
+            (partner_id, int(settings[KEY_REFUND_SHARE_WINDOW]))).fetchall()
+        if _refund_share_hit(recent, int(settings[KEY_REFUND_SHARE_PERCENT]),
+                             int(settings[KEY_REFUND_SHARE_MIN_ORDERS]),
+                             int(settings[KEY_REFUND_SHARE_WINDOW])):
+            flags.append("refund_share")
     if settings[KEY_FLAG_FAST_PURCHASE] == "1" and attribution == "link" and click_id:
         row = conn.execute(
             """SELECT EXTRACT(EPOCH FROM (CAST(? AS timestamptz) - created_at)) AS seconds

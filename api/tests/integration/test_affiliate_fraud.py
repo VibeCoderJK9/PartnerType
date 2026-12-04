@@ -495,8 +495,8 @@ def test_a_switched_off_refund_share_flags_nothing_and_keeps_earlier_flags(
 def test_both_count_signals_can_flag_one_order(secret, partner_user):
     link = link_for(partner_user)
     _arrive(secret, link["code"], "BO", 5)
-    _refund(secret, "BO-1")
-    _refund(secret, "BO-2")
+    for number in (1, 2, 3):
+        _refund(secret, f"BO-{number}")
     click = click_for(link, partner_user)
     _report(secret, "BO-C1", click)
     _report(secret, "BO-C2", click)
