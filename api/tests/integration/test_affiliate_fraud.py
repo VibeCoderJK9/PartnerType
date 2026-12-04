@@ -1,6 +1,7 @@
 """Orders that wait for a person: review reasons on arrival and every approval path."""
 import contextvars
 import hashlib
+import logging
 import threading
 from datetime import datetime, timedelta, timezone
 
@@ -8,6 +9,11 @@ import pytest
 
 from api import affiliate
 from api.db import get_conn
+from api.postgres import Cursor
+from api.tests.integration.test_affiliate_stripe import (  # noqa: F401  (fixture `stripe`)
+    _invoice_basil as _stripe_invoice, _send as _stripe_send, _session as _stripe_session,
+    _subscription as _stripe_subscription, stripe,
+)
 from api.tests.integration.affiliate_helpers import (
     ORDER, click_for, conversions, coupon_for, enable, flag_order, link_for, login,
     post_webhook, set_affiliate_settings, set_fraud_settings,
@@ -1001,3 +1007,139 @@ def test_an_order_without_a_partner_has_nothing_to_compare(secret, partner_user)
     assert response.status_code == 200
     [row] = conversions()
     assert (row["status"], row["flags"]) == ("unattributed", [])
+
+
+# ─── The buyer e-mail leaves no trace ───────────────────────────────────────
+
+BUYER = "buyer@example.test"
+STORED_TABLES = (
+    "affiliate_conversions", "affiliate_subscriptions", "affiliate_clicks",
+    "affiliate_early_refunds", "audit_log", "notifications", "webhook_events",
+    "webhook_deliveries",
+)
+# Tables that never hold a login e-mail; the audit log may (sign-in entries).
+NO_LOGIN_EMAIL_TABLES = tuple(name for name in STORED_TABLES if name != "audit_log")
+
+
+def _texts(value):
+    """Every scalar inside a SQL parameter, as text."""
+    if isinstance(value, (list, tuple, set, frozenset)):
+        for item in value:
+            yield from _texts(item)
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _texts(item)
+    else:
+        yield str(value)
+
+
+def _forms(*addresses):
+    """The address and the hex SHA-256 of it, in every letter case."""
+    found = []
+    for address in addresses:
+        digest = _sha(address)
+        found += [address, address.upper(), digest, digest.upper()]
+    return found
+
+
+def _hashes_only(*addresses):
+    return [form for address in addresses for form in (_sha(address), _sha(address).upper())]
+
+
+def _dump(tables):
+    text = []
+    with get_conn() as conn:
+        for name in tables:
+            for row in conn.execute(f"SELECT * FROM {name}").fetchall():
+                text.append(" ".join(str(value) for value in dict(row).values()))
+    return "\n".join(text)
+
+
+@pytest.fixture
+def probe(mocker, caplog):
+    """Real audit and notifications, every log record, and every SQL parameter."""
+    mocker.stopall()
+    caplog.set_level(logging.DEBUG)
+    seen = []
+    original = Cursor.execute
+
+    def record(self, sql, params=()):
+        seen.extend(_texts(params))
+        return original(self, sql, params)
+
+    mocker.patch.object(Cursor, "execute", autospec=True, side_effect=record)
+    return seen
+
+
+def _subscribe_to_conversions():
+    with get_conn() as conn:
+        conn.execute(
+            """INSERT INTO webhook_endpoints
+                   (url, description, events, secret_ciphertext, secret_fingerprint, enabled)
+               VALUES ('https://hooks.example.test/in', '', ARRAY['affiliate.conversion_created'],
+                       'cipher', 'ptwh_1234567', TRUE)""")
+
+
+def _assert_nothing_kept(partner, probe, caplog, answers):
+    own = partner["email"]
+    everywhere = _forms(BUYER) + _hashes_only(own)
+    assert len(probe) > 0
+    dumped = _dump(STORED_TABLES)
+    plain_tables = _dump(NO_LOGIN_EMAIL_TABLES)
+    sql_text = "\n".join(probe)
+    answered = "\n".join(answers)
+    for forbidden in everywhere:
+        assert forbidden not in dumped, "stored"
+        assert forbidden not in sql_text, "sent to the database"
+        assert forbidden not in caplog.text, "logged"
+        assert forbidden not in answered, "answered"
+    for forbidden in (own, own.upper()):
+        assert forbidden not in plain_tables, "stored next to the orders"
+        assert forbidden not in answered, "answered"
+    with get_conn() as conn:
+        assert conn.execute("SELECT count(*) AS n FROM webhook_events").fetchone()["n"] > 0
+    assert any("self_referral" in (row["flags"] or []) for row in conversions())
+
+
+def test_the_generic_door_keeps_no_buyer_email_or_hash(
+        secret, partner_user, probe, caplog):
+    _subscribe_to_conversions()
+    code = link_for(partner_user)["code"]
+    answers = []
+    for order_id, sent in (("P-1", _sha(partner_user["email"])), ("P-2", _sha(BUYER))):
+        response = post_webhook(secret, {
+            **ORDER, "order_id": order_id, "ref": code, "buyer_email_sha256": sent})
+        assert response.status_code == 200
+        answers.append(response.get_data(as_text=True))
+    refused = post_webhook(secret, {
+        **ORDER, "order_id": "P-3", "ref": code, "buyer_email_sha256": BUYER})
+    assert refused.status_code == 400
+    answers.append(refused.get_data(as_text=True))
+
+    assert _flags_of("P-1") == ["self_referral"]
+    assert _flags_of("P-2") == []
+    assert all(row["order_id"] != "P-3" for row in conversions())
+    _assert_nothing_kept(partner_user, probe, caplog, answers)
+
+
+def test_the_stripe_door_keeps_no_buyer_email_or_hash(
+        stripe, partner_user, probe, caplog):
+    code = link_for(partner_user)["code"]
+    _subscribe_to_conversions()
+    answers = []
+
+    checkout = _stripe_session(ref=code, session_id="cs_priv_1")
+    checkout["data"]["object"]["customer_details"] = {"email": BUYER, "name": "Buyer Example"}
+    checkout["data"]["object"]["customer_email"] = partner_user["email"]
+    answers.append(_stripe_send(checkout).get_data(as_text=True))
+
+    _stripe_send(_stripe_subscription(
+        ref=code, session_id="cs_priv_t", sub_id="sub_priv", invoice_id="in_priv_0",
+        total=0, tax=0, paid="no_payment_required"))
+    invoice = _stripe_invoice(sub_id="sub_priv", invoice_id="in_priv_1")
+    invoice["data"]["object"]["customer_email"] = BUYER
+    answers.append(_stripe_send(invoice).get_data(as_text=True))
+
+    assert _flags_of("cs_priv_1") == ["self_referral"]
+    assert _flags_of("in_priv_1") == []
+    _assert_nothing_kept(partner_user, probe, caplog, answers)
