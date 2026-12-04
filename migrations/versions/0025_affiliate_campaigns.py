@@ -5,10 +5,12 @@ each with an optional landing path on the configured shop origin. Every existing
 link stays live with name = NULL, so old clicks, orders and subscriptions stay
 attached to the default link with no data rewrite.
 
-A partner may switch off his own live link, and never revive a switched-off link
-or change its code, name or landing path: the UPDATE policy allows only live-to-
-revoked transitions on his own rows, and a BEFORE UPDATE trigger guards every
-other column for non-staff callers.
+A partner may switch off his own live named link, and never revoke his default
+link, revive a switched-off link, or change its code, name or landing path: the
+UPDATE policy allows only live-to-revoked transitions on his own named rows, and
+a BEFORE UPDATE trigger guards every other column for non-admin callers. Managers
+keep read-only SELECT access while only the administrator and the instance write
+or delete referral links.
 
 Nothing about visitors is stored here.
 """
@@ -20,8 +22,11 @@ down_revision = '0024_webhooks'
 branch_labels = None
 depends_on = None
 
+ADMIN_WRITES = "app_role() IN ('system','admin')"
 WRITES_ALL = "app_role() IN ('system','admin','manager')"
 PARTNER = "app_role() = 'partner'"
+ADMIN_OR_OWN = f"{ADMIN_WRITES} OR ({PARTNER} AND partner_id = app_user_id())"
+OWN_LEGACY = f"{WRITES_ALL} OR ({PARTNER} AND partner_id = app_user_id())"
 
 
 def upgrade():
@@ -54,18 +59,30 @@ def upgrade():
         CREATE INDEX affiliate_conversions_link_idx
             ON affiliate_conversions (link_id) WHERE link_id IS NOT NULL
     """)
+    connection.exec_driver_sql('DROP POLICY affiliate_links_insert ON affiliate_links')
+    connection.exec_driver_sql(
+        f'CREATE POLICY affiliate_links_insert ON affiliate_links FOR INSERT '
+        f'WITH CHECK ({ADMIN_OR_OWN})'
+    )
     connection.exec_driver_sql('DROP POLICY affiliate_links_update ON affiliate_links')
     connection.exec_driver_sql(
         f'CREATE POLICY affiliate_links_update ON affiliate_links FOR UPDATE '
-        f'USING ({WRITES_ALL} OR ({PARTNER} AND partner_id = app_user_id() AND revoked_at IS NULL)) '
-        f'WITH CHECK ({WRITES_ALL} OR ({PARTNER} AND partner_id = app_user_id() AND revoked_at IS NOT NULL))'
+        f'USING ({ADMIN_WRITES} OR ({PARTNER} AND partner_id = app_user_id() '
+        f'AND revoked_at IS NULL AND name IS NOT NULL)) '
+        f'WITH CHECK ({ADMIN_WRITES} OR ({PARTNER} AND partner_id = app_user_id() '
+        f'AND revoked_at IS NOT NULL AND name IS NOT NULL))'
+    )
+    connection.exec_driver_sql('DROP POLICY affiliate_links_delete ON affiliate_links')
+    connection.exec_driver_sql(
+        f'CREATE POLICY affiliate_links_delete ON affiliate_links FOR DELETE '
+        f'USING ({ADMIN_WRITES})'
     )
     connection.exec_driver_sql("""
         CREATE FUNCTION affiliate_links_guard_columns() RETURNS trigger
         LANGUAGE plpgsql AS $$
         BEGIN
-            -- Like the policies, staff and the migration/operator superuser are exempt.
-            IF app_role() NOT IN ('system','admin','manager')
+            -- Only the instance, the administrator and the migration/operator superuser are exempt.
+            IF app_role() NOT IN ('system','admin')
                AND NOT (SELECT rolsuper OR rolbypassrls FROM pg_roles
                         WHERE rolname = current_user) AND (
                    NEW.id IS DISTINCT FROM OLD.id
@@ -102,10 +119,20 @@ def downgrade():
     connection.exec_driver_sql(
         'DROP TRIGGER IF EXISTS affiliate_links_guard_columns ON affiliate_links')
     connection.exec_driver_sql('DROP FUNCTION IF EXISTS affiliate_links_guard_columns()')
+    connection.exec_driver_sql('DROP POLICY IF EXISTS affiliate_links_insert ON affiliate_links')
+    connection.exec_driver_sql(
+        f'CREATE POLICY affiliate_links_insert ON affiliate_links FOR INSERT '
+        f'WITH CHECK ({OWN_LEGACY})'
+    )
     connection.exec_driver_sql('DROP POLICY IF EXISTS affiliate_links_update ON affiliate_links')
     connection.exec_driver_sql(
         f'CREATE POLICY affiliate_links_update ON affiliate_links FOR UPDATE '
         f'USING ({WRITES_ALL}) WITH CHECK ({WRITES_ALL})'
+    )
+    connection.exec_driver_sql('DROP POLICY IF EXISTS affiliate_links_delete ON affiliate_links')
+    connection.exec_driver_sql(
+        f'CREATE POLICY affiliate_links_delete ON affiliate_links FOR DELETE '
+        f'USING ({WRITES_ALL})'
     )
     connection.exec_driver_sql('DROP INDEX IF EXISTS affiliate_conversions_link_idx')
     connection.exec_driver_sql('DROP INDEX IF EXISTS affiliate_clicks_link_idx')
