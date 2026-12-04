@@ -411,17 +411,19 @@
     notice(null);
     card.hidden = false;
     host.textContent = '';
+    const hasAnyLink = Array.isArray(summary.links) && summary.links.length > 0;
     if (!summary.link) {
-      host.appendChild(el('p', 'text-sm text-secondary', App.t('aff_no_link_yet')));
+      host.appendChild(el('p', 'text-sm text-secondary',
+        App.t(hasAnyLink ? 'aff_main_link_hint' : 'aff_no_link_yet')));
       const create = el('button', 'btn btn-primary btn-sm', App.t('aff_create_link'));
       create.type = 'button';
       create.id = 'affiliate-create-link';
       create.addEventListener('click', () => createLink(create));
       host.appendChild(create);
-      // Sales that discount codes brought show even without a link.
-      if ((summary.purchases || 0) > 0
+      // Overall results show whenever the partner has named links, clicks or orders.
+      if (hasAnyLink || (summary.clicks || 0) > 0 || (summary.purchases || 0) > 0
         || (Array.isArray(summary.orders) && summary.orders.length > 0)) {
-        results(host, false);
+        results(host, hasAnyLink || (summary.clicks || 0) > 0);
       }
       return;
     }

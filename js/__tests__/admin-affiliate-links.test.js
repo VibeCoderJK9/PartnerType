@@ -279,14 +279,48 @@ describe("affiliate partner links", () => {
       expect(showToast).not.toHaveBeenCalled();
     });
 
-    it("reports a refused switch-off with the server message", async () => {
+    it("reports a refused switch-off with the server message and keeps unsaved create-form inputs", async () => {
       const named = link({ id: 11, name: "Fair 2027", is_default: false });
       const host = await mount([named]);
+      fill(host, { partner: "6", name: "Draft campaign", page: "/draft" });
       ApiClient.post.mockRejectedValue(new Error("Ten link jest już wyłączony."));
       host.querySelector("#aff-link-revoke-11").click();
       await flush();
       expect(showToast).toHaveBeenCalledWith("error", pl.aff_action_failed,
         "Ten link jest już wyłączony.");
+      expect(host.querySelector("#aff-link-partner").value).toBe("6");
+      expect(host.querySelector("#aff-link-name").value).toBe("Draft campaign");
+      expect(host.querySelector("#aff-link-page").value).toBe("/draft");
+    });
+
+    it("clamps back to page 1 after switching off the sole live link on page 2", async () => {
+      const page1Item = link({ id: 10, name: "First", is_default: false, status: "live" });
+      const page2Item = link({ id: 51, name: "Last Live", is_default: false, status: "live" });
+      const host = await mount([page1Item], "admin", { page: 1, per_page: 50, total: 51 });
+
+      // Filter by live status and advance to page 2.
+      ApiClient.get.mockReset()
+        .mockResolvedValueOnce({ items: [page1Item], page: 1, per_page: 50, total: 51 })
+        .mockResolvedValueOnce({ items: [page2Item], page: 2, per_page: 50, total: 51 });
+      const statusFilter = host.querySelector("#aff-links-filter-status");
+      statusFilter.value = "live";
+      statusFilter.dispatchEvent(new Event("change"));
+      await flush();
+      host.querySelector("#aff-links-next").click();
+      await flush();
+      expect(host.querySelector("tr[data-id='51']")).not.toBeNull();
+
+      // Revoking item 51 makes page 2 empty while 50 live items remain on page 1.
+      ApiClient.get.mockReset()
+        .mockResolvedValueOnce({ items: [], page: 2, per_page: 50, total: 50 })
+        .mockResolvedValueOnce({ items: [page1Item], page: 1, per_page: 50, total: 50 });
+      host.querySelector("#aff-link-revoke-51").click();
+      await flush();
+
+      expect(ApiClient.get).toHaveBeenNthCalledWith(1, "/api/affiliate/links?status=live&page=2");
+      expect(ApiClient.get).toHaveBeenNthCalledWith(2, "/api/affiliate/links?status=live&page=1");
+      expect(host.querySelector("tr[data-id='10']")).not.toBeNull();
+      expect(host.textContent).not.toContain(pl.aff_links_empty);
     });
 
     it("omits switch-off on the default link and on switched-off rows", async () => {
@@ -456,5 +490,36 @@ describe("affiliate partner links", () => {
     expect(host.querySelector("img")).toBeNull();
     expect(host.querySelector("script")).toBeNull();
     expect(host.querySelector("b")).toBeNull();
+  });
+
+  it("formats link commissions using the instance currency from the response", async () => {
+    const formatEur = (amount) => new Intl.NumberFormat("pl-PL", {
+      style: "currency", currency: "EUR",
+    }).format(Number(amount));
+    const host = await mount([
+      link({
+        id: 21, name: "Euro Fair", is_default: false,
+        pending_commission: "12.50", approved_commission: "45.00",
+      }),
+    ], "admin", { currency: "EUR" });
+    const cells = [...host.querySelector("tr[data-id='21']").querySelectorAll("td")]
+      .map((td) => td.textContent);
+    expect(cells[7]).toBe(formatEur("12.50"));
+    expect(cells[8]).toBe(formatEur("45.00"));
+  });
+
+  it("marks live links of inactive partners with a paused note and omits it on revoked or active rows", async () => {
+    const host = await mount([
+      link({ id: 31, partner_name: "Paused Partner", partner_active: false, status: "live" }),
+      link({ id: 32, partner_name: "Revoked Partner", partner_active: false, status: "revoked" }),
+      link({ id: 33, partner_name: "Active Partner", partner_active: true, status: "live" }),
+    ]);
+    const pausedCell = host.querySelector("tr[data-id='31'] td").textContent;
+    const revokedCell = host.querySelector("tr[data-id='32'] td").textContent;
+    const activeCell = host.querySelector("tr[data-id='33'] td").textContent;
+    expect(pausedCell).toContain("Paused Partner");
+    expect(pausedCell).toContain(pl.aff_link_partner_inactive);
+    expect(revokedCell).toBe("Revoked Partner");
+    expect(activeCell).toBe("Active Partner");
   });
 });

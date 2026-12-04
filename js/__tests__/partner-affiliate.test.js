@@ -694,5 +694,25 @@ describe("my links", () => {
     expect(linksCard().textContent).toContain(hostileName);
     expect(linksCard().textContent).toContain(hostilePath);
   });
+
+  it("shows main-link copy and total clicks in the top card when named links exist before the default link", async () => {
+    const card = await mount({
+      ...SUMMARY,
+      link: null,
+      links: [{ ...LINK_NEWSLETTER, clicks: 7, purchases: 0 }],
+      clicks: 7,
+      purchases: 0,
+      pending_commission: "0.00",
+      approved_commission: "0.00",
+      orders: [],
+      max_links: 10,
+      link_slots_left: 9,
+    });
+    expect(card.textContent).toContain(pl.aff_main_link_hint);
+    expect(card.textContent).not.toContain(pl.aff_no_link_yet);
+    expect(document.getElementById("affiliate-create-link")).not.toBeNull();
+    expect(document.getElementById("affiliate-clicks").textContent).toBe("7");
+    expect(document.getElementById("affiliate-purchases").textContent).toBe("0");
+  });
 });
 

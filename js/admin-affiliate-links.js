@@ -91,13 +91,22 @@
 
   async function refresh() {
     const seq = ++refreshSeq;
-    const query = new URLSearchParams();
-    if (partnerFilter) query.set('partner_id', partnerFilter);
-    if (statusFilter) query.set('status', statusFilter);
-    query.set('page', String(page));
+    const fetchPage = async () => {
+      const query = new URLSearchParams();
+      if (partnerFilter) query.set('partner_id', partnerFilter);
+      if (statusFilter) query.set('status', statusFilter);
+      query.set('page', String(page));
+      return ApiClient.get(`${LINKS_URL}?${query}`);
+    };
     try {
-      const body = await ApiClient.get(`${LINKS_URL}?${query}`);
+      let body = await fetchPage();
       if (seq !== refreshSeq) return false;
+      if (body && Array.isArray(body.items) && body.items.length === 0
+        && page > 1 && (body.total || 0) > 0) {
+        page = Math.max(1, Math.ceil(body.total / (body.per_page || 50)));
+        body = await fetchPage();
+        if (seq !== refreshSeq) return false;
+      }
       data = body && Array.isArray(body.items) ? body : null;
     } catch {
       if (seq !== refreshSeq) return false;
@@ -136,7 +145,7 @@
     if (!window.confirm(App.t('aff_link_revoke_q', { name: linkLabel(item) }))) return;
     if (busy) return;
     busy = true;
-    let shouldRender = true;
+    let shouldRender = false;
     try {
       await ApiClient.post(`${LINKS_URL}/${Number(item.id)}/revoke`, {});
       showToast('success', App.t('aff_link_revoked'), '');
@@ -221,6 +230,17 @@
     return anchor;
   }
 
+  function partnerCell(item) {
+    const name = item.partner_name || App.t('aff_no_partner');
+    if (item.status !== 'live' || item.partner_active !== false) return name;
+    const wrap = el('div');
+    wrap.append(
+      el('div', '', name),
+      el('div', 'text-xs text-tertiary', App.t('aff_link_partner_inactive')),
+    );
+    return wrap;
+  }
+
   function actions(item, admin) {
     const cell = el('div');
     cell.style.cssText = 'display:flex;gap:6px;align-items:center;flex-wrap:wrap';
@@ -261,7 +281,7 @@
       const badge = el('span', live ? 'badge badge-success' : 'badge badge-neutral',
         App.t(live ? 'aff_link_live' : 'aff_link_off'));
       const cells = [
-        item.partner_name || App.t('aff_no_partner'),
+        partnerCell(item),
         linkLabel(item),
         item.url || '—',
         item.landing_path || '—',
