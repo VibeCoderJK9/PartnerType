@@ -554,6 +554,46 @@ def test_downgrade_keeps_one_live_link_per_partner(partner_user, partner_user_br
     assert {"name", "landing_path", "created_by"} <= columns
 
 
+def test_downgrade_drops_review_reasons_and_upgrade_restores_them():
+    from alembic import command
+    from alembic.config import Config as AlembicConfig
+    from api.postgres import close_pools
+
+    with get_conn() as conn:
+        conversion_id = conn.execute(
+            """INSERT INTO affiliate_conversions
+                      (order_id, source, status, amount, currency, occurred_at, body_sha256, flags)
+               VALUES ('FLAGGED-1', 'webhook', 'pending', 10, 'PLN', now(), ?,
+                       ARRAY['fast_purchase'])
+               RETURNING id""", ("0" * 64,)).fetchone()["id"]
+    close_pools()
+
+    def flag_columns():
+        with connect(os.environ["MIGRATION_DATABASE_URL"]) as conn:
+            return conn.execute(
+                "SELECT count(*) FROM information_schema.columns "
+                "WHERE table_name = 'affiliate_conversions' AND column_name = 'flags'"
+            ).fetchone()[0]
+
+    config = AlembicConfig("alembic.ini")
+    command.downgrade(config, "0025_affiliate_campaigns")
+    assert flag_columns() == 0
+    with connect(os.environ["MIGRATION_DATABASE_URL"]) as conn:
+        assert conn.execute("SELECT count(*) FROM affiliate_conversions WHERE id = %s",
+                            (conversion_id,)).fetchone()[0] == 1
+
+    command.upgrade(config, "head")
+    assert flag_columns() == 1
+    with connect(os.environ["MIGRATION_DATABASE_URL"]) as conn:
+        flags = conn.execute("SELECT flags FROM affiliate_conversions WHERE id = %s",
+                             (conversion_id,)).fetchone()[0]
+        indexes = {row[0] for row in conn.execute(
+            "SELECT indexname FROM pg_indexes WHERE tablename = 'affiliate_conversions'"
+        ).fetchall()}
+    assert flags == []
+    assert {"affiliate_conversions_review_idx", "affiliate_conversions_click_idx"} <= indexes
+
+
 @pytest.mark.parametrize("role", ["partner", "observer"])
 def test_write_only_tables_accept_appends_they_cannot_read(two_partners, admin_user, mocker, role):
     """A partner's lead notifies the producer and every action is audited,
