@@ -110,7 +110,9 @@ same role matrix. All of them carry `readOnlyHint: true`.
 | `list_affiliate_links` | `GET /affiliate/links` | partners' named referral links with clicks, purchases and renewals per link (commission only with the "Commissions" group) | ✓ | — | ✓ (own only) |
 
 Affiliate link names and landing paths are returned inside `untrusted_data` alongside
-`security_note`, and each partner sees only their own links.
+`security_note`, and each partner sees only their own links. `list_affiliate_orders` returns the
+same order fields for every role, and review reasons stay in **Affiliate › Sales from referrals**
+for administrators and managers.
 
 Someone else's lead looks exactly like a lead that does not exist (404 / "not found"), and a tool
 the role may not use gives the same error as an unknown tool. The gateway never shows partner

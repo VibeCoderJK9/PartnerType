@@ -90,6 +90,12 @@ context in `api/postgres.py`; with no context, protected tables return nothing (
   (`list_affiliate_orders` and `list_affiliate_links`).
 - Store only the order facts and a SHA-256 of the webhook body, keeping buyer data and webhook
   bodies out of the database.
+- Review reasons (migration 0026) are codes in `affiliate_conversions.flags`, written once by
+  `record_order` inside the arrival transaction, with the per-click count taken under an advisory
+  lock acquired last. `auto_approve` excludes them in its candidate statement and `_approve`
+  approves them only one confirmed id at a time. Partner, gateway, GDPR and outgoing-webhook reads
+  keep explicit column lists that leave the codes out. The buyer e-mail is compared in memory with
+  `hmac.compare_digest` and stored nowhere.
 - Discount codes live in `affiliate_coupons` (forced row-level security, writes by the administrator
   only, no delete so a code text stays reserved). Both shop doors resolve the partner through one
   resolver in `api/affiliate.py`, where a live discount code wins over the link.

@@ -5,12 +5,24 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-Partner named links, discount codes and outgoing webhooks. Database migrations
-`0023_affiliate_coupons`, `0024_webhooks` and `0025_affiliate_campaigns` are applied automatically
-on start; webhooks start once an administrator adds and switches on an address.
+Partner named links, discount codes, outgoing webhooks and affiliate orders to review. Database
+migrations `0023_affiliate_coupons`, `0024_webhooks`, `0025_affiliate_campaigns` and
+`0026_affiliate_fraud_flags` are applied automatically on start; webhooks start once an administrator adds and switches on an address.
 
 ### Added
 
+- Affiliate orders to review: an order can arrive with a review reason and wait for a person. Four
+  reasons exist: the buyer's e-mail matches the partner's own e-mail (the shop sends the new
+  `buyer_email_sha256` field, or PartnerType reads Stripe's e-mail fields; the e-mail is compared in
+  memory and kept nowhere), the third and later order from one click, a high share of fully
+  refunded recent orders of the partner, and a payment within seconds of the click. Every
+  administrator gets a bell notice and the audit log records `affiliate.flag`. An order to review
+  is approved one at a time after a confirmation that names the reasons; bulk approval leaves it
+  pending, automatic approval waits for a person, and renewals wait behind a first payment to
+  review. Administrators and managers read the reasons in **Affiliate › Sales from referrals** and
+  open the **To review** filter; partners see the order as waiting for approval. Switches and
+  thresholds sit in **Affiliate › Settings** and all four signals are on by default. See
+  `docs/AFFILIATE.md`.
 - Affiliate named links: partners create and switch off their own named referral links under
   **Affiliate › My links**, and administrators create links for any active partner and switch named
   links off in **Affiliate › Partner links** (also while the programme is off), while managers read

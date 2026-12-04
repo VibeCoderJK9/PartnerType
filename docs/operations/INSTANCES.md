@@ -157,6 +157,10 @@ does not bring the files back, only restoring that backup does.
 Rolling the database back past migration `0024_webhooks` drops the webhook addresses, their
 secrets and the delivery history. Take a backup first; only restoring that backup brings them back.
 
+Rolling the database back past migration `0026_affiliate_fraud_flags` drops the review reasons of
+affiliate orders; every order keeps its status. Upgrading again starts existing orders without
+reasons, so check the pending list by hand before switching auto-approval back on.
+
 Deleting data is separate and requires repeating the identifier:
 
 ```sh
