@@ -111,10 +111,12 @@ def _iso(moment):
 
 
 @pytest.mark.parametrize("seconds, expected", [
+    (0, ["fast_purchase"]),
     (9, ["fast_purchase"]),
     (10, []),
     (11, []),
-    (-5, ["fast_purchase"]),
+    (-1, []),
+    (-5, []),
 ])
 def test_fast_purchase_is_judged_by_the_seconds_between_click_and_payment(
         secret, partner_user, seconds, expected):
@@ -122,6 +124,17 @@ def test_fast_purchase_is_judged_by_the_seconds_between_click_and_payment(
     click = click_for(link_for(partner_user), partner_user, created_at=clicked_at)
     _report(secret, "ORDER-1", click, occurred_at=_iso(clicked_at + timedelta(seconds=seconds)))
     assert _flags_of("ORDER-1") == expected
+
+
+def test_a_date_only_payment_time_before_the_click_is_not_a_fast_purchase(
+        secret, partner_user):
+    # A bare date reads as midnight, hours before a click later that day.
+    day = (datetime.now(timezone.utc) - timedelta(days=1)).date()
+    clicked_at = datetime(day.year, day.month, day.day, 6, tzinfo=timezone.utc)
+    click = click_for(link_for(partner_user), partner_user, created_at=clicked_at)
+    result = _report(secret, "DAY-1", click, occurred_at=day.isoformat())
+    assert result["status"] == "pending"
+    assert _flags_of("DAY-1") == []
 
 
 def test_a_discount_code_order_is_not_checked_for_a_fast_purchase(secret, partner_user):

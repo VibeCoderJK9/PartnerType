@@ -401,7 +401,7 @@ the settings below, and each one is a stable code.
 | `self_referral` | Buyer's e-mail matches the partner's e-mail | The buyer e-mail hash of a link or discount-code order equals the hash of the partner's full login e-mail. The shop sends `buyer_email_sha256`; for Stripe, PartnerType hashes the e-mail fields it reads in memory. | `flag_self_referral` (on) |
 | `click_orders` | Several orders from one click | A link order that is the third or later one-time or first-payment order from one click id (orders of any status count). | `flag_click_orders` (on), `click_orders_limit` (3, range 2 to 50) |
 | `refund_share` | Many of this partner's recent orders were refunded | Among the partner's last N orders (first payments and one-time orders; N is `refund_share_window`), the share of fully refunded orders reaches the percentage, and at least the minimum number of orders exists. Fully refunded means status Refunded or Commission reversed, or an approved order refunded in full. | `flag_refund_share` (on), `refund_share_percent` (30, range 1 to 100), `refund_share_window` (20, range 5 to 100), `refund_share_min_orders` (5, range 1 to 100) |
-| `fast_purchase` | Paid within seconds of the click | A link order with a click id is paid fewer than the configured seconds after the click, or before it. | `flag_fast_purchase` (on), `fast_purchase_seconds` (10, range 1 to 120) |
+| `fast_purchase` | Paid within seconds of the click | A link order with a click id is paid at the moment of the click or fewer than the configured seconds after it. A payment time earlier than the click gives no signal. | `flag_fast_purchase` (on), `fast_purchase_seconds` (10, range 1 to 120) |
 
 All four switches are on by default. Set them in **Affiliate › Settings** under **Orders to
 review**; the administrator changes them, and a change applies to orders that arrive afterwards.
@@ -410,8 +410,9 @@ reasons.
 
 **Payment time.** The generic webhook uses `occurred_at` (or the arrival time when it is left
 out). A Stripe Checkout order uses the `created` time of the event, and a Stripe invoice uses its
-paid time. Keep `occurred_at` accurate, because the `fast_purchase` check compares it with the
-time of the click.
+paid time. Keep `occurred_at` accurate to the second, because the `fast_purchase` check compares
+it with the time of the click; a time earlier than the click (for example a bare date, which reads
+as midnight) gives that check no signal.
 
 **Renewals.** A renewal takes the reasons of the first payment of its subscription. While that
 first payment is pending with reasons, the renewal waits behind it and shows that it waits for the

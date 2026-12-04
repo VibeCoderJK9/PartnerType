@@ -1309,11 +1309,13 @@ def _fraud_flags(conn, settings, event, partner_id, click_id, attribution):
     """The review reasons of an order that has just arrived, in `FLAG_CODES`
     order; an order with any reason waits for a person.
 
-    Fast purchase: a link order with a click id whose payment time lies less
-    than the configured number of seconds after its click (or before it) is
-    flagged. The payment time is the event's `paid_at` when it has one, else
-    its `occurred_at`. Renewals, discount-code orders and orders without a
-    click row are never flagged for this reason.
+    Fast purchase: a link order with a click id whose payment time lies at or
+    after its click and less than the configured number of seconds after it
+    is flagged. A payment time before the click (a coarse `occurred_at` such
+    as a bare date, or a shop clock running behind) gives no signal. The
+    payment time is the event's `paid_at` when it has one, else its
+    `occurred_at`. Renewals, discount-code orders and orders without a click
+    row are never flagged for this reason.
 
     Several orders from one click: a link order is flagged when the orders
     already stored for its click (renewals excluded, any status or
@@ -1362,7 +1364,7 @@ def _fraud_flags(conn, settings, event, partner_id, click_id, attribution):
             """SELECT EXTRACT(EPOCH FROM (CAST(? AS timestamptz) - created_at)) AS seconds
                  FROM affiliate_clicks WHERE click_id = ?""",
             (event.get("paid_at") or event["occurred_at"], click_id)).fetchone()
-        if row is not None and row["seconds"] < int(settings[KEY_FAST_PURCHASE_SECONDS]):
+        if row is not None and 0 <= row["seconds"] < int(settings[KEY_FAST_PURCHASE_SECONDS]):
             flags.append("fast_purchase")
     return [code for code in FLAG_CODES if code in flags]
 
