@@ -439,13 +439,16 @@ your own systems as signed events; see [docs/WEBHOOKS.md](WEBHOOKS.md).
 Only the order id, optional subscription id, net amount, currency, order time, the partner code or
 click id, whether a link or a discount code brought the order, the discount code it matched, the
 code text the shop sent and the partner of a link that a code overrode, and a SHA-256 of the
-webhook body. No buyer e-mail, name or IP address, and no webhook
-body. A subscription record stores only the source, subscription id, partner/link/click reference
-and start time. A discount code stores its text, partner, optional Stripe promotion code id, and
-who created and revoked it and when. A click stores a random click id, the link and the time: no IP address, browser or
-referrer. Rate limits use a keyed hash of the visitor's address (for IPv6, of its /64 network,
-which one host usually holds whole) that is discarded within two days. Clicks are deleted after
-400 days.
+webhook body. No buyer e-mail, name or IP address, and no webhook body. A subscription record
+stores only the source, subscription id, partner/link/click reference and start time. A referral
+link stores its code, partner, name, page in the shop, who created it and when it was created or
+switched off; link names and pages in the shop are included in a partner's data export and erased
+when the partner is erased. A discount code stores its text, partner, optional Stripe promotion
+code id, and who created and revoked it and when. A click stores a random click id, the link and
+the time: no IP address, browser or referrer. The browser's `User-Agent` header is read in memory
+for one decision (bot or visitor) and kept nowhere. Rate limits use a keyed hash of the visitor's
+address (for IPv6, of its /64 network, which one host usually holds whole) that is discarded within
+two days. Clicks are deleted after 400 days.
 A refund that arrives before its order keeps only the order id (or Stripe payment) and the amounts.
 
 ## Limits and safety
@@ -455,15 +458,20 @@ A refund that arrives before its order keeps only the order id (or Stripe paymen
   requests with a missing or wrong signature are limited per sender, so neither they nor someone
   else's traffic from the same address (Shopify, Zapier and Make deliver many shops' webhooks from
   shared addresses) can use up the limit your signed deliveries rely on.
-- Click limits never turn a buyer away: many real buyers share one address (mobile carriers,
-  offices, public Wi-Fi). A visitor who clicks too often, or any visitor while the whole instance
-  is too busy to count clicks, still reaches the shop with the partner code; only the click goes
-  uncounted.
-- `/r/<code>` redirects only to the configured shop address; the code is its only input. A link of
-  an inactive partner, a revoked link, or a programme that is off answers 404.
+- Click limits keep every buyer moving to the shop: many real buyers share one address (mobile
+  carriers, offices, public Wi-Fi). A visitor who clicks too often, or any visitor while the whole
+  instance is too busy to count clicks, still reaches the shop with the partner code; only the
+  click goes uncounted.
+- `/r/<code>` redirects only to the configured shop origin: the code selects the link, the stored
+  page in the shop selects where on the shop the visitor lands, and every redirect target is
+  checked against the shop's own scheme, host and port. Bots and link previews (`HEAD` requests, an
+  empty `User-Agent`, known crawlers and preview fetchers) reach the shop like every other visitor
+  and leave no click (and spend no click rate-limit budget). A link of an inactive partner, a
+  switched-off link, or a programme that is off answers `404`.
 - The signing secrets are stored encrypted with a key derived from the instance session secret.
   Rotating the session secret makes them unreadable: create a new signing secret afterwards.
-- The AI assistant and the MCP gateway can only read orders; approving is always a person's click.
+- The AI assistant and the MCP gateway can only read orders and links; approving is always a
+  person's click.
 
 Out of scope in this version: shop plugins, more than one currency, and fraud detection beyond the
 limits above.
