@@ -1165,6 +1165,30 @@ def _subscription_first_payment_invalid(conn, sub_id):
     ).fetchone() is not None
 
 
+def _held_by_first_payment_cond(alias):
+    """SQL condition: a renewal whose subscription's first payment is pending
+    and carries review reasons. The renewal waits behind it, evaluated live
+    from the first payment and never stored on the renewal. `alias` is the
+    name or alias of the outer conversions table."""
+    return (f"({alias}.is_renewal AND {alias}.subscription_id IS NOT NULL"
+            " AND EXISTS (SELECT 1 FROM affiliate_conversions h"
+            f" WHERE h.subscription_id = {alias}.subscription_id"
+            " AND NOT h.is_renewal AND h.status = 'pending'"
+            " AND cardinality(h.flags) > 0))")
+
+
+def _first_payment_flags(conn, subscription_id):
+    """The review reasons of the subscription's pending first payment, or an
+    empty list when that payment is decided or has none."""
+    row = conn.execute(
+        """SELECT flags FROM affiliate_conversions
+            WHERE subscription_id = ? AND NOT is_renewal AND status = 'pending'
+              AND cardinality(flags) > 0
+            ORDER BY id LIMIT 1""",
+        (subscription_id,)).fetchone()
+    return list(row["flags"]) if row else []
+
+
 def _fraud_flags(conn, settings, event, partner_id, click_id, attribution):
     """The review reasons of an order that has just arrived, in `FLAG_CODES`
     order; an order with any reason waits for a person.
@@ -2071,8 +2095,12 @@ def _approve(conn, ids, actor_id, automatic=False, confirm_flagged=False):
                             "status": row["status"]})
             continue
         reasons = list(row["flags"] or [])
-        if reasons and not (confirm_flagged is True and len(ids) == 1):
-            results.append({"id": conversion_id, "result": "flagged",
+        if row["is_renewal"] and row["subscription_id"] is not None:
+            held = _first_payment_flags(conn, row["subscription_id"])
+            reasons = [code for code in FLAG_CODES if code in reasons or code in held]
+        if reasons and (automatic or not (confirm_flagged is True and len(ids) == 1)):
+            results.append({"id": conversion_id,
+                            "result": "skipped" if automatic else "flagged",
                             "status": row["status"]})
             continue
         value = money(row["amount"]) - money(row["refunded_amount"] or 0)
@@ -2157,8 +2185,8 @@ def auto_approve():
     (or paid late, as with bank debits) still gets the whole window. Orders
     with any refund or any review reason wait for a person, and so do Stripe
     subscription orders and renewals (whose refunds newer Stripe API versions
-    do not expose reliably on webhooks) and renewals when recurring commission
-    is switched off. Returns how many were approved."""
+    do not expose reliably on webhooks), renewals whose first payment waits
+    for review, and renewals when recurring commission is switched off. Returns how many were approved."""
     settings = current_settings()
     if settings[KEY_ENABLED] != "1" or settings[KEY_AUTO_APPROVE] != "1":
         return 0
@@ -2187,6 +2215,7 @@ def auto_approve():
                                        WHERE init.subscription_id = affiliate_conversions.subscription_id
                                          AND NOT init.is_renewal
                                          AND {_INVALID_INITIAL_COND}))
+                  AND NOT {_held_by_first_payment_cond("affiliate_conversions")}
                   AND GREATEST(occurred_at, received_at) <= now() - make_interval(days => ?)
                 ORDER BY id LIMIT 1000
                 FOR UPDATE SKIP LOCKED""",
