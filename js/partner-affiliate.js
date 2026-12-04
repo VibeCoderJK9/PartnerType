@@ -4,9 +4,9 @@
    brought: clicks, purchases, pending and approved commission.
    While the producer has the programme switched off, or the summary
    cannot be read, the card stays hidden and a notice says why. A links
-   panel lists every referral link with per-link results and a form to
-   create new ones. Another panel lists the partner's live discount
-   codes, each with a copy button.
+   panel lists every referral link with per-link results, QR downloads,
+   one-way switch-off and a form to create new ones. Another panel lists
+   the partner's live discount codes, each with a copy button.
    ============================================================ */
 
 (function initPartnerAffiliate(global) {
@@ -160,6 +160,35 @@
     return input;
   }
 
+  function qrAnchor(item, fmt, textKey) {
+    const id = Number(item.id);
+    const anchor = el('a', 'btn btn-secondary btn-sm', App.t(textKey));
+    anchor.id = `affiliate-link-qr-${fmt}-${id}`;
+    anchor.href = `/api/affiliate/links/${id}/qr?format=${fmt}`;
+    anchor.setAttribute('download', `partnertype-link-${item.code}.${fmt}`);
+    return anchor;
+  }
+
+  async function revokeLink(item, trigger) {
+    const label = item.is_default ? App.t('aff_default_link_name') : (item.name || '');
+    if (!window.confirm(App.t('aff_link_revoke_q', { name: label }))) return;
+    if (trigger.disabled) return;
+    trigger.disabled = true;
+    try {
+      await ApiClient.post(`${LINKS_URL}/${Number(item.id)}/revoke`, {});
+      showToast('success', App.t('aff_link_revoked'), '');
+      try {
+        summary = await ApiClient.get(SUMMARY_URL);
+      } catch {
+        summary = null;
+      }
+      render();
+    } catch (error) {
+      trigger.disabled = false;
+      showToast('error', App.t('aff_action_failed'), error?.message || '');
+    }
+  }
+
   function linkRow(item, showRenewals) {
     const row = el('tr');
     row.dataset.id = String(item.id);
@@ -179,6 +208,22 @@
     const statusBadge = el('span', live ? 'badge badge-success' : 'badge badge-neutral',
       App.t(live ? 'aff_link_live' : 'aff_link_off'));
 
+    const actions = el('div');
+    actions.style.cssText = 'display:flex;gap:6px;align-items:center;flex-wrap:wrap';
+    if (live) {
+      actions.append(
+        qrAnchor(item, 'svg', 'aff_link_qr_svg'),
+        qrAnchor(item, 'png', 'aff_link_qr_png'),
+      );
+      if (!item.is_default) {
+        const revokeBtn = el('button', 'btn btn-danger btn-sm', App.t('aff_link_revoke'));
+        revokeBtn.type = 'button';
+        revokeBtn.id = `affiliate-link-revoke-${Number(item.id)}`;
+        revokeBtn.addEventListener('click', () => revokeLink(item, revokeBtn));
+        actions.appendChild(revokeBtn);
+      }
+    }
+
     const cells = [
       item.is_default ? App.t('aff_default_link_name') : (item.name || ''),
       urlWrap,
@@ -191,6 +236,7 @@
       money(item.pending_commission),
       money(item.approved_commission),
       statusBadge,
+      actions,
     );
     for (const cell of cells) {
       const td = el('td');
@@ -246,6 +292,7 @@
       if (showRenewals) headers.push('aff_renewals');
       headers.push('aff_pending_commission', 'aff_approved_commission', 'aff_link_col_status');
       for (const key of headers) head.appendChild(el('th', '', App.t(key)));
+      head.appendChild(el('th', ''));
       const thead = el('thead');
       thead.appendChild(head);
       const tbody = el('tbody');
@@ -257,12 +304,23 @@
 
     const formWrap = el('div');
     formWrap.style.marginTop = '16px';
+    const slotsLeft = typeof summary.link_slots_left === 'number'
+      ? summary.link_slots_left : null;
+    const limitFull = slotsLeft !== null && slotsLeft <= 0;
+    if (slotsLeft !== null) {
+      formWrap.appendChild(el('p', 'text-sm text-secondary', limitFull
+        ? App.t('aff_link_limit_full', { max: summary.max_links ?? 0 })
+        : App.t('aff_link_slots', { count: slotsLeft })));
+    }
     const nameInput = textInput(60);
     const pageInput = textInput(300);
     const createBtn = el('button', 'btn btn-primary btn-sm', App.t('aff_link_create'));
     createBtn.type = 'button';
     createBtn.id = 'affiliate-link-create';
     createBtn.style.marginTop = '12px';
+    nameInput.disabled = limitFull;
+    pageInput.disabled = limitFull;
+    createBtn.disabled = limitFull;
     createBtn.addEventListener('click', () => createNamedLink(nameInput, pageInput, createBtn));
     formWrap.append(
       field('affiliate-link-name', App.t('aff_link_name_label'), nameInput,

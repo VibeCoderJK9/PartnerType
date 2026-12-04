@@ -568,5 +568,131 @@ describe("my links", () => {
     expect(rows[1].textContent).toContain(pl.aff_link_off);
     expect(rows[1].querySelector(".badge-neutral")).not.toBeNull();
   });
+
+  it("switches off a live named link after confirmation and reloads", async () => {
+    const confirm = vi.fn(() => true);
+    window.confirm = confirm;
+    await mount(WITH_LINKS);
+    ApiClient.post.mockResolvedValue({ id: 2, status: "revoked" });
+    ApiClient.get.mockResolvedValue({
+      ...WITH_LINKS,
+      links: [LINK_DEFAULT, { ...LINK_NEWSLETTER, status: "revoked" }],
+      link_slots_left: 9,
+    });
+
+    document.getElementById("affiliate-link-revoke-2").click();
+    await flush();
+
+    expect(confirm).toHaveBeenCalledWith(App.t("aff_link_revoke_q", { name: "Newsletter" }));
+    expect(ApiClient.post).toHaveBeenCalledWith("/api/affiliate/me/links/2/revoke", {});
+    expect(showToast).toHaveBeenCalledWith("success", pl.aff_link_revoked, "");
+    expect(ApiClient.get).toHaveBeenCalledTimes(2);
+    expect(ApiClient.get).toHaveBeenLastCalledWith("/api/affiliate/me");
+    expect(document.getElementById("affiliate-link-revoke-2")).toBeNull();
+    expect(document.getElementById("affiliate-link-qr-svg-2")).toBeNull();
+    expect(document.getElementById("affiliate-link-qr-png-2")).toBeNull();
+  });
+
+  it("sends nothing when switch-off confirmation is declined", async () => {
+    window.confirm = vi.fn(() => false);
+    await mount(WITH_LINKS);
+
+    document.getElementById("affiliate-link-revoke-2").click();
+    await flush();
+
+    expect(ApiClient.post).not.toHaveBeenCalled();
+    expect(showToast).not.toHaveBeenCalled();
+  });
+
+  it("reports a refused switch-off with the server message", async () => {
+    window.confirm = vi.fn(() => true);
+    await mount(WITH_LINKS);
+    const refusal = "Ten link jest już wyłączony.";
+    ApiClient.post.mockRejectedValue(new Error(refusal));
+
+    document.getElementById("affiliate-link-revoke-2").click();
+    await flush();
+
+    expect(showToast).toHaveBeenCalledWith("error", pl.aff_action_failed, refusal);
+    expect(document.getElementById("affiliate-link-revoke-2").disabled).toBe(false);
+  });
+
+  it("omits switch-off on the default link and on switched-off links", async () => {
+    await mount({
+      ...WITH_LINKS,
+      links: [
+        LINK_DEFAULT,
+        LINK_NEWSLETTER,
+        { ...LINK_NEWSLETTER, id: 5, code: "old1234567", name: "Old", status: "revoked" },
+      ],
+    });
+
+    expect(document.getElementById("affiliate-link-revoke-1")).toBeNull();
+    expect(document.getElementById("affiliate-link-revoke-5")).toBeNull();
+    const revokeBtn = document.getElementById("affiliate-link-revoke-2");
+    expect(revokeBtn).not.toBeNull();
+    expect(revokeBtn.textContent).toBe(pl.aff_link_revoke);
+  });
+
+  it("offers SVG and PNG QR download anchors for live links and omits them for switched-off links", async () => {
+    await mount({
+      ...WITH_LINKS,
+      links: [
+        LINK_DEFAULT,
+        LINK_NEWSLETTER,
+        { ...LINK_NEWSLETTER, id: 5, code: "old1234567", name: "Old", status: "revoked" },
+      ],
+    });
+
+    const svgDefault = document.getElementById("affiliate-link-qr-svg-1");
+    const pngDefault = document.getElementById("affiliate-link-qr-png-1");
+    expect(svgDefault.tagName).toBe("A");
+    expect(svgDefault.getAttribute("href")).toBe("/api/affiliate/links/1/qr?format=svg");
+    expect(svgDefault.getAttribute("download")).toBe("partnertype-link-abcde12345.svg");
+    expect(svgDefault.textContent).toBe(pl.aff_link_qr_svg);
+    expect(pngDefault.tagName).toBe("A");
+    expect(pngDefault.getAttribute("href")).toBe("/api/affiliate/links/1/qr?format=png");
+    expect(pngDefault.getAttribute("download")).toBe("partnertype-link-abcde12345.png");
+    expect(pngDefault.textContent).toBe(pl.aff_link_qr_png);
+
+    const svgNews = document.getElementById("affiliate-link-qr-svg-2");
+    const pngNews = document.getElementById("affiliate-link-qr-png-2");
+    expect(svgNews.getAttribute("href")).toBe("/api/affiliate/links/2/qr?format=svg");
+    expect(svgNews.getAttribute("download")).toBe("partnertype-link-news123456.svg");
+    expect(pngNews.getAttribute("href")).toBe("/api/affiliate/links/2/qr?format=png");
+    expect(pngNews.getAttribute("download")).toBe("partnertype-link-news123456.png");
+
+    expect(document.getElementById("affiliate-link-qr-svg-5")).toBeNull();
+    expect(document.getElementById("affiliate-link-qr-png-5")).toBeNull();
+  });
+
+  it("shows remaining link slots and disables the form when no slot is left", async () => {
+    await mount({ ...WITH_LINKS, max_links: 10, link_slots_left: 3 });
+    expect(linksCard().textContent).toContain(App.t("aff_link_slots", { count: 3 }));
+    expect(document.getElementById("affiliate-link-name").disabled).toBe(false);
+    expect(document.getElementById("affiliate-link-page").disabled).toBe(false);
+    expect(document.getElementById("affiliate-link-create").disabled).toBe(false);
+
+    await mount({ ...WITH_LINKS, max_links: 10, link_slots_left: 0 });
+    expect(linksCard().textContent).toContain(App.t("aff_link_limit_full", { max: 10 }));
+    expect(document.getElementById("affiliate-link-name").disabled).toBe(true);
+    expect(document.getElementById("affiliate-link-page").disabled).toBe(true);
+    expect(document.getElementById("affiliate-link-create").disabled).toBe(true);
+  });
+
+  it("renders a hostile link name and landing path strictly as text", async () => {
+    const hostileName = "<img src=x onerror=alert(1)>";
+    const hostilePath = "/a?<b>";
+    await mount({
+      ...WITH_LINKS,
+      links: [
+        LINK_DEFAULT,
+        { ...LINK_NEWSLETTER, id: 6, name: hostileName, landing_path: hostilePath },
+      ],
+    });
+    expect(linksCard().querySelector("img, b, script")).toBeNull();
+    expect(linksCard().textContent).toContain(hostileName);
+    expect(linksCard().textContent).toContain(hostilePath);
+  });
 });
 
