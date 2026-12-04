@@ -92,6 +92,15 @@ def set_fraud_settings(**values):
     set_affiliate_settings(**values)
 
 
+def flag_order(conversion_id, *codes):
+    """Give an order review reasons directly, for tests where the signal
+    itself is not under test."""
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE affiliate_conversions SET flags = CAST(? AS text[]) WHERE id = ?",
+            (list(codes), conversion_id))
+
+
 def campaign_for(partner, name, landing_path=None):
     with get_conn() as conn:
         code = "".join(

@@ -6,8 +6,8 @@ import pytest
 from api import affiliate
 from api.db import get_conn
 from api.tests.integration.affiliate_helpers import (
-    ORDER, click_for, conversions, coupon_for, enable, link_for, login, post_webhook,
-    set_affiliate_settings, set_fraud_settings,
+    ORDER, click_for, conversions, coupon_for, enable, flag_order, link_for, login,
+    post_webhook, set_affiliate_settings, set_fraud_settings,
 )
 
 
@@ -170,3 +170,153 @@ def test_a_changed_setting_applies_to_later_orders_only(secret, partner_user):
     _report(secret, "OFF-1", click_for(link, partner_user, age_seconds=2))
     assert _flags_of("OFF-1") == []
     assert _flags_of("BEFORE-1") == ["fast_purchase"]
+
+
+# ─── Deciding on flagged orders ──────────────────────────────────────────────
+
+APPROVE = "/api/affiliate/conversions/approve"
+REJECT = "/api/affiliate/conversions/reject"
+
+
+def _row(conversion_id):
+    return next(row for row in conversions() if row["id"] == conversion_id)
+
+
+def _pending(secret, partner_user, order_id, *codes):
+    """A pending order of the partner, with the given review reasons."""
+    result = _report(secret, order_id, link_for(partner_user)["code"])
+    flag_order(result["conversion_id"], *codes)
+    return result["conversion_id"]
+
+
+def _lead_count():
+    with get_conn() as conn:
+        return conn.execute("SELECT count(*) AS n FROM leads WHERE source = 'affiliate'"
+                            ).fetchone()["n"]
+
+
+def test_a_flagged_order_is_approved_alone_after_a_confirmation(
+        secret, partner_user, admin_user, call_api):
+    flagged = _pending(secret, partner_user, "FLAG-1", "fast_purchase")
+    token = login(call_api, admin_user)
+
+    status, body = call_api("POST", APPROVE, body={"ids": [flagged]}, token=token)
+    assert status == 200
+    assert body == {"results": [{"id": flagged, "result": "flagged", "status": "pending"}]}
+    assert _row(flagged)["status"] == "pending"
+    assert _lead_count() == 0
+
+    status, body = call_api("POST", APPROVE,
+                            body={"ids": [flagged], "confirm_flagged": True}, token=token)
+    assert status == 200
+    [result] = body["results"]
+    assert result["result"] == "approved"
+    assert result["lead_id"] and result["commission"] is not None
+    assert _row(flagged)["status"] == "approved"
+    assert _row(flagged)["lead_id"] == result["lead_id"]
+    assert _lead_count() == 1
+
+
+def test_bulk_approval_takes_the_clean_orders_and_leaves_the_flagged_ones(
+        secret, partner_user, admin_user, call_api):
+    flagged = _pending(secret, partner_user, "FLAG-1", "fast_purchase")
+    clean = _pending(secret, partner_user, "CLEAN-1")
+    token = login(call_api, admin_user)
+
+    status, body = call_api("POST", APPROVE, body={"ids": [flagged, clean]}, token=token)
+    assert status == 200
+    assert [(item["id"], item["result"]) for item in body["results"]] == [
+        (flagged, "flagged"), (clean, "approved")]
+    assert _row(flagged)["status"] == "pending"
+    assert _row(clean)["status"] == "approved"
+
+
+def test_a_confirmation_does_not_approve_several_orders_at_once(
+        secret, partner_user, admin_user, call_api):
+    first = _pending(secret, partner_user, "FLAG-1", "fast_purchase")
+    second = _pending(secret, partner_user, "FLAG-2", "self_referral", "click_orders")
+    clean = _pending(secret, partner_user, "CLEAN-1")
+    token = login(call_api, admin_user)
+
+    status, body = call_api("POST", APPROVE, body={"ids": [first, second, clean],
+                                                   "confirm_flagged": True}, token=token)
+    assert status == 200
+    assert [(item["id"], item["result"]) for item in body["results"]] == [
+        (first, "flagged"), (second, "flagged"), (clean, "approved")]
+    assert [_row(i)["status"] for i in (first, second, clean)] == [
+        "pending", "pending", "approved"]
+
+
+@pytest.mark.parametrize("confirmation", ["yes", 1, None, "true", [True]])
+def test_a_confirmation_that_is_not_a_boolean_is_refused(
+        secret, partner_user, admin_user, call_api, confirmation):
+    flagged = _pending(secret, partner_user, "FLAG-1", "fast_purchase")
+    status, _ = call_api("POST", APPROVE,
+                         body={"ids": [flagged], "confirm_flagged": confirmation},
+                         token=login(call_api, admin_user))
+    assert status == 400
+    assert _row(flagged)["status"] == "pending"
+    assert _lead_count() == 0
+
+
+def test_a_flagged_order_is_rejected_like_any_pending_order(
+        secret, partner_user, admin_user, call_api):
+    flagged = _pending(secret, partner_user, "FLAG-1", "refund_share")
+    status, body = call_api("POST", REJECT, body={"ids": [flagged]},
+                            token=login(call_api, admin_user))
+    assert status == 200
+    assert body["results"] == [{"id": flagged, "result": "rejected"}]
+    assert _row(flagged)["status"] == "rejected"
+
+
+def test_an_automatic_approval_skips_a_flagged_order(secret, partner_user):
+    flagged = _pending(secret, partner_user, "FLAG-1", "click_orders")
+    conn = get_conn()
+    try:
+        conn.begin()
+        [result] = affiliate._approve(conn, [flagged], None, automatic=True)
+        conn.commit()
+    finally:
+        conn.close()
+    assert result == {"id": flagged, "result": "skipped", "status": "pending"}
+    assert _row(flagged)["status"] == "pending"
+
+
+def test_only_the_administrator_and_signed_in_users_decide_on_flagged_orders(
+        secret, partner_user, manager_user, call_api):
+    flagged = _pending(secret, partner_user, "FLAG-1", "fast_purchase")
+    body = {"ids": [flagged], "confirm_flagged": True}
+    for user in (manager_user, partner_user):
+        status, _ = call_api("POST", APPROVE, body=body, token=login(call_api, user))
+        assert status == 403
+    status, _ = call_api("POST", APPROVE, body=body)
+    assert status == 401
+    assert _row(flagged)["status"] == "pending"
+
+
+def test_the_audit_entry_of_a_flagged_approval_names_the_reasons(
+        secret, partner_user, admin_user, mocker):
+    flagged = _pending(secret, partner_user, "FLAG-1", "self_referral", "fast_purchase")
+    clean = _pending(secret, partner_user, "CLEAN-1")
+    mocker.stopall()
+    [result] = affiliate.approve(admin_user, [flagged], confirm_flagged=True)
+    [clean_result] = affiliate.approve(admin_user, [clean])
+    with get_conn() as conn:
+        details = {row["entity_id"]: row["detail"] for row in conn.execute(
+            "SELECT entity_id, detail FROM audit_log WHERE action = 'affiliate.approve'"
+        ).fetchall()}
+    assert details[str(result["lead_id"])] == (
+        f"FLAG-1 | {result['commission']:.2f} | self_referral,fast_purchase")
+    assert details[str(clean_result["lead_id"])] == f"CLEAN-1 | {clean_result['commission']:.2f}"
+
+
+def test_the_answer_never_carries_the_reasons_or_the_partner(
+        secret, partner_user, admin_user, call_api):
+    flagged = _pending(secret, partner_user, "FLAG-1", "fast_purchase")
+    clean = _pending(secret, partner_user, "CLEAN-1")
+    status, body = call_api("POST", APPROVE,
+                            body={"ids": [clean, flagged], "confirm_flagged": True},
+                            token=login(call_api, admin_user))
+    assert status == 200
+    for item in body["results"]:
+        assert "partner_id" not in item and "flags" not in item
