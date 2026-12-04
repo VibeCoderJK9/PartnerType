@@ -33,6 +33,10 @@ def test_review_signals_are_on_by_default(admin_token, call_api):
     assert body["fast_purchase_seconds"] == 10
     assert body["flag_click_orders"] is True
     assert body["click_orders_limit"] == 3
+    assert body["flag_refund_share"] is True
+    assert body["refund_share_percent"] == 30
+    assert body["refund_share_window"] == 20
+    assert body["refund_share_min_orders"] == 5
 
 
 def test_the_administrator_changes_the_settings(admin_token, call_api):
@@ -93,6 +97,25 @@ def test_nobody_else_configures_it(who, request, admin_user, call_api):
     {"click_orders_limit": None},
     {"click_orders_limit": 2.5},
     {"flag_click_orders": "no"},
+    {"refund_share_percent": 0},
+    {"refund_share_percent": 101},
+    {"refund_share_percent": True},
+    {"refund_share_percent": "30"},
+    {"refund_share_percent": None},
+    {"refund_share_percent": 1.5},
+    {"refund_share_window": 4},
+    {"refund_share_window": 101},
+    {"refund_share_window": True},
+    {"refund_share_window": "20"},
+    {"refund_share_window": None},
+    {"refund_share_window": 1.5},
+    {"refund_share_min_orders": 0},
+    {"refund_share_min_orders": 101},
+    {"refund_share_min_orders": True},
+    {"refund_share_min_orders": "5"},
+    {"refund_share_min_orders": None},
+    {"refund_share_min_orders": 1.5},
+    {"flag_refund_share": "no"},
     {"currency": "EUR"},
     {"shop_url": "http://shop.example.com/"},
     {"shop_url": "javascript:alert(1)"},
@@ -280,6 +303,74 @@ def test_invalid_click_orders_values_leave_the_stored_values_unchanged(admin_tok
         assert response["error"]
     _, view = call_api("GET", "/api/affiliate/settings", token=admin_token)
     assert (view["click_orders_limit"], view["flag_click_orders"]) == (7, False)
+
+
+@pytest.mark.parametrize("field, low, high", [
+    ("refund_share_percent", 1, 100),
+    ("refund_share_window", 5, 100),
+    ("refund_share_min_orders", 1, 100),
+])
+@pytest.mark.parametrize("edge", ["low", "high"])
+def test_refund_share_numbers_save_within_bounds_and_are_audited(
+        admin_token, call_api, mocker, field, low, high, edge):
+    mocker.stopall()
+    value = low if edge == "low" else high
+    status, body = call_api("PATCH", "/api/affiliate/settings", token=admin_token,
+                            body={field: value})
+    assert status == 200
+    assert body[field] == value
+    _, view = call_api("GET", "/api/affiliate/settings", token=admin_token)
+    assert view[field] == value
+    with get_conn() as conn:
+        entry = conn.execute(
+            """SELECT action, entity, entity_id, detail FROM audit_log
+                WHERE action = 'affiliate.settings' AND entity_id = ?
+                ORDER BY id DESC LIMIT 1""", (f"affiliate_{field}",),
+        ).fetchone()
+    assert entry is not None
+    assert (entry["action"], entry["entity"], entry["entity_id"], entry["detail"]) == (
+        "affiliate.settings", "settings", f"affiliate_{field}", str(value))
+
+
+@pytest.mark.parametrize("switch", [True, False])
+def test_the_refund_share_switch_saves_and_is_audited(admin_token, call_api, mocker, switch):
+    mocker.stopall()
+    status, body = call_api("PATCH", "/api/affiliate/settings", token=admin_token,
+                            body={"flag_refund_share": switch})
+    assert status == 200
+    assert body["flag_refund_share"] is switch
+    _, view = call_api("GET", "/api/affiliate/settings", token=admin_token)
+    assert view["flag_refund_share"] is switch
+    with get_conn() as conn:
+        entry = conn.execute(
+            """SELECT detail FROM audit_log
+                WHERE action = 'affiliate.settings'
+                  AND entity_id = 'affiliate_flag_refund_share'
+                ORDER BY id DESC LIMIT 1""",
+        ).fetchone()
+    assert entry is not None and entry["detail"] == ("1" if switch else "0")
+
+
+def test_invalid_refund_share_values_leave_the_stored_values_unchanged(admin_token, call_api):
+    stored = {"refund_share_percent": 45, "refund_share_window": 30,
+              "refund_share_min_orders": 8, "flag_refund_share": False}
+    status, body = call_api("PATCH", "/api/affiliate/settings", token=admin_token, body=stored)
+    assert status == 200
+    assert {name: body[name] for name in stored} == stored
+    refused = {
+        "refund_share_percent": (0, 101, True, False, "30", None, 1.5),
+        "refund_share_window": (0, 4, 101, True, "20", None, 1.5),
+        "refund_share_min_orders": (0, 101, True, "5", None, 1.5),
+        "flag_refund_share": ("no", 1, None, "true"),
+    }
+    for name, bad_values in refused.items():
+        for bad in bad_values:
+            status, response = call_api("PATCH", "/api/affiliate/settings", token=admin_token,
+                                        body={name: bad})
+            assert status == 400, (name, bad)
+            assert response["error"]
+    _, view = call_api("GET", "/api/affiliate/settings", token=admin_token)
+    assert {name: view[name] for name in stored} == stored
 
 
 @pytest.mark.parametrize("who", ["manager_user", "partner_user"])

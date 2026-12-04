@@ -304,6 +304,206 @@ def test_orders_that_arrive_together_are_counted_one_after_the_other(
     assert _flags_of("RACE-3") == ["click_orders"]
 
 
+# ─── A partner whose orders are often refunded ───────────────────────────────
+
+def _order(secret, order_id, code, **extra):
+    """An order reported under the partner's link code (no click row)."""
+    response = post_webhook(secret, {**ORDER, "order_id": order_id, "ref": code, **extra})
+    assert response.status_code == 200, response.get_json()
+    return response.get_json()
+
+
+def _arrive(secret, code, prefix, count):
+    for number in range(1, count + 1):
+        _order(secret, f"{prefix}-{number}", code)
+
+
+def _refund(secret, order_id, amount=None):
+    payload = {"event": "order.refunded", "order_id": order_id}
+    if amount is not None:
+        payload["amount"] = amount
+    assert post_webhook(secret, payload).status_code == 200
+
+
+def _status_of(order_id):
+    return next(row["status"] for row in conversions() if row["order_id"] == order_id)
+
+
+def test_a_partner_with_many_refunded_orders_gets_his_next_order_flagged(
+        secret, partner_user):
+    code = link_for(partner_user)["code"]
+    _arrive(secret, code, "RS", 5)
+    _refund(secret, "RS-1")
+    _refund(secret, "RS-2")
+    assert [_status_of(f"RS-{n}") for n in (1, 2, 3)] == ["refunded", "refunded", "pending"]
+
+    assert _order(secret, "RS-6", code)["status"] == "pending"
+    assert _flags_of("RS-6") == ["refund_share"]
+    assert [_flags_of(f"RS-{n}") for n in (1, 2, 3, 4, 5)] == [[]] * 5
+
+
+def test_a_discount_code_order_is_flagged_for_the_refund_share_too(secret, partner_user):
+    coupon_for(partner_user, discount_code="SUMMER10")
+    code = link_for(partner_user)["code"]
+    _arrive(secret, code, "RC", 5)
+    _refund(secret, "RC-1")
+    _refund(secret, "RC-2")
+
+    result = post_webhook(secret, {**ORDER, "order_id": "RC-6", "coupon": "SUMMER10"})
+    assert result.get_json()["status"] == "pending"
+    assert next(row for row in conversions() if row["order_id"] == "RC-6")[
+        "attribution"] == "code"
+    assert _flags_of("RC-6") == ["refund_share"]
+
+
+def test_partial_refunds_do_not_count(secret, partner_user):
+    code = link_for(partner_user)["code"]
+    _arrive(secret, code, "PR", 5)
+    _refund(secret, "PR-1", amount="100.00")
+    _refund(secret, "PR-2", amount="999.00")
+    _order(secret, "PR-6", code)
+    assert _flags_of("PR-6") == []
+
+
+def test_refunds_after_approval_count_only_when_they_are_full(
+        secret, partner_user, admin_user):
+    code = link_for(partner_user)["code"]
+    _arrive(secret, code, "AP", 5)
+    ids = {row["order_id"]: row["id"] for row in conversions()}
+    for order_id in ("AP-1", "AP-2"):
+        [result] = affiliate.approve(admin_user, [ids[order_id]])
+        assert result["result"] == "approved"
+    _refund(secret, "AP-1")
+    _refund(secret, "AP-2", amount="100.00")
+    assert [_status_of(f"AP-{n}") for n in (1, 2)] == ["refund_after_approval"] * 2
+
+    _order(secret, "AP-6", code)
+    assert _flags_of("AP-6") == []
+
+    _refund(secret, "AP-2")
+    _order(secret, "AP-7", code)
+    assert _flags_of("AP-7") == ["refund_share"]
+
+
+def test_rejected_orders_do_not_count_as_refunded(secret, partner_user, admin_user):
+    code = link_for(partner_user)["code"]
+    _arrive(secret, code, "RJ", 5)
+    ids = {row["order_id"]: row["id"] for row in conversions()}
+    affiliate.reject(admin_user, [ids["RJ-1"], ids["RJ-2"], ids["RJ-3"]])
+    _order(secret, "RJ-6", code)
+    assert _flags_of("RJ-6") == []
+
+
+def test_four_refunded_orders_are_below_the_minimum(secret, partner_user):
+    code = link_for(partner_user)["code"]
+    _arrive(secret, code, "MN", 4)
+    for number in (1, 2, 3, 4):
+        _refund(secret, f"MN-{number}")
+    _order(secret, "MN-5", code)
+    assert _flags_of("MN-5") == []
+
+
+def test_another_partners_refunded_orders_do_not_count(
+        secret, partner_user, partner_user_bronze):
+    other = link_for(partner_user_bronze)["code"]
+    mine = link_for(partner_user)["code"]
+    _arrive(secret, other, "OT", 5)
+    for number in (1, 2, 3, 4, 5):
+        _refund(secret, f"OT-{number}")
+    _arrive(secret, mine, "MY", 5)
+    _order(secret, "MY-6", mine)
+    assert _flags_of("MY-6") == []
+    # His own record is bad, though.
+    _order(secret, "OT-6", other)
+    assert _flags_of("OT-6") == ["refund_share"]
+
+
+def test_renewals_neither_enter_the_share_nor_get_judged(secret, partner_user):
+    set_affiliate_settings(recurring_months="12")
+    code = link_for(partner_user)["code"]
+    _subscription_order(secret, "RW-1", "sub-rw", ref=code)
+    _arrive(secret, code, "RW-X", 4)
+    _refund(secret, "RW-X-1")
+    _refund(secret, "RW-X-2")
+
+    # Forty percent of the first five orders, yet a renewal is never flagged.
+    _subscription_order(secret, "RW-R1", "sub-rw")
+    assert _flags_of("RW-R1") == []
+
+
+def test_refunded_renewals_stay_out_of_the_numerator(secret, partner_user):
+    set_affiliate_settings(recurring_months="12")
+    code = link_for(partner_user)["code"]
+    _subscription_order(secret, "RD-1", "sub-rd", ref=code)
+    _arrive(secret, code, "RD-X", 4)
+    _refund(secret, "RD-X-1")
+    for number in (1, 2, 3):
+        _subscription_order(secret, f"RD-R{number}", "sub-rd")
+        _refund(secret, f"RD-R{number}")
+    _order(secret, "RD-6", code)
+    assert _flags_of("RD-6") == []
+
+
+def test_the_percentage_decides(secret, partner_user):
+    code = link_for(partner_user)["code"]
+    _arrive(secret, code, "PC", 5)
+    _refund(secret, "PC-1")
+    _refund(secret, "PC-2")
+    set_fraud_settings(refund_share_percent="50")
+    _order(secret, "PC-6", code)
+    assert _flags_of("PC-6") == []
+    set_fraud_settings(refund_share_percent="33")
+    _order(secret, "PC-7", code)
+    assert _flags_of("PC-7") == ["refund_share"]
+
+
+def test_the_window_and_the_minimum_decide(secret, partner_user):
+    code = link_for(partner_user)["code"]
+    _arrive(secret, code, "WN", 10)
+    for number in (1, 2, 3, 4):
+        _refund(secret, f"WN-{number}")
+
+    # Four of the ten orders: forty percent with the default window of 20.
+    set_fraud_settings(refund_share_window="5")
+    _order(secret, "WN-11", code)
+    assert _flags_of("WN-11") == []
+
+    set_fraud_settings(refund_share_window="20", refund_share_min_orders="12")
+    _order(secret, "WN-12", code)
+    assert _flags_of("WN-12") == []
+
+    set_fraud_settings(refund_share_min_orders="5")
+    _order(secret, "WN-13", code)
+    assert _flags_of("WN-13") == ["refund_share"]
+
+
+def test_a_switched_off_refund_share_flags_nothing_and_keeps_earlier_flags(
+        secret, partner_user):
+    code = link_for(partner_user)["code"]
+    _arrive(secret, code, "SW", 5)
+    _refund(secret, "SW-1")
+    _refund(secret, "SW-2")
+    _order(secret, "SW-6", code)
+    assert _flags_of("SW-6") == ["refund_share"]
+
+    set_fraud_settings(flag_refund_share="0")
+    _order(secret, "SW-7", code)
+    assert _flags_of("SW-7") == []
+    assert _flags_of("SW-6") == ["refund_share"]
+
+
+def test_both_count_signals_can_flag_one_order(secret, partner_user):
+    link = link_for(partner_user)
+    _arrive(secret, link["code"], "BO", 5)
+    _refund(secret, "BO-1")
+    _refund(secret, "BO-2")
+    click = click_for(link, partner_user)
+    _report(secret, "BO-C1", click)
+    _report(secret, "BO-C2", click)
+    _report(secret, "BO-C3", click)
+    assert _flags_of("BO-C3") == ["click_orders", "refund_share"]
+
+
 # ─── Deciding on flagged orders ──────────────────────────────────────────────
 
 APPROVE = "/api/affiliate/conversions/approve"

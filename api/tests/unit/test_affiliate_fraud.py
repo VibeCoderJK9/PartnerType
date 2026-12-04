@@ -32,3 +32,51 @@ def test_the_reason_codes_match_the_database_constraint():
     sql = MIGRATION.read_text(encoding="utf-8")
     listed = re.search(r"flags <@ ARRAY\[(.*?)\]::text\[\]", sql, re.S).group(1)
     assert tuple(re.findall(r"'([a-z_]+)'", listed)) == affiliate.FLAG_CODES
+
+
+def _row(status, amount="100.00", refunded_amount=None):
+    return {"status": status, "amount": amount, "refunded_amount": refunded_amount}
+
+
+@pytest.mark.parametrize("row, expected", [
+    (_row("refunded"), True),
+    (_row("reversed"), True),
+    (_row("refund_after_approval", refunded_amount="100.00"), True),
+    (_row("refund_after_approval", refunded_amount="100"), True),
+    (_row("refund_after_approval", refunded_amount="40.00"), False),
+    (_row("refund_after_approval"), False),
+    (_row("rejected"), False),
+    (_row("pending", refunded_amount="40.00"), False),
+    (_row("approved"), False),
+])
+def test_only_a_full_refund_ends_an_order_in_a_refund(row, expected):
+    assert affiliate._fully_refunded(row) is expected
+
+
+def _window(total, refunded):
+    return ([_row("refunded")] * refunded) + ([_row("approved")] * (total - refunded))
+
+
+@pytest.mark.parametrize("total, refunded, percent, min_orders, window, expected", [
+    (5, 2, 30, 5, 20, True),       # 40 percent of the minimum five
+    (4, 4, 30, 5, 20, False),      # below the minimum
+    (20, 6, 30, 5, 20, True),      # exactly 30 percent
+    (20, 5, 30, 5, 20, False),     # 25 percent
+    (10, 3, 30, 5, 20, True),
+    (10, 3, 31, 5, 20, False),
+    (20, 10, 30, 50, 20, True),    # the minimum never exceeds the window
+    (19, 19, 30, 50, 20, False),
+    (0, 0, 30, 5, 20, False),
+    (5, 0, 30, 5, 20, False),
+    (100, 100, 100, 100, 100, True),
+])
+def test_the_refund_share_is_an_exact_integer_comparison(
+        total, refunded, percent, min_orders, window, expected):
+    assert affiliate._refund_share_hit(
+        _window(total, refunded), percent, min_orders, window) is expected
+
+
+def test_only_the_last_orders_of_the_window_are_judged():
+    rows = _window(5, 0) + _window(15, 15)
+    assert affiliate._refund_share_hit(rows, 30, 5, 5) is False
+    assert affiliate._refund_share_hit(rows, 30, 5, 20) is True
