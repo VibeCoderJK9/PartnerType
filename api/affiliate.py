@@ -203,12 +203,17 @@ def _parse_months(value, field):
     return str(value)
 
 
-def _parse_max_links(value, field):
-    if (isinstance(value, bool) or not isinstance(value, int)
-            or not 1 <= value <= MAX_LINKS_LIMIT):
-        raise ValueError(t("Field '{field}' must be a whole number from {min} to {max}.",
-                           field=field, min=1, max=MAX_LINKS_LIMIT))
-    return str(value)
+def _int_range(low, high):
+    """A settings parser for a whole number from `low` to `high`."""
+    def parse(value, field):
+        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+            raise ValueError(t("Field '{field}' must be a whole number from {min} to {max}.",
+                               field=field, min=low, max=high))
+        return str(value)
+    return parse
+
+
+_parse_max_links = _int_range(1, MAX_LINKS_LIMIT)
 
 
 def parse_shop_url(value):
@@ -247,6 +252,9 @@ _SETTING_FIELDS = {
     "auto_approve_days": (KEY_AUTO_APPROVE_DAYS, _parse_days),
     "recurring_months": (KEY_RECURRING_MONTHS, _parse_months),
     "max_links": (KEY_MAX_LINKS, _parse_max_links),
+    "flag_fast_purchase": (KEY_FLAG_FAST_PURCHASE, _parse_switch),
+    "fast_purchase_seconds": (KEY_FAST_PURCHASE_SECONDS,
+                              _int_range(1, FAST_PURCHASE_MAX_SECONDS)),
 }
 
 
@@ -289,6 +297,8 @@ def settings_view(user):
         "auto_approve_days": int(values[KEY_AUTO_APPROVE_DAYS]),
         "recurring_months": int(values[KEY_RECURRING_MONTHS]),
         "max_links": int(values[KEY_MAX_LINKS]),
+        "flag_fast_purchase": values[KEY_FLAG_FAST_PURCHASE] == "1",
+        "fast_purchase_seconds": int(values[KEY_FAST_PURCHASE_SECONDS]),
         "currency": values["currency"],
         "webhook_url": f"{base}/api/affiliate/webhook",
         "stripe_webhook_url": f"{base}/api/affiliate/stripe",
@@ -1687,9 +1697,12 @@ def _stripe_promotion_ids(obj):
     return tuple(found)
 
 
-def _stripe_order(obj, currency, body):
+def _stripe_order(obj, currency, body, event_created=None):
     """A paid Checkout session (or free-trial subscription checkout); an unpaid
-    session waits for its async event."""
+    session waits for its async event.
+
+    `event_created` is the time of the Stripe event that reported it, which is
+    when the payment completed; the session itself was opened earlier."""
     is_sub = obj.get("mode") == "subscription"
     sub_id = _stripe_id(obj.get("subscription")) if is_sub else None
     payment_status = obj.get("payment_status")
@@ -1734,6 +1747,10 @@ def _stripe_order(obj, currency, body):
         "promotion_ids": _stripe_promotion_ids(obj),
         "occurred_at": _stripe_timestamp(obj.get("created"), now),
     }
+    event["paid_at"] = (
+        _stripe_timestamp(event_created, now)
+        if isinstance(event_created, int) and not isinstance(event_created, bool)
+        and event_created > 0 else event["occurred_at"])
     # A subscription session has no payment intent of its own; its first
     # invoice is the only handle a later refund can be matched by.
     invoice = _stripe_id(obj.get("invoice"))
@@ -1962,7 +1979,8 @@ def receive_stripe(headers, body, address=None):
         if not isinstance(kind, str) or not isinstance(obj, dict):
             raise _bad(N_("The body is not a Stripe event."))
         if kind in STRIPE_PAID_EVENTS:
-            return _stripe_order(obj, settings["currency"], body)
+            return _stripe_order(obj, settings["currency"], body,
+                                 event_created=decoded.get("created"))
         if kind == STRIPE_INVOICE_EVENT:
             return _stripe_invoice(obj, settings["currency"], body)
         if kind == STRIPE_REFUND_EVENT:
