@@ -344,7 +344,8 @@ def settings_view(user):
 
 
 def update_settings(user, data):
-    """Change any of the affiliate settings; each change is audited."""
+    """Change any of the affiliate settings; each value that changes is
+    audited, and a value saved again as it was leaves no entry."""
     _require_settings_admin(user)
     if not isinstance(data, dict) or not data:
         raise ValueError(t("No data to update."))
@@ -358,7 +359,8 @@ def update_settings(user, data):
     with get_conn() as conn:
         # The pair is judged as it will be stored: an incoming value together
         # with the stored other one.
-        merged = {**_read_settings(conn), **updates}
+        stored = _read_settings(conn)
+        merged = {**stored, **updates}
         window = int(merged[KEY_REFUND_SHARE_WINDOW])
         if int(merged[KEY_REFUND_SHARE_MIN_ORDERS]) > window:
             raise ValueError(t(
@@ -370,7 +372,8 @@ def update_settings(user, data):
                    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value""",
                 (key, value))
     for key, value in updates.items():
-        audit.log(user, "affiliate.settings", "settings", key, value)
+        if stored.get(key) != value:
+            audit.log(user, "affiliate.settings", "settings", key, value)
     return settings_view(user)
 
 

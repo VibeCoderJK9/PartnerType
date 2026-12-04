@@ -2,7 +2,9 @@
 import pytest
 
 from api.db import get_conn
-from api.tests.integration.affiliate_helpers import ORDER, login, post_webhook
+from api.tests.integration.affiliate_helpers import (
+    ORDER, login, post_webhook, set_affiliate_settings,
+)
 
 
 @pytest.fixture
@@ -135,6 +137,7 @@ def test_invalid_settings_are_refused(admin_token, call_api, body):
 @pytest.mark.parametrize("months", [0, 12, 60])
 def test_recurring_months_saves_within_bounds_and_is_audited(admin_token, call_api, mocker, months):
     mocker.stopall()
+    set_affiliate_settings(recurring_months="1")
     status, body = call_api("PATCH", "/api/affiliate/settings", token=admin_token,
                             body={"recurring_months": months})
     assert status == 200
@@ -154,6 +157,31 @@ def test_recurring_months_saves_within_bounds_and_is_audited(admin_token, call_a
         "affiliate.settings", "settings", "affiliate_recurring_months", str(months))
 
 
+def _settings_audit_keys():
+    with get_conn() as conn:
+        return [row["entity_id"] for row in conn.execute(
+            "SELECT entity_id FROM audit_log WHERE action = 'affiliate.settings' ORDER BY id"
+        ).fetchall()]
+
+
+def test_only_the_values_that_change_are_audited(admin_token, call_api, mocker):
+    mocker.stopall()
+    _, view = call_api("GET", "/api/affiliate/settings", token=admin_token)
+    form = {name: view[name] for name in (
+        "shop_url", "cookie_days", "recurring_months", "max_links", "auto_approve",
+        "auto_approve_days", "flag_self_referral", "flag_click_orders", "click_orders_limit",
+        "flag_refund_share", "refund_share_percent", "refund_share_window",
+        "refund_share_min_orders", "flag_fast_purchase", "fast_purchase_seconds")}
+    status, _ = call_api("PATCH", "/api/affiliate/settings", token=admin_token, body=form)
+    assert status == 200
+    assert _settings_audit_keys() == []
+
+    status, body = call_api("PATCH", "/api/affiliate/settings", token=admin_token,
+                            body={**form, "flag_self_referral": False})
+    assert status == 200 and body["flag_self_referral"] is False
+    assert _settings_audit_keys() == ["affiliate_flag_self_referral"]
+
+
 @pytest.mark.parametrize("who", ["manager_user", "partner_user"])
 def test_non_admin_cannot_change_recurring_months(who, request, admin_user, call_api):
     token = login(call_api, request.getfixturevalue(who))
@@ -165,6 +193,7 @@ def test_non_admin_cannot_change_recurring_months(who, request, admin_user, call
 @pytest.mark.parametrize("limit", [1, 10, 100])
 def test_max_links_saves_within_bounds_and_is_audited(admin_token, call_api, mocker, limit):
     mocker.stopall()
+    set_affiliate_settings(max_links="2")
     status, body = call_api("PATCH", "/api/affiliate/settings", token=admin_token,
                             body={"max_links": limit})
     assert status == 200
@@ -188,6 +217,7 @@ def test_max_links_saves_within_bounds_and_is_audited(admin_token, call_api, moc
 def test_fast_purchase_seconds_saves_within_bounds_and_is_audited(
         admin_token, call_api, mocker, seconds):
     mocker.stopall()
+    set_affiliate_settings(fast_purchase_seconds="2")
     status, body = call_api("PATCH", "/api/affiliate/settings", token=admin_token,
                             body={"fast_purchase_seconds": seconds})
     assert status == 200
@@ -209,6 +239,7 @@ def test_fast_purchase_seconds_saves_within_bounds_and_is_audited(
 @pytest.mark.parametrize("switch", [True, False])
 def test_the_fast_purchase_switch_saves_and_is_audited(admin_token, call_api, mocker, switch):
     mocker.stopall()
+    set_affiliate_settings(flag_fast_purchase="0" if switch else "1")
     status, body = call_api("PATCH", "/api/affiliate/settings", token=admin_token,
                             body={"flag_fast_purchase": switch})
     assert status == 200
@@ -250,6 +281,7 @@ def test_invalid_fast_purchase_values_leave_the_stored_values_unchanged(admin_to
 def test_click_orders_limit_saves_within_bounds_and_is_audited(
         admin_token, call_api, mocker, limit):
     mocker.stopall()
+    set_affiliate_settings(click_orders_limit="4")
     status, body = call_api("PATCH", "/api/affiliate/settings", token=admin_token,
                             body={"click_orders_limit": limit})
     assert status == 200
@@ -271,6 +303,7 @@ def test_click_orders_limit_saves_within_bounds_and_is_audited(
 @pytest.mark.parametrize("switch", [True, False])
 def test_the_click_orders_switch_saves_and_is_audited(admin_token, call_api, mocker, switch):
     mocker.stopall()
+    set_affiliate_settings(flag_click_orders="0" if switch else "1")
     status, body = call_api("PATCH", "/api/affiliate/settings", token=admin_token,
                             body={"flag_click_orders": switch})
     assert status == 200
@@ -339,6 +372,7 @@ def test_refund_share_numbers_save_within_bounds_and_are_audited(
 @pytest.mark.parametrize("switch", [True, False])
 def test_the_refund_share_switch_saves_and_is_audited(admin_token, call_api, mocker, switch):
     mocker.stopall()
+    set_affiliate_settings(flag_refund_share="0" if switch else "1")
     status, body = call_api("PATCH", "/api/affiliate/settings", token=admin_token,
                             body={"flag_refund_share": switch})
     assert status == 200
@@ -489,6 +523,7 @@ def test_settings_changes_are_audited(admin_token, call_api, mocker):
 @pytest.mark.parametrize("switch", [True, False])
 def test_the_self_referral_switch_saves_and_is_audited(admin_token, call_api, mocker, switch):
     mocker.stopall()
+    set_affiliate_settings(flag_self_referral="0" if switch else "1")
     status, body = call_api("PATCH", "/api/affiliate/settings", token=admin_token,
                             body={"flag_self_referral": switch})
     assert status == 200
