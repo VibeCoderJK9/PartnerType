@@ -1374,8 +1374,11 @@ def _fraud_flags(conn, settings, event, partner_id, click_id, attribution):
                              int(settings[KEY_REFUND_SHARE_WINDOW])):
             flags.append("refund_share")
     if settings[KEY_FLAG_FAST_PURCHASE] == "1" and attribution == "link" and click_id:
+        # Payment times arrive in whole seconds, so the click is read at the
+        # same precision: a payment in the click's own second counts as 0.
         row = conn.execute(
-            """SELECT EXTRACT(EPOCH FROM (CAST(? AS timestamptz) - created_at)) AS seconds
+            """SELECT EXTRACT(EPOCH FROM (CAST(? AS timestamptz)
+                                          - date_trunc('second', created_at))) AS seconds
                  FROM affiliate_clicks WHERE click_id = ?""",
             (event.get("paid_at") or event["occurred_at"], click_id)).fetchone()
         if row is not None and 0 <= row["seconds"] < int(settings[KEY_FAST_PURCHASE_SECONDS]):

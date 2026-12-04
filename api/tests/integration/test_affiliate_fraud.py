@@ -126,6 +126,16 @@ def test_fast_purchase_is_judged_by_the_seconds_between_click_and_payment(
     assert _flags_of("ORDER-1") == expected
 
 
+def test_a_payment_in_the_same_second_as_its_click_is_a_fast_purchase(
+        secret, partner_user):
+    # Clicks carry fractions of a second; shops report whole seconds.
+    paid_at = _moment()
+    click = click_for(link_for(partner_user), partner_user,
+                      created_at=paid_at + timedelta(milliseconds=700))
+    _report(secret, "SAME-SECOND-1", click, occurred_at=_iso(paid_at))
+    assert _flags_of("SAME-SECOND-1") == ["fast_purchase"]
+
+
 def test_a_date_only_payment_time_before_the_click_is_not_a_fast_purchase(
         secret, partner_user):
     # A bare date reads as midnight, hours before a click later that day.
