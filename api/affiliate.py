@@ -13,9 +13,12 @@ with the instance's affiliate secret.
 
     PartnerType-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>." + body)>
 
-Nothing personal is kept: no buyer e-mail, name or IP address and no request
-body, only the order id, net amount, currency, time, partner code or click id
-and the SHA-256 of the body. See docs/AFFILIATE.md.
+An order keeps only its order id, net amount, currency, time, partner code or
+click id and the SHA-256 of the body. The buyer's e-mail, when the shop sends
+its SHA-256 (as `buyer_email_sha256`) or Stripe sends the address itself, is
+read in memory for one comparison with the partner's e-mail and stored
+nowhere; the buyer's name and IP address are never read. See
+docs/AFFILIATE.md.
 """
 import base64
 import calendar
@@ -914,7 +917,9 @@ def parse_event(body, currency, now=None):
     """Validate a decoded webhook body; return the clean event.
 
     Unknown fields are refused rather than ignored, so a shop that sends buyer
-    data by mistake learns it at once instead of believing it is stored.
+    data by mistake learns it at once instead of believing it is stored. The
+    one buyer field accepted is `buyer_email_sha256` (on `order.paid` only): a
+    hash used once for the self-referral comparison and never stored.
     """
     now = now or datetime.now(timezone.utc)
     if not isinstance(body, dict):
@@ -995,6 +1000,20 @@ def _email_hash(value):
     if not text or len(text) > MAX_EMAIL_LENGTH:
         return None
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _stripe_buyer_hashes(*values):
+    """The distinct hashes of the e-mail addresses among `values`, as a tuple.
+
+    Anything that is not usable text is skipped. The raw addresses are hashed
+    here and neither kept nor returned.
+    """
+    hashes = []
+    for value in values:
+        digest = _email_hash(value)
+        if digest is not None and digest not in hashes:
+            hashes.append(digest)
+    return tuple(hashes)
 
 
 def _attribution(conn, ref):
@@ -1886,6 +1905,7 @@ def _stripe_order(obj, currency, body, event_created=None):
             raise _bad(N_("The Stripe event has no valid amount."))
     now = datetime.now(timezone.utc)
     payment = obj.get("payment_intent")
+    customer = obj.get("customer_details") if isinstance(obj.get("customer_details"), dict) else {}
     event = {
         "event": ORDER_PAID,
         "order_id": session_id,
@@ -1894,6 +1914,8 @@ def _stripe_order(obj, currency, body, event_created=None):
         "ref": ref if isinstance(ref, str) and _REF_RE.fullmatch(ref) else None,
         "coupon": _coupon_text(metadata.get("pt_coupon")),
         "promotion_ids": _stripe_promotion_ids(obj),
+        "buyer_email_hashes": _stripe_buyer_hashes(
+            customer.get("email"), obj.get("customer_email")),
         "occurred_at": _stripe_timestamp(obj.get("created"), now),
     }
     event["paid_at"] = (
@@ -2041,6 +2063,7 @@ def _stripe_invoice(obj, currency, body):
         "amount": net,
         "currency": currency,
         "ref": None,
+        "buyer_email_hashes": _stripe_buyer_hashes(obj.get("customer_email")),
         "occurred_at": _stripe_timestamp(raw_ts, now),
     }
     created_raw = obj.get("created")

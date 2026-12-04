@@ -1413,6 +1413,8 @@ def test_the_first_paid_invoice_after_a_trial_is_compared_by_its_customer_email(
     assert _send(first).get_json()["status"] == "pending"
     later = make(sub_id="sub_self", invoice_id="in_self_2")
     later["data"]["object"]["customer_email"] = "partner.gold@test.pl"
+    if "payment_intent" in later["data"]["object"]:
+        later["data"]["object"].update(payment_intent="pi_self_2", charge="ch_self_2")
     assert _send(later).get_json()["status"] == "pending"
     rows = {row["order_id"]: (row["is_renewal"], row["flags"]) for row in conversions()}
     assert rows == {"in_self_1": (False, ["self_referral"]), "in_self_2": (True, [])}
