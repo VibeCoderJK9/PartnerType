@@ -289,7 +289,7 @@ revokes; managers see the list. Codes can be prepared while the programme is sti
 - An order that a discount makes free (`"0.00"` and no `subscription_id` on the generic webhook) is
   stored as a 0.00 order and waits for approval like any other.
 
-**What the partner sees.** The live codes of the partner with a copy button on his **Affiliate** page, and a
+**What the partner sees.** The live codes of the partner with a copy button on the **Affiliate** page, and a
 **Link** or **Code** badge on each of the partner's recent orders. In **Sales from referrals** you see the
 same badge, the code that matched and the partner whose link the code overrode. When no code
 matched, you see the text the shop sent instead (on Stripe: `metadata.pt_coupon`, or else the first
