@@ -81,6 +81,9 @@ KEY_RECURRING_MONTHS = "affiliate_recurring_months"
 MAX_RECURRING_MONTHS = 60
 KEY_MAX_LINKS = "affiliate_max_links"
 MAX_LINKS_LIMIT = 100
+KEY_FLAG_FAST_PURCHASE = "affiliate_flag_fast_purchase"
+KEY_FAST_PURCHASE_SECONDS = "affiliate_fast_purchase_seconds"
+FAST_PURCHASE_MAX_SECONDS = 120
 MAX_LINK_ROWS = 500
 # Calendar grace days beyond the configured renewal months so anniversary invoices
 # finalized a few hours late still qualify.
@@ -94,12 +97,17 @@ DEFAULTS = {
     KEY_AUTO_APPROVE_DAYS: "14",
     KEY_RECURRING_MONTHS: "0",
     KEY_MAX_LINKS: "10",
+    KEY_FLAG_FAST_PURCHASE: "1",
+    KEY_FAST_PURCHASE_SECONDS: "10",
 }
 
 CONVERSION_STATUSES = (
     "pending", "unattributed", "approved", "rejected", "refunded",
     "refund_after_approval", "reversed",
 )
+# Reason codes an order may carry (in display order); an order with any code
+# waits for a person and is never approved automatically.
+FLAG_CODES = ("self_referral", "click_orders", "refund_share", "fast_purchase")
 
 STRIPE_SIGNATURE_HEADER = "Stripe-Signature"
 STRIPE_PAID_EVENTS = ("checkout.session.completed", "checkout.session.async_payment_succeeded")
@@ -1147,6 +1155,29 @@ def _subscription_first_payment_invalid(conn, sub_id):
     ).fetchone() is not None
 
 
+def _fraud_flags(conn, settings, event, partner_id, click_id, attribution):
+    """The review reasons of an order that has just arrived, in `FLAG_CODES`
+    order; an order with any reason waits for a person.
+
+    Fast purchase: a link order with a click id whose payment time lies less
+    than the configured number of seconds after its click (or before it) is
+    flagged. The payment time is the event's `paid_at` when it has one, else
+    its `occurred_at`. Renewals, discount-code orders and orders without a
+    click row are never flagged for this reason.
+
+    Reads through the caller's open `conn` and never commits.
+    """
+    flags = []
+    if settings[KEY_FLAG_FAST_PURCHASE] == "1" and attribution == "link" and click_id:
+        row = conn.execute(
+            """SELECT EXTRACT(EPOCH FROM (CAST(? AS timestamptz) - created_at)) AS seconds
+                 FROM affiliate_clicks WHERE click_id = ?""",
+            (event.get("paid_at") or event["occurred_at"], click_id)).fetchone()
+        if row is not None and row["seconds"] < int(settings[KEY_FAST_PURCHASE_SECONDS]):
+            flags.append("fast_purchase")
+    return [code for code in FLAG_CODES if code in flags]
+
+
 def record_order(event, body_sha256, source="webhook", payment_ref=None, other_refs=(),
                  subscription_id=None, require_subscription=False, window_at=None):
     """Store one paid order once; return (status code, response body).
@@ -1267,19 +1298,24 @@ def record_order(event, body_sha256, source="webhook", payment_ref=None, other_r
             event["amount"])
         if refunded is not None and refunded >= event["amount"]:
             status = "refunded"
+        flags = []
+        if status == "pending" and not is_renewal:
+            flags = _fraud_flags(
+                conn, _read_settings(conn), event, partner_id, click_id, attribution)
         row = conn.execute(
             """INSERT INTO affiliate_conversions
                       (order_id, source, status, amount, currency, occurred_at, ref,
                        partner_id, link_id, click_id, body_sha256, payment_ref,
                        refunded_amount, refunded_at, subscription_id, is_renewal,
                        external_subscription_id, attribution, coupon_id, coupon_ref,
-                       link_partner_id)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       link_partner_id, flags)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                       CAST(? AS text[]))
                RETURNING id, status""",
             (event["order_id"], source, status, event["amount"], event["currency"],
              event["occurred_at"], event["ref"], partner_id, link_id, click_id,
              body_sha256, payment_ref, refunded, refunded_at, sub_row_id, is_renewal,
-             external_sub, attribution, coupon_id, coupon_ref, link_partner_id),
+             external_sub, attribution, coupon_id, coupon_ref, link_partner_id, flags),
         ).fetchone()
         webhooks.on_conversion_created(conn, row["id"])
         conn.commit()
@@ -1985,7 +2021,8 @@ def _partner_is_active(conn, partner_id):
 def _approve(conn, ids, actor_id, automatic=False):
     """Approve the pending conversions among `ids` inside the caller's
     transaction; return one result per id, in order. An automatic approval
-    also leaves alone any order with a refund, which waits for a person."""
+    also leaves alone any order with a refund or a review reason, which
+    waits for a person."""
     from api import leads
     recurring_months = int(_read_settings(conn)[KEY_RECURRING_MONTHS])
     rows = _locked(conn, ids)
@@ -1993,7 +2030,7 @@ def _approve(conn, ids, actor_id, automatic=False):
     for conversion_id in ids:
         row = rows.get(conversion_id)
         if (row is None or row["status"] != "pending"
-                or (automatic and row["refunded_amount"] is not None)):
+                or (automatic and (row["refunded_amount"] is not None or row["flags"]))):
             results.append({"id": conversion_id, "result": "skipped",
                             "status": row["status"] if row else None})
             continue
@@ -2085,10 +2122,10 @@ def auto_approve():
     administrator has switched that on. The window starts at the later of
     the shop's order time and its arrival here, so an order reported late
     (or paid late, as with bank debits) still gets the whole window. Orders
-    with any refund wait for a person, and so do Stripe subscription orders
-    and renewals (whose refunds newer Stripe API versions do not expose
-    reliably on webhooks) and renewals when recurring commission is switched
-    off. Returns how many were approved."""
+    with any refund or any review reason wait for a person, and so do Stripe
+    subscription orders and renewals (whose refunds newer Stripe API versions
+    do not expose reliably on webhooks) and renewals when recurring commission
+    is switched off. Returns how many were approved."""
     settings = current_settings()
     if settings[KEY_ENABLED] != "1" or settings[KEY_AUTO_APPROVE] != "1":
         return 0
@@ -2103,6 +2140,7 @@ def auto_approve():
         ids = [row["id"] for row in conn.execute(
             f"""SELECT id FROM affiliate_conversions
                 WHERE status = 'pending' AND refunded_amount IS NULL
+                  AND cardinality(flags) = 0
                   AND partner_id IS NOT NULL
                   AND EXISTS (SELECT 1 FROM users u WHERE u.id = partner_id
                                  AND u.active = 1 AND u.role = 'partner')
@@ -2594,7 +2632,7 @@ def list_conversions(user, filters):
         rows = conn.execute(
             f"""SELECT c.id, c.order_id, c.source, c.status, c.amount, c.refunded_amount,
                        c.currency, c.occurred_at, c.received_at, c.partner_id,
-                       c.is_renewal,
+                       c.is_renewal, c.flags,
                        (c.is_renewal AND c.subscription_id IS NOT NULL
                         AND EXISTS (SELECT 1 FROM affiliate_conversions init
                                      WHERE init.subscription_id = c.subscription_id
@@ -2647,6 +2685,7 @@ def list_conversions(user, filters):
             "commission": None if commission is None else f"{money(commission):.2f}",
             "commission_paid": bool(row["commission_paid_at"]),
             "is_renewal": bool(row["is_renewal"]),
+            "flags": list(row["flags"] or []),
             "initial_order_cancelled": bool(row["initial_order_cancelled"]),
             "partner_active": bool(row["partner_active"]),
             "partner_state": partner_state,
