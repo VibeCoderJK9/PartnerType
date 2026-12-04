@@ -1742,3 +1742,48 @@ def test_link_pricing_never_nests_db_connections_and_batches_partner_rate_lookup
     assert direct[default_a["id"]]["pending_commission"] == f"{expected_default_a:.2f}"
     assert direct[named_a["id"]]["pending_commission"] == f"{expected_named_a:.2f}"
     assert direct[named_b["id"]]["pending_commission"] == f"{expected_named_b:.2f}"
+
+
+def test_partner_cannot_revoke_or_download_qr_while_programme_is_off_while_staff_can(
+        admin_user, manager_user, partner_user, call_api, call_api_raw):
+    admin_token = login(call_api, admin_user)
+    manager_token = login(call_api, manager_user)
+    partner_token = login(call_api, partner_user)
+
+    # Admin creates a named link in advance while the affiliate programme is off.
+    status, created = call_api(
+        "POST", ADMIN_LINKS, token=admin_token,
+        body={"partner_id": partner_user["id"], "name": "Prelaunch"},
+    )
+    assert status == 201, created
+
+    # Partner cannot revoke the link or download its QR code while the programme is off.
+    status, rev_body = call_api(
+        "POST", f"/api/affiliate/me/links/{created['id']}/revoke",
+        body={}, token=partner_token,
+    )
+    assert (status, rev_body["code"]) == (404, "affiliate_disabled")
+    with get_conn() as conn:
+        assert conn.execute(
+            "SELECT revoked_at FROM affiliate_links WHERE id = ?", (created["id"],),
+        ).fetchone()["revoked_at"] is None
+
+    status, qr_body = call_api(
+        "GET", f"{ADMIN_LINKS}/{created['id']}/qr", token=partner_token,
+    )
+    assert (status, qr_body["code"]) == (404, "affiliate_disabled")
+
+    # Staff can still download QR codes and the administrator can still switch the link off.
+    expected_url = f"{Config.load().base_url}/r/{created['code']}"
+    for staff_token in (admin_token, manager_token):
+        qr_status, qr_headers, qr_data = _raw_response(
+            call_api_raw("GET", f"{ADMIN_LINKS}/{created['id']}/qr?format=svg", token=staff_token),
+        )
+        assert qr_status == 200
+        assert qr_headers["Content-Type"] == "image/svg+xml"
+        assert qr_data == affiliate.qr_bytes(expected_url, "svg")
+
+    status, admin_rev = call_api(
+        "POST", f"{ADMIN_LINKS}/{created['id']}/revoke", body={}, token=admin_token,
+    )
+    assert status == 200 and admin_rev["status"] == "revoked"

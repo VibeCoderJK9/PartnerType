@@ -684,6 +684,9 @@ def revoke_link(user, link_id, own=False):
     if own:
         if (user or {}).get("role") != "partner":
             raise PermissionError(t("Only a partner has a referral link."))
+        if not is_enabled():
+            raise AffiliateError(404, "affiliate_disabled",
+                                 t("The affiliate programme is switched off."))
     else:
         _require_link_admin(user)
     link_id = None if isinstance(link_id, bool) else _positive_int(link_id)
@@ -2949,6 +2952,11 @@ def handle_link_qr(handler, user, raw_id, qs):
     from api.authz import is_partner, is_staff_or_partner
     if not is_staff_or_partner(user):
         return 403, {"error": t("Access denied.")}
+    if is_partner(user) and not is_enabled():
+        return 404, {
+            "error": t("The affiliate programme is switched off."),
+            "code": "affiliate_disabled",
+        }
     fmt = (qs.get("format") or ["svg"])[0] if qs else "svg"
     if fmt not in _QR_CONTENT_TYPES:
         return 400, {"error": t("Choose the svg or png format.")}

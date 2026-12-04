@@ -380,11 +380,11 @@ and a sandboxed `Content-Security-Policy`.
 | Request | Who | Notes |
 |---|---|---|
 | `POST /api/affiliate/me/links` | partner | `name`, optional `landing_path`; `201` with the link; `404 affiliate_disabled` while the programme is off; `409 link_limit_reached`, `409 link_name_taken` (case-insensitive among active links), `409 link_rows_exhausted` |
-| `POST /api/affiliate/me/links/<id>/revoke` | partner | `200`; `404 not_found` (for missing or another partner's link); `409 already_revoked`; `409 default_link` for the Main link |
+| `POST /api/affiliate/me/links/<id>/revoke` | partner | `200`; `404 affiliate_disabled` while the programme is off; `404 not_found` (for missing or another partner's link); `409 already_revoked`; `409 default_link` for the Main link |
 | `GET /api/affiliate/links` | staff | filters `status` (`live` or `revoked`), `partner_id`, `page` (50 per page); live links first, each with per-link clicks, purchases, renewals and commission |
 | `POST /api/affiliate/links` | administrator | `partner_id`, `name`, optional `landing_path`; works while the programme is on or off; `201` with the link; `409 link_limit_reached`, `409 link_name_taken`, `409 link_rows_exhausted` |
 | `POST /api/affiliate/links/<id>/revoke` | administrator | `200`; `404 not_found`; `409 already_revoked`; `409 default_link` for the Main link; switched-off links stay in the list with their history |
-| `GET /api/affiliate/links/<id>/qr` | staff or link's partner | query `format` (`svg` default, or `png`); `200` SVG or PNG attachment for an active link; `400` for another format; `404` for a missing, switched-off or another partner's link |
+| `GET /api/affiliate/links/<id>/qr` | staff or link's partner | query `format` (`svg` default, or `png`); `200` SVG or PNG attachment for an active link (staff also while the programme is off); `400` for another format; `404 affiliate_disabled` for a partner while the programme is off; `404` for a missing, switched-off or another partner's link |
 
 ## Approving and paying
 
