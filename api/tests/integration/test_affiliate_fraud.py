@@ -1334,3 +1334,111 @@ def test_a_failing_audit_write_never_fails_the_order(secret, partner_user, bell)
     assert result["status"] == "pending"
     assert _flags_of("BROKEN-2") == ["fast_purchase"]
     notify.assert_called_once()
+
+
+# ─── Partners never learn a reason ───────────────────────────────────────────
+
+PARTNER_ORDER_KEYS = {
+    "id", "order_id", "status", "amount", "currency", "occurred_at", "commission",
+    "is_renewal", "attribution"}
+
+
+def _reasons_in(value):
+    """The reason codes found in the text of `value`."""
+    text = json.dumps(value, default=str, ensure_ascii=False)
+    return [code for code in affiliate.FLAG_CODES if code in text]
+
+
+@pytest.fixture
+def flagged_and_clean(secret, partner_user, admin_user):
+    """A pending order of the partner carrying every reason, and an approved clean one."""
+    link = link_for(partner_user)
+    clean = _report(secret, "SAFE-1", click_for(link, partner_user, age_seconds=3600))
+    flagged = _report(secret, "SAFE-2", click_for(link, partner_user, age_seconds=3600))
+    flag_order(flagged["conversion_id"], *affiliate.FLAG_CODES)
+    [approved] = affiliate.approve(admin_user, [clean["conversion_id"]])
+    assert approved["result"] == "approved"
+    return flagged["conversion_id"], clean["conversion_id"]
+
+
+def test_the_partner_list_shows_a_flagged_order_as_plain_pending(
+        flagged_and_clean, partner_user, call_api):
+    flagged_id, clean_id = flagged_and_clean
+
+    status, body = call_api("GET", "/api/affiliate/me", token=login(call_api, partner_user))
+
+    assert status == 200
+    shown = {item["order_id"]: item for item in body["orders"]}
+    assert set(shown) == {"SAFE-1", "SAFE-2"}
+    assert shown["SAFE-2"]["status"] == "pending"
+    assert shown["SAFE-1"]["status"] == "approved"
+    for item in shown.values():
+        assert set(item) == PARTNER_ORDER_KEYS
+    assert "flags" not in json.dumps(body)
+    assert _reasons_in(body) == []
+
+
+def test_read_orders_gives_a_partner_the_same_plain_items(flagged_and_clean, partner_user):
+    items = affiliate.read_orders(partner_user)
+    assert {item["order_id"]: item["status"] for item in items} == {
+        "SAFE-1": "approved", "SAFE-2": "pending"}
+    for item in items:
+        assert set(item) == PARTNER_ORDER_KEYS
+    assert _reasons_in(items) == []
+
+
+def test_the_gdpr_export_of_a_partner_holds_no_reason(secret, partner_user, mocker):
+    from api import gdpr
+    mocker.stopall()
+    link = link_for(partner_user)
+    flagged = _report(secret, "GDPR-1", click_for(link, partner_user, age_seconds=2))
+    flag_order(flagged["conversion_id"], *affiliate.FLAG_CODES)
+    with get_conn() as conn:
+        assert conn.execute(
+            "SELECT count(*) AS n FROM audit_log WHERE action = 'affiliate.flag'"
+        ).fetchone()["n"] == 1
+
+    document = gdpr.export_person(partner_user["email"])
+
+    assert [row["order_id"] for row in document["affiliate_orders"]] == ["GDPR-1"]
+    assert all("flags" not in row for row in document["affiliate_orders"])
+    assert _reasons_in(document) == []
+
+
+def test_outgoing_events_of_a_flagged_order_carry_no_reason(
+        secret, partner_user, admin_user):
+    from api.tests.integration.test_webhooks_events import EXPECTED_KEYS
+    from api.tests.integration.webhook_helpers import endpoint_for, outbox
+    endpoint_for(events=("affiliate.conversion_created", "affiliate.conversion_approved"))
+
+    arrived = _report(secret, "EVENT-1", _fast_click(partner_user))
+    assert _flags_of("EVENT-1") == ["fast_purchase"]
+    [created] = outbox()
+    assert created["type"] == "affiliate.conversion_created"
+    assert set(json.loads(created["body"])["data"]) == EXPECTED_KEYS[created["type"]]
+    assert _reasons_in(created["body"]) == []
+
+    [approved] = affiliate.approve(admin_user, [arrived["conversion_id"]], confirm_flagged=True)
+    assert approved["result"] == "approved"
+    sent = [event for event in outbox() if event["type"] == "affiliate.conversion_approved"]
+    assert len(sent) == 1
+    assert set(json.loads(sent[0]["body"])["data"]) == EXPECTED_KEYS[sent[0]["type"]]
+    assert _reasons_in(sent[0]["body"]) == []
+
+
+def test_the_partner_is_told_nothing_about_a_reason(
+        secret, partner_user, admin_user, mocker):
+    mocker.stopall()
+    arrived = _report(secret, "TOLD-1", _fast_click(partner_user))
+    flag_order(arrived["conversion_id"], *affiliate.FLAG_CODES)
+    affiliate.approve(admin_user, [arrived["conversion_id"]], confirm_flagged=True)
+
+    with get_conn() as conn:
+        rows = [dict(row) for row in conn.execute(
+            "SELECT * FROM notifications WHERE user_id = ?", (partner_user["id"],)).fetchall()]
+        flagged_bells = conn.execute(
+            "SELECT count(*) AS n FROM notifications WHERE title_key = ?",
+            ("ntf_affiliate_flagged_title",)).fetchone()["n"]
+    assert flagged_bells == 1
+    assert all(row["title_key"] != "ntf_affiliate_flagged_title" for row in rows)
+    assert _reasons_in(rows) == []

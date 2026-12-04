@@ -1,4 +1,6 @@
 """The AI assistant and the MCP gateway may read shop orders, never decide them."""
+import json
+
 import pytest
 
 from api import affiliate, agent_tools
@@ -6,7 +8,8 @@ from api.agent_tools import GatewayToolError, execute_gateway_tool, execute_tool
 from api.postgres import user_context
 from api.tests.integration import gateway_helpers as gh
 from api.tests.integration.affiliate_helpers import (
-    BROWSER_UA, ORDER, campaign_for, enable, link_for, post_webhook, set_affiliate_settings,
+    BROWSER_UA, ORDER, campaign_for, enable, flag_order, link_for, post_webhook,
+    set_affiliate_settings,
 )
 
 
@@ -71,6 +74,60 @@ def test_the_gateway_scopes_a_partner_and_hides_money_by_default(orders, partner
     [item] = result["untrusted_data"]
     assert item["order_id"] == "T-0"
     assert "commission" not in item
+
+
+GATEWAY_ORDER_KEYS = {
+    "id", "order_id", "status", "amount", "currency", "occurred_at", "commission",
+    "partner_name"}
+
+
+@pytest.fixture
+def flagged(orders, admin_user, partner_user):
+    """A pending order of the gold partner that carries every review reason."""
+    from api.db import get_conn
+    with get_conn() as conn:
+        code = conn.execute("SELECT code FROM affiliate_links WHERE partner_id = ?",
+                            (partner_user["id"],)).fetchone()["code"]
+    secret = enable(admin_user)
+    conversion_id = post_webhook(
+        secret, {**ORDER, "order_id": "T-FLAG", "ref": code}).get_json()["conversion_id"]
+    flag_order(conversion_id, *affiliate.FLAG_CODES)
+    return conversion_id
+
+
+def _codes_in(value):
+    text = json.dumps(value, default=str, ensure_ascii=False)
+    return [code for code in affiliate.FLAG_CODES if code in text]
+
+
+def test_the_assistant_shows_a_partner_a_flagged_order_as_plain_pending(flagged, partner_user):
+    result = _run(partner_user, "list_affiliate_orders")
+
+    items = {item["order_id"]: item for item in result["untrusted_data"]}
+    assert items["T-FLAG"]["status"] == "pending"
+    for item in items.values():
+        assert "flags" not in item and "flags_inherited" not in item
+    assert _codes_in(result) == []
+
+
+def test_the_assistant_shows_the_reasons_to_the_administrator(flagged, admin_user):
+    result = _run(admin_user, "list_affiliate_orders", {"status": "pending"})
+
+    items = {item["order_id"]: item for item in result["untrusted_data"]}
+    assert items["T-FLAG"]["flags"] == list(affiliate.FLAG_CODES)
+
+
+def test_the_gateway_shows_no_reason_to_a_partner_or_to_staff(
+        flagged, admin_user, partner_user):
+    gh.set_integration_settings(
+        enabled=True, partners=True, field_groups=("commissions", "contact"))
+    for user in (partner_user, admin_user):
+        result = _gateway(user)
+        items = {item["order_id"]: item for item in result["untrusted_data"]}
+        assert items["T-FLAG"]["status"] == "pending"
+        for item in items.values():
+            assert set(item) <= GATEWAY_ORDER_KEYS
+        assert _codes_in(result) == []
 
 
 def test_the_gateway_shows_commission_and_names_only_when_shared(orders, admin_user):
