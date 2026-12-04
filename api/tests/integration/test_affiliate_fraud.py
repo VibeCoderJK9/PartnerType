@@ -1,4 +1,6 @@
 """Orders that wait for a person: review reasons on arrival and every approval path."""
+import contextvars
+import threading
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -183,6 +185,123 @@ def test_a_changed_setting_applies_to_later_orders_only(secret, partner_user):
     _report(secret, "OFF-1", click_for(link, partner_user, age_seconds=2))
     assert _flags_of("OFF-1") == []
     assert _flags_of("BEFORE-1") == ["fast_purchase"]
+
+
+# ─── Several orders from one click ───────────────────────────────────────────
+
+def test_renewals_neither_count_nor_get_flagged_for_the_click(
+        secret, partner_user):
+    set_affiliate_settings(recurring_months="12")
+    click = click_for(link_for(partner_user), partner_user)
+    _subscription_order(secret, "RN-1", "sub-rn", ref=click)
+    for number in (2, 3, 4):
+        _subscription_order(secret, f"RN-{number}", "sub-rn")
+    assert [row["is_renewal"] for row in conversions()] == [False, True, True, True]
+    assert [_flags_of(f"RN-{number}") for number in (1, 2, 3, 4)] == [[], [], [], []]
+
+    # Only the first payment of the subscription counts toward the click.
+    _report(secret, "RN-L2", click)
+    _report(secret, "RN-L3", click)
+    assert _flags_of("RN-L2") == []
+    assert _flags_of("RN-L3") == ["click_orders"]
+
+
+def test_every_click_has_its_own_count(secret, partner_user):
+    link = link_for(partner_user)
+    first, second = click_for(link, partner_user), click_for(link, partner_user)
+    for number in (1, 2):
+        _report(secret, f"K1-{number}", first)
+    for number in (1, 2):
+        _report(secret, f"K2-{number}", second)
+    assert [_flags_of(f"K1-{number}") for number in (1, 2)] == [[], []]
+    assert [_flags_of(f"K2-{number}") for number in (1, 2)] == [[], []]
+    _report(secret, "K2-3", second)
+    assert _flags_of("K2-3") == ["click_orders"]
+    _report(secret, "K1-3", first)
+    assert _flags_of("K1-3") == ["click_orders"]
+
+
+def test_a_discount_code_order_on_the_click_counts_without_being_flagged(
+        secret, partner_user):
+    coupon_for(partner_user, discount_code="SUMMER10")
+    click = click_for(link_for(partner_user), partner_user)
+    _report(secret, "CODE-1", click)
+    code_order = _report(secret, "CODE-2", click, coupon="SUMMER10")
+    assert code_order["status"] == "pending"
+    assert next(row for row in conversions()
+                if row["order_id"] == "CODE-2")["attribution"] == "code"
+    _report(secret, "CODE-3", click, coupon="SUMMER10")
+    assert _flags_of("CODE-2") == []
+    assert _flags_of("CODE-3") == []
+
+    _report(secret, "CODE-4", click)
+    assert _flags_of("CODE-4") == ["click_orders"]
+
+
+def test_the_limit_decides_which_order_waits(secret, partner_user):
+    link = link_for(partner_user)
+    set_fraud_settings(click_orders_limit="2")
+    click = click_for(link, partner_user)
+    _report(secret, "LIM-1", click)
+    _report(secret, "LIM-2", click)
+    assert _flags_of("LIM-1") == []
+    assert _flags_of("LIM-2") == ["click_orders"]
+
+    set_fraud_settings(click_orders_limit="5")
+    _report(secret, "LIM-3", click)
+    assert _flags_of("LIM-3") == []
+    assert _flags_of("LIM-2") == ["click_orders"]
+
+
+def test_a_switched_off_click_count_flags_nothing_and_keeps_earlier_flags(
+        secret, partner_user):
+    click = click_for(link_for(partner_user), partner_user)
+    for number in (1, 2, 3):
+        _report(secret, f"OFF-{number}", click)
+    assert _flags_of("OFF-3") == ["click_orders"]
+
+    set_fraud_settings(flag_click_orders="0")
+    _report(secret, "OFF-4", click)
+    _report(secret, "OFF-5", click)
+    assert _flags_of("OFF-4") == []
+    assert _flags_of("OFF-5") == []
+    assert _flags_of("OFF-3") == ["click_orders"]
+
+
+def test_orders_that_arrive_together_are_counted_one_after_the_other(
+        secret, partner_user, monkeypatch):
+    click = click_for(link_for(partner_user), partner_user)
+    _report(secret, "RACE-1", click)
+
+    original = affiliate._fraud_flags
+    second = {}
+    started = []
+
+    def second_arrival():
+        second["response"] = post_webhook(
+            secret, {**ORDER, "order_id": "RACE-3", "ref": click})
+
+    def racing(*args, **kwargs):
+        # The first order has taken the click lock and is about to count; the
+        # second one arrives now and has to wait for it.
+        if not started:
+            thread = threading.Thread(
+                target=contextvars.copy_context().run, args=(second_arrival,))
+            started.append(thread)
+            thread.start()
+            thread.join(timeout=1.5)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(affiliate, "_fraud_flags", racing)
+    _report(secret, "RACE-2", click)
+    started[0].join(timeout=30)
+    assert not started[0].is_alive()
+
+    assert second["response"].status_code == 200
+    assert second["response"].get_json()["status"] == "pending"
+    assert [row["order_id"] for row in conversions()] == ["RACE-1", "RACE-2", "RACE-3"]
+    assert _flags_of("RACE-2") == []
+    assert _flags_of("RACE-3") == ["click_orders"]
 
 
 # ─── Deciding on flagged orders ──────────────────────────────────────────────
