@@ -2375,15 +2375,34 @@ def register(app, config):
 
 # ─── PARTNER AND ADMIN API (cookie router) ───────────────────────────────────
 
-def link_results(conn, link_ids):
-    """Per-link clicks, purchases, renewals and commission for `link_ids`.
-
-    Counts only link-attributed orders (`attribution = 'link'`) so discount code
-    orders and manually assigned orders stay outside every link row. Pending
-    commission is priced exclusively by leads.affiliate_commission_forecast.
-    """
-    from api import leads
+def _fetch_link_activity(conn, link_ids):
+    """Fetch per-link click counts and link-attributed conversion rows."""
     ids = list(dict.fromkeys(link_ids))
+    if not ids:
+        return [], [], []
+    click_rows = conn.execute(
+        """SELECT link_id, count(*) AS n
+             FROM affiliate_clicks
+            WHERE link_id = ANY(?)
+            GROUP BY link_id""",
+        (ids,),
+    ).fetchall()
+    order_rows = conn.execute(
+        """SELECT c.id, c.link_id, c.partner_id, c.status, c.amount,
+                  c.refunded_amount, c.is_renewal, l.commission
+             FROM affiliate_conversions c
+             LEFT JOIN leads l ON l.id = c.lead_id
+            WHERE c.attribution = 'link'
+              AND c.link_id = ANY(?)
+              AND c.status IN ('pending', 'approved', 'refund_after_approval')""",
+        (ids,),
+    ).fetchall()
+    return ids, click_rows, order_rows
+
+
+def _price_link_results(ids, click_rows, order_rows, forecast=None, pending_by_id=None):
+    """Aggregate fetched click and order rows into per-link counters and money."""
+    from api import leads
     if not ids:
         return {}
     results = {
@@ -2397,27 +2416,12 @@ def link_results(conn, link_ids):
         }
         for link_id in ids
     }
-    click_rows = conn.execute(
-        """SELECT link_id, count(*) AS n
-             FROM affiliate_clicks
-            WHERE link_id = ANY(?)
-            GROUP BY link_id""",
-        (ids,),
-    ).fetchall()
     for row in click_rows:
         entry = results.get(row["link_id"])
         if entry is not None:
             entry["clicks"] = row["n"]
-    order_rows = conn.execute(
-        """SELECT c.link_id, c.partner_id, c.status, c.amount,
-                  c.refunded_amount, c.is_renewal, l.commission
-             FROM affiliate_conversions c
-             LEFT JOIN leads l ON l.id = c.lead_id
-            WHERE c.attribution = 'link'
-              AND c.link_id = ANY(?)
-              AND c.status IN ('pending', 'approved', 'refund_after_approval')""",
-        (ids,),
-    ).fetchall()
+    if forecast is None:
+        forecast = leads.affiliate_commission_forecaster()
     for row in order_rows:
         entry = results.get(row["link_id"])
         if entry is None:
@@ -2429,16 +2433,36 @@ def link_results(conn, link_ids):
         if row["status"] == "pending":
             entry["pending_count"] += 1
             if row["partner_id"] is not None:
-                net = money(row["amount"]) - money(row["refunded_amount"] or 0)
-                entry["pending_commission"] += Decimal(str(
-                    leads.affiliate_commission_forecast(row["partner_id"], net)
-                ))
+                if pending_by_id is not None and row["id"] in pending_by_id:
+                    amount = pending_by_id[row["id"]]
+                else:
+                    net = money(row["amount"]) - money(row["refunded_amount"] or 0)
+                    amount = Decimal(str(forecast(row["partner_id"], net)))
+                entry["pending_commission"] += amount
         else:
             entry["approved_commission"] += money(row["commission"] or 0)
     for entry in results.values():
         entry["pending_commission"] = f"{money(entry['pending_commission']):.2f}"
         entry["approved_commission"] = f"{money(entry['approved_commission']):.2f}"
     return results
+
+
+def link_results(conn, link_ids):
+    """Per-link clicks, purchases, renewals and commission for `link_ids`.
+
+    Counts only link-attributed orders (`attribution = 'link'`) so discount code
+    orders and manually assigned orders stay outside every link row. Pending
+    commission is priced using the same commission rules as
+    leads.affiliate_commission_forecast without opening a nested connection.
+    """
+    from api import leads
+    ids, click_rows, order_rows = _fetch_link_activity(conn, link_ids)
+    if not ids:
+        return {}
+    return _price_link_results(
+        ids, click_rows, order_rows,
+        forecast=leads.affiliate_commission_forecaster(conn=conn),
+    )
 
 
 def _links_of(conn, partner_id):
@@ -2459,12 +2483,14 @@ def my_summary(user):
     try:
         link = _live_link(conn, user["id"])
         partner_links = _links_of(conn, user["id"])
-        per_link = link_results(conn, [row["id"] for row in partner_links])
+        link_ids, click_rows, link_order_rows = _fetch_link_activity(
+            conn, [row["id"] for row in partner_links],
+        )
         clicks = conn.execute(
             "SELECT count(*) AS n FROM affiliate_clicks WHERE partner_id = ?",
             (user["id"],)).fetchone()["n"]
         rows = conn.execute(
-            """SELECT c.status, c.amount, c.refunded_amount, c.is_renewal, l.commission
+            """SELECT c.id, c.status, c.amount, c.refunded_amount, c.is_renewal, l.commission
                  FROM affiliate_conversions c
                  LEFT JOIN leads l ON l.id = c.lead_id
                 WHERE c.partner_id = ?
@@ -2477,14 +2503,22 @@ def my_summary(user):
             (user["id"],)).fetchall()
     finally:
         conn.close()
+    forecast = leads.affiliate_commission_forecaster()
     pending = [row for row in rows if row["status"] == "pending"]
     renewals = sum(1 for row in rows if row["is_renewal"])
-    pending_commission = sum(
-        Decimal(str(leads.affiliate_commission_forecast(
-            user["id"], money(row["amount"]) - money(row["refunded_amount"] or 0))))
-        for row in pending)
+    pending_by_id = {
+        row["id"]: Decimal(str(forecast(
+            user["id"], money(row["amount"]) - money(row["refunded_amount"] or 0),
+        )))
+        for row in pending
+    }
+    pending_commission = sum(pending_by_id.values(), Decimal("0"))
     approved_commission = sum(
         money(row["commission"] or 0) for row in rows if row["status"] != "pending")
+    per_link = _price_link_results(
+        link_ids, click_rows, link_order_rows,
+        forecast=forecast, pending_by_id=pending_by_id,
+    )
     from api.config import Config
     base_url = Config.load().base_url
     link = dict(link) if link else None
@@ -2509,7 +2543,7 @@ def my_summary(user):
         "pending_commission": f"{money(pending_commission):.2f}",
         "approved_commission": f"{money(approved_commission):.2f}",
         "currency": settings["currency"],
-        "orders": read_orders(user, limit=20),
+        "orders": _read_orders(user, limit=20, forecast=forecast),
     }
 
 
@@ -2579,6 +2613,7 @@ def list_conversions(user, filters):
         ).fetchall()
     finally:
         conn.close()
+    forecast = leads.affiliate_commission_forecaster()
     items = []
     for row in rows:
         item = dict(row)
@@ -2596,7 +2631,7 @@ def list_conversions(user, filters):
         if row["status"] == "pending":
             # A deleted partner leaves a pending order with nobody to earn on it.
             commission = (None if row["partner_id"] is None
-                          else leads.affiliate_commission_forecast(row["partner_id"], net))
+                          else forecast(row["partner_id"], net))
         else:
             commission = row["commission"]
         item.update({
@@ -2843,9 +2878,12 @@ def list_links(user, filters):
                  LIMIT ? OFFSET ?""",
             params + [PAGE_SIZE, (page - 1) * PAGE_SIZE],
         ).fetchall()
-        results = link_results(conn, [row["id"] for row in rows])
+        link_ids, click_rows, order_rows = _fetch_link_activity(
+            conn, [row["id"] for row in rows],
+        )
     finally:
         conn.close()
+    results = _price_link_results(link_ids, click_rows, order_rows)
     from api.config import Config
     base_url = Config.load().base_url
     return {
@@ -2952,9 +2990,7 @@ def _route_me(user, groups, qs, body):
     return 200, my_summary(user)
 
 
-def read_orders(user, status=None, limit=20):
-    """Orders the user may see, newest first, for the AI assistant and the
-    gateway. Reading only: no decision is ever made through here."""
+def _read_orders(user, status=None, limit=20, forecast=None):
     from api import leads
     role = (user or {}).get("role")
     if role not in ("admin", "manager", "partner"):
@@ -2979,10 +3015,12 @@ def read_orders(user, status=None, limit=20):
             params + [limit]).fetchall()
     finally:
         conn.close()
+    if forecast is None:
+        forecast = leads.affiliate_commission_forecaster()
     items = []
     for row in rows:
         net = money(row["amount"]) - money(row["refunded_amount"] or 0)
-        commission = (leads.affiliate_commission_forecast(user["id"], net)
+        commission = (forecast(user["id"], net)
                       if row["status"] == "pending" else row["commission"])
         items.append({
             "id": row["id"], "order_id": row["order_id"], "status": row["status"],
@@ -2993,6 +3031,12 @@ def read_orders(user, status=None, limit=20):
             "attribution": row["attribution"],
         })
     return items
+
+
+def read_orders(user, status=None, limit=20):
+    """Orders the user may see, newest first, for the AI assistant and the
+    gateway. Reading only: no decision is ever made through here."""
+    return _read_orders(user, status=status, limit=limit)
 
 
 def read_links(user, status=None, partner_id=None, limit=20):
@@ -3029,9 +3073,12 @@ def read_links(user, status=None, partner_id=None, limit=20):
         elif status == "revoked":
             rows = [row for row in rows if row["revoked_at"] is not None]
         rows = rows[:limit]
-        results = link_results(conn, [row["id"] for row in rows])
+        link_ids, click_rows, order_rows = _fetch_link_activity(
+            conn, [row["id"] for row in rows],
+        )
     finally:
         conn.close()
+    results = _price_link_results(link_ids, click_rows, order_rows)
     from api.config import Config
     base_url = Config.load().base_url
     return [{**_link_view(row, base_url), **results[row["id"]]} for row in rows]

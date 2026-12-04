@@ -1605,3 +1605,140 @@ def test_qr_allows_admin_and_manager_and_blocks_observer_and_signed_out(
 
     status, _ = call_api("GET", f"{ADMIN_LINKS}/{link['id']}/qr")
     assert status == 401
+
+
+def test_link_pricing_never_nests_db_connections_and_batches_partner_rate_lookups(
+        admin_user, partner_user, partner_user_bronze, monkeypatch):
+    from api import partner_bonuses, postgres
+
+    set_affiliate_settings(shop_url=SHOP)
+    secret = affiliate.create_webhook_secret(admin_user)["secret"]
+    default_a = link_for(partner_user)
+    named_a = campaign_for(partner_user, "Newsletter", "/pricing")
+    named_b = campaign_for(partner_user_bronze, "Bronze", "/bronze")
+
+    orders = [
+        ("POOL-A1", default_a["code"], "1000.00"),
+        ("POOL-A2", default_a["code"], "500.00"),
+        ("POOL-A3", named_a["code"], "750.00"),
+        ("POOL-A4", named_a["code"], "250.00"),
+        ("POOL-B1", named_b["code"], "600.00"),
+        ("POOL-B2", named_b["code"], "400.00"),
+    ]
+    for order_id, ref, amount in orders:
+        resp = post_webhook(secret, {**ORDER, "order_id": order_id, "ref": ref, "amount": amount})
+        assert resp.status_code == 200 and resp.get_json()["status"] == "pending"
+
+    expected_default_a = (
+        Decimal(str(leads.affiliate_commission_forecast(partner_user["id"], Decimal("1000.00"))))
+        + Decimal(str(leads.affiliate_commission_forecast(partner_user["id"], Decimal("500.00"))))
+    )
+    expected_named_a = (
+        Decimal(str(leads.affiliate_commission_forecast(partner_user["id"], Decimal("750.00"))))
+        + Decimal(str(leads.affiliate_commission_forecast(partner_user["id"], Decimal("250.00"))))
+    )
+    expected_named_b = (
+        Decimal(str(leads.affiliate_commission_forecast(partner_user_bronze["id"], Decimal("600.00"))))
+        + Decimal(str(leads.affiliate_commission_forecast(partner_user_bronze["id"], Decimal("400.00"))))
+    )
+
+    state = {"active": 0, "max_depth": 0}
+    orig_init = postgres.Connection.__init__
+    orig_close = postgres.Connection.close
+
+    def tracked_init(self):
+        orig_init(self)
+        state["active"] += 1
+        state["max_depth"] = max(state["max_depth"], state["active"])
+
+    def tracked_close(self):
+        was_closed = self.closed
+        orig_close(self)
+        if not was_closed:
+            state["active"] -= 1
+
+    monkeypatch.setattr(postgres.Connection, "__init__", tracked_init)
+    monkeypatch.setattr(postgres.Connection, "close", tracked_close)
+
+    summary_calls = []
+    orig_summary = partner_bonuses.get_partner_summary
+
+    def spy_summary(partner_id):
+        summary_calls.append(partner_id)
+        return orig_summary(partner_id)
+
+    queue_calls = []
+    orig_get_setting = leads.get_setting
+
+    def spy_setting(key):
+        if key == "lead_queue_shares":
+            queue_calls.append(key)
+        return orig_get_setting(key)
+
+    monkeypatch.setattr(partner_bonuses, "get_partner_summary", spy_summary)
+    monkeypatch.setattr(leads, "get_setting", spy_setting)
+
+    def reset_counters():
+        state["active"] = 0
+        state["max_depth"] = 0
+        summary_calls.clear()
+        queue_calls.clear()
+
+    # 1. Partner dashboard summary: 4 pending orders across 2 links -> depth <= 1, 1 lookup.
+    reset_counters()
+    with user_context(partner_user):
+        summary = affiliate.my_summary(partner_user)
+    assert state == {"active": 0, "max_depth": 1}
+    assert summary_calls == [partner_user["id"]]
+    assert queue_calls == ["lead_queue_shares"]
+    assert summary["pending_commission"] == f"{expected_default_a + expected_named_a:.2f}"
+    by_id = {row["id"]: row for row in summary["links"]}
+    assert by_id[default_a["id"]]["pending_commission"] == f"{expected_default_a:.2f}"
+    assert by_id[named_a["id"]]["pending_commission"] == f"{expected_named_a:.2f}"
+
+    # 2. Staff list_links: 6 pending orders across 2 partners -> depth <= 1, 1 lookup per partner.
+    reset_counters()
+    with user_context(admin_user):
+        listing = affiliate.list_links(admin_user, {})
+    assert state == {"active": 0, "max_depth": 1}
+    assert sorted(summary_calls) == sorted([partner_user["id"], partner_user_bronze["id"]])
+    assert queue_calls == ["lead_queue_shares"]
+    staff_by_id = {row["id"]: row for row in listing["items"]}
+    assert staff_by_id[default_a["id"]]["pending_commission"] == f"{expected_default_a:.2f}"
+    assert staff_by_id[named_a["id"]]["pending_commission"] == f"{expected_named_a:.2f}"
+    assert staff_by_id[named_b["id"]]["pending_commission"] == f"{expected_named_b:.2f}"
+
+    # 3. Partner and staff read_links: depth <= 1, 1 lookup per partner.
+    reset_counters()
+    with user_context(partner_user):
+        partner_rows = affiliate.read_links(partner_user)
+    assert state == {"active": 0, "max_depth": 1}
+    assert summary_calls == [partner_user["id"]]
+    assert queue_calls == ["lead_queue_shares"]
+    assert {r["id"]: r["pending_commission"] for r in partner_rows} == {
+        default_a["id"]: f"{expected_default_a:.2f}",
+        named_a["id"]: f"{expected_named_a:.2f}",
+    }
+
+    reset_counters()
+    with user_context(admin_user):
+        staff_rows = affiliate.read_links(admin_user)
+    assert state == {"active": 0, "max_depth": 1}
+    assert sorted(summary_calls) == sorted([partner_user["id"], partner_user_bronze["id"]])
+    assert queue_calls == ["lead_queue_shares"]
+    assert {r["id"]: r["pending_commission"] for r in staff_rows} == {
+        default_a["id"]: f"{expected_default_a:.2f}",
+        named_a["id"]: f"{expected_named_a:.2f}",
+        named_b["id"]: f"{expected_named_b:.2f}",
+    }
+
+    # 4. Direct link_results(conn, ids) keeps depth <= 1 without checking out a nested connection.
+    reset_counters()
+    with user_context(admin_user), get_conn() as conn:
+        direct = affiliate.link_results(conn, [default_a["id"], named_a["id"], named_b["id"]])
+    assert state == {"active": 0, "max_depth": 1}
+    assert summary_calls == []
+    assert queue_calls == []
+    assert direct[default_a["id"]]["pending_commission"] == f"{expected_default_a:.2f}"
+    assert direct[named_a["id"]]["pending_commission"] == f"{expected_named_a:.2f}"
+    assert direct[named_b["id"]]["pending_commission"] == f"{expected_named_b:.2f}"
