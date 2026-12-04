@@ -26,6 +26,13 @@ def test_everything_is_off_by_default(admin_token, call_api):
     assert "window.PartnerTypeRefDays = 30;" in body["snippet"]
 
 
+def test_review_signals_are_on_by_default(admin_token, call_api):
+    status, body = call_api("GET", "/api/affiliate/settings", token=admin_token)
+    assert status == 200
+    assert body["flag_fast_purchase"] is True
+    assert body["fast_purchase_seconds"] == 10
+
+
 def test_the_administrator_changes_the_settings(admin_token, call_api):
     status, body = call_api("PATCH", "/api/affiliate/settings", token=admin_token, body={
         "enabled": True, "shop_url": "https://shop.example.com/", "cookie_days": 45,
@@ -68,6 +75,15 @@ def test_nobody_else_configures_it(who, request, admin_user, call_api):
     {"max_links": "10"},
     {"max_links": None},
     {"max_links": 1.5},
+    {"fast_purchase_seconds": 0},
+    {"fast_purchase_seconds": 121},
+    {"fast_purchase_seconds": True},
+    {"fast_purchase_seconds": "10"},
+    {"fast_purchase_seconds": None},
+    {"fast_purchase_seconds": 1.5},
+    {"flag_fast_purchase": "yes"},
+    {"flag_fast_purchase": 1},
+    {"flag_fast_purchase": None},
     {"currency": "EUR"},
     {"shop_url": "http://shop.example.com/"},
     {"shop_url": "javascript:alert(1)"},
@@ -133,6 +149,76 @@ def test_max_links_saves_within_bounds_and_is_audited(admin_token, call_api, moc
     assert entry is not None
     assert (entry["action"], entry["entity"], entry["entity_id"], entry["detail"]) == (
         "affiliate.settings", "settings", "affiliate_max_links", str(limit))
+
+
+@pytest.mark.parametrize("seconds", [1, 10, 120])
+def test_fast_purchase_seconds_saves_within_bounds_and_is_audited(
+        admin_token, call_api, mocker, seconds):
+    mocker.stopall()
+    status, body = call_api("PATCH", "/api/affiliate/settings", token=admin_token,
+                            body={"fast_purchase_seconds": seconds})
+    assert status == 200
+    assert body["fast_purchase_seconds"] == seconds
+    _, view = call_api("GET", "/api/affiliate/settings", token=admin_token)
+    assert view["fast_purchase_seconds"] == seconds
+    with get_conn() as conn:
+        entry = conn.execute(
+            """SELECT action, entity, entity_id, detail FROM audit_log
+                WHERE action = 'affiliate.settings'
+                  AND entity_id = 'affiliate_fast_purchase_seconds'
+                ORDER BY id DESC LIMIT 1""",
+        ).fetchone()
+    assert entry is not None
+    assert (entry["action"], entry["entity"], entry["entity_id"], entry["detail"]) == (
+        "affiliate.settings", "settings", "affiliate_fast_purchase_seconds", str(seconds))
+
+
+@pytest.mark.parametrize("switch", [True, False])
+def test_the_fast_purchase_switch_saves_and_is_audited(admin_token, call_api, mocker, switch):
+    mocker.stopall()
+    status, body = call_api("PATCH", "/api/affiliate/settings", token=admin_token,
+                            body={"flag_fast_purchase": switch})
+    assert status == 200
+    assert body["flag_fast_purchase"] is switch
+    _, view = call_api("GET", "/api/affiliate/settings", token=admin_token)
+    assert view["flag_fast_purchase"] is switch
+    with get_conn() as conn:
+        entry = conn.execute(
+            """SELECT action, entity, entity_id, detail FROM audit_log
+                WHERE action = 'affiliate.settings'
+                  AND entity_id = 'affiliate_flag_fast_purchase'
+                ORDER BY id DESC LIMIT 1""",
+        ).fetchone()
+    assert entry is not None
+    assert (entry["action"], entry["entity"], entry["entity_id"], entry["detail"]) == (
+        "affiliate.settings", "settings", "affiliate_flag_fast_purchase", "1" if switch else "0")
+
+
+def test_invalid_fast_purchase_values_leave_the_stored_values_unchanged(admin_token, call_api):
+    status, body = call_api("PATCH", "/api/affiliate/settings", token=admin_token, body={
+        "fast_purchase_seconds": 30, "flag_fast_purchase": False})
+    assert status == 200
+    assert (body["fast_purchase_seconds"], body["flag_fast_purchase"]) == (30, False)
+    for bad in (0, 121, True, False, "10", None, 1.5):
+        status, response = call_api("PATCH", "/api/affiliate/settings", token=admin_token,
+                                    body={"fast_purchase_seconds": bad})
+        assert status == 400, bad
+        assert response["error"]
+    for bad in ("yes", 1, None, "true"):
+        status, response = call_api("PATCH", "/api/affiliate/settings", token=admin_token,
+                                    body={"flag_fast_purchase": bad})
+        assert status == 400, bad
+        assert response["error"]
+    _, view = call_api("GET", "/api/affiliate/settings", token=admin_token)
+    assert (view["fast_purchase_seconds"], view["flag_fast_purchase"]) == (30, False)
+
+
+@pytest.mark.parametrize("who", ["manager_user", "partner_user"])
+def test_non_admin_cannot_change_the_fast_purchase_settings(who, request, admin_user, call_api):
+    token = login(call_api, request.getfixturevalue(who))
+    for body in ({"fast_purchase_seconds": 5}, {"flag_fast_purchase": False}):
+        status, _ = call_api("PATCH", "/api/affiliate/settings", token=token, body=body)
+        assert status == 403
 
 
 def test_invalid_max_links_leaves_stored_value_unchanged(admin_token, call_api):

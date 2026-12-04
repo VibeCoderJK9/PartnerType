@@ -7,7 +7,7 @@ import pytest
 from api import affiliate
 from api.db import get_conn
 from api.tests.integration.affiliate_helpers import (
-    client, conversions, coupon_for, link_for, login, set_affiliate_settings,
+    click_for, client, conversions, coupon_for, link_for, login, set_affiliate_settings,
 )
 
 STRIPE_SECRET = "whsec_" + "test" * 7  # a made-up fixture, built so scanners do not flag it
@@ -1294,3 +1294,30 @@ def test_a_free_trial_started_with_a_promotion_code_marks_the_subscription(
     [sub] = _subscriptions()
     assert (sub["partner_id"], sub["attribution"], sub["coupon_id"]) == (
         partner_user["id"], "code", coupon["id"])
+
+
+def test_a_checkout_order_is_timed_by_the_stripe_event_not_by_its_session(stripe, partner_user):
+    # The session was opened a minute ago, before the click; the payment came
+    # thirty seconds after the click.
+    click = click_for(link_for(partner_user), partner_user, age_seconds=30)
+    event = _session(ref=click)
+    event["created"] = int(time.time())
+    assert _send(event).get_json()["status"] == "pending"
+    [row] = conversions()
+    assert row["flags"] == []
+
+
+def test_a_checkout_paid_seconds_after_the_click_is_flagged(stripe, partner_user):
+    click = click_for(link_for(partner_user), partner_user, age_seconds=3)
+    event = _session(ref=click)
+    event["created"] = int(time.time())
+    assert _send(event).get_json()["status"] == "pending"
+    [row] = conversions()
+    assert row["flags"] == ["fast_purchase"]
+
+
+def test_a_checkout_without_an_event_time_falls_back_to_the_session_time(stripe, partner_user):
+    click = click_for(link_for(partner_user), partner_user, age_seconds=30)
+    assert _send(_session(ref=click)).get_json()["status"] == "pending"
+    [row] = conversions()
+    assert row["flags"] == ["fast_purchase"]
