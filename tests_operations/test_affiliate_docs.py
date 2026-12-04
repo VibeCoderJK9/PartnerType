@@ -1,11 +1,29 @@
 """The named-link guide shows the cases the validator is tested with."""
 from pathlib import Path
+import hashlib
 import re
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 GUIDE = PROJECT_ROOT / "docs" / "AFFILIATE.md"
 LANDING_TESTS = PROJECT_ROOT / "api" / "tests" / "unit" / "test_affiliate_landing.py"
+AFFILIATE_CODE = PROJECT_ROOT / "api" / "affiliate.py"
+FLAGS_MIGRATION = (
+    PROJECT_ROOT / "migrations" / "versions" / "0026_affiliate_fraud_flags.py"
+)
+
+REVIEW_CODES = ("self_referral", "click_orders", "refund_share", "fast_purchase")
+REVIEW_SETTINGS = (
+    "flag_self_referral",
+    "flag_click_orders",
+    "click_orders_limit",
+    "flag_refund_share",
+    "refund_share_percent",
+    "refund_share_window",
+    "refund_share_min_orders",
+    "flag_fast_purchase",
+    "fast_purchase_seconds",
+)
 
 REQUIRED_ROUTES = (
     "POST /api/affiliate/me/links",
@@ -17,15 +35,19 @@ REQUIRED_ROUTES = (
 )
 
 
-def _named_links_section():
+def _guide_section(heading):
     text = GUIDE.read_text(encoding="utf-8")
     match = re.search(
-        r"^## Named links\s*$(.*?)(?=^## |\Z)",
+        rf"^## {re.escape(heading)}\s*$(.*?)(?=^## |\Z)",
         text,
         flags=re.MULTILINE | re.DOTALL,
     )
-    assert match is not None, "Missing '## Named links' section in docs/AFFILIATE.md"
+    assert match is not None, f"Missing '## {heading}' section in docs/AFFILIATE.md"
     return match.group(1)
+
+
+def _named_links_section():
+    return _guide_section("Named links")
 
 
 def _extract_bullet_examples(section, heading):
@@ -89,3 +111,51 @@ def test_named_links_section_names_every_link_route_and_setting():
         f"Missing routes in '## Named links' of docs/AFFILIATE.md: {missing_routes}"
     )
     assert "max_links" in section, "Missing setting name 'max_links' in '## Named links'"
+
+
+def test_orders_to_review_section_names_every_reason_and_setting():
+    section = _guide_section("Orders to review")
+    missing = [
+        name for name in REVIEW_CODES + REVIEW_SETTINGS if f"`{name}`" not in section
+    ]
+    assert not missing, (
+        f"Missing in '## Orders to review' of docs/AFFILIATE.md: {missing}"
+    )
+
+
+def test_the_documented_hash_example_is_correct():
+    section = _guide_section("Orders to review")
+    match = re.search(r"SHA-256 of `([^`]+)` is `([0-9a-f]{64})`", section)
+    assert match is not None, (
+        "Missing the 'SHA-256 of `<e-mail>` is `<hex>`' line in '## Orders to review'"
+    )
+    email, documented = match.groups()
+    expected = hashlib.sha256(email.strip().lower().encode("utf-8")).hexdigest()
+    assert documented == expected
+
+
+def test_the_hash_field_is_documented_and_accepted():
+    section = _guide_section("Generic webhook")
+    assert re.search(r"^\| `buyer_email_sha256` \|", section, flags=re.MULTILINE), (
+        "Missing the `buyer_email_sha256` row in the field table of '## Generic webhook'"
+    )
+    source = AFFILIATE_CODE.read_text(encoding="utf-8")
+    fields = re.search(r"^_EVENT_FIELDS\s*=\s*\{(.*?)^\}", source,
+                       flags=re.MULTILINE | re.DOTALL)
+    assert fields is not None, "Missing _EVENT_FIELDS in api/affiliate.py"
+    assert '"buyer_email_sha256"' in fields.group(1)
+
+
+def test_documented_reasons_match_the_database():
+    migration = FLAGS_MIGRATION.read_text(encoding="utf-8")
+    array = re.search(r"ARRAY\[(.*?)\]", migration, flags=re.DOTALL)
+    assert array is not None, "Missing the ARRAY[...] list in the 0026 migration"
+    stored = set(re.findall(r"'([a-z_]+)'", array.group(1)))
+    section = _guide_section("Orders to review")
+    documented = set()
+    for line in section.splitlines():
+        row = re.match(r"^\| `([a-z_]+)` \|", line)
+        if row and row.group(1) in stored | set(REVIEW_CODES):
+            documented.add(row.group(1))
+    assert stored, "No reason codes found in the 0026 migration"
+    assert documented == stored
