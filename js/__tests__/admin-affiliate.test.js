@@ -672,4 +672,90 @@ describe("orders to review", () => {
     expect(host.querySelector("img")).toBeNull();
     expect(host.textContent).toContain("<img src=x onerror=alert(1)>");
   });
+
+  it("asks for a confirmation naming the reasons before approving a flagged order", async () => {
+    window.confirm = vi.fn(() => true);
+    const host = await mount([order({ flags: ["fast_purchase"] })]);
+    expect(host.querySelector('tr[data-id="1"] input[type="checkbox"]')).toBeNull();
+    host.querySelector('tr[data-id="1"] button').click();
+    await flush();
+    expect(window.confirm).toHaveBeenCalledTimes(1);
+    expect(window.confirm).toHaveBeenCalledWith(App.t("aff_flag_confirm",
+      { order: "A-1001", reasons: pl.aff_flag_fast_purchase }));
+    expect(ApiClient.post).toHaveBeenCalledWith("/api/affiliate/conversions/approve",
+      { ids: [1], confirm_flagged: true });
+  });
+
+  it("sends nothing when the administrator says no", async () => {
+    window.confirm = vi.fn(() => false);
+    const host = await mount([order({ flags: ["fast_purchase"] })]);
+    host.querySelector('tr[data-id="1"] button').click();
+    await flush();
+    expect(window.confirm).toHaveBeenCalledTimes(1);
+    expect(ApiClient.post).not.toHaveBeenCalled();
+  });
+
+  it("joins several reasons in the order the server sent them", async () => {
+    window.confirm = vi.fn(() => true);
+    const host = await mount([order({ flags: ["self_referral", "fast_purchase"] })]);
+    host.querySelector('tr[data-id="1"] button').click();
+    await flush();
+    expect(window.confirm).toHaveBeenCalledWith(App.t("aff_flag_confirm", {
+      order: "A-1001",
+      reasons: `${pl.aff_flag_self_referral}, ${pl.aff_flag_fast_purchase}`,
+    }));
+  });
+
+  it("confirms a renewal held by its first payment with the inherited reasons", async () => {
+    window.confirm = vi.fn(() => true);
+    const host = await mount([order({ is_renewal: true, flags_inherited: ["click_orders"] })]);
+    expect(host.querySelector('input[type="checkbox"]')).toBeNull();
+    host.querySelector('tr[data-id="1"] button').click();
+    await flush();
+    expect(window.confirm).toHaveBeenCalledWith(App.t("aff_flag_confirm",
+      { order: "A-1001", reasons: pl.aff_flag_click_orders }));
+    expect(ApiClient.post).toHaveBeenCalledWith("/api/affiliate/conversions/approve",
+      { ids: [1], confirm_flagged: true });
+  });
+
+  it("rejects a flagged order without a confirmation", async () => {
+    window.confirm = vi.fn(() => true);
+    const host = await mount([order({ flags: ["fast_purchase"] })]);
+    host.querySelectorAll('tr[data-id="1"] button')[1].click();
+    await flush();
+    expect(window.confirm).not.toHaveBeenCalled();
+    expect(ApiClient.post).toHaveBeenCalledWith("/api/affiliate/conversions/reject", { ids: [1] });
+  });
+
+  it("approves a clean pending order as before", async () => {
+    window.confirm = vi.fn(() => true);
+    const host = await mount([order()]);
+    host.querySelector('tr[data-id="1"] button').click();
+    await flush();
+    expect(window.confirm).not.toHaveBeenCalled();
+    expect(ApiClient.post).toHaveBeenCalledWith("/api/affiliate/conversions/approve", { ids: [1] });
+  });
+
+  it("leaves flagged orders out of the bulk selection", async () => {
+    const host = await mount([order({ flags: ["fast_purchase"] }),
+      order({ id: 2, order_id: "A-1002" })]);
+    expect(host.querySelectorAll('input[type="checkbox"]')).toHaveLength(1);
+    expect(host.querySelector('tr[data-id="2"] input[type="checkbox"]')).not.toBeNull();
+  });
+
+  it("says how many orders a bulk approval left for review", async () => {
+    const host = await mount([order(), order({ id: 2, order_id: "A-1002" })]);
+    for (const box of host.querySelectorAll('input[type="checkbox"]')) {
+      box.checked = true;
+      box.dispatchEvent(new Event("change"));
+    }
+    ApiClient.post.mockResolvedValue({ results: [
+      { id: 1, result: "flagged", status: "pending" },
+      { id: 2, result: "flagged", status: "pending" }] });
+    document.getElementById("aff-approve-selected").click();
+    await flush();
+    expect(showToast).toHaveBeenCalledWith("warning", App.t("aff_result_flagged",
+      { orders: App.pluralize(2, "unit_order") }), "");
+    expect(showToast).not.toHaveBeenCalledWith("success", expect.anything(), expect.anything());
+  });
 });

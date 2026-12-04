@@ -162,6 +162,26 @@ describe("my referral link", () => {
     expect(rows[1].textContent).toContain("—");
   });
 
+  it("shows a flagged order as plain pending, whatever extra fields arrive", async () => {
+    const card = await mount({
+      ...SUMMARY,
+      renewals: 0,
+      recurring_months: 12,
+      orders: [{
+        id: 12, order_id: "ORD-3", status: "pending", amount: "100.00",
+        currency: "PLN", occurred_at: "2026-12-01T10:00:00+00:00",
+        commission: null, is_renewal: false, flags: ["self_referral"],
+        flags_inherited: ["click_orders"],
+      }],
+    });
+    const row = card.querySelector("tbody tr");
+    expect(row.textContent).toContain(pl.aff_status_pending);
+    for (const key of Object.keys(pl).filter((name) => name.startsWith("aff_flag_"))) {
+      expect(card.textContent).not.toContain(pl[key]);
+    }
+    expect(card.textContent).not.toContain(pl.aff_status_review);
+  });
+
   it("renders hostile order_id in recent orders strictly as text", async () => {
     const hostile = '<script>window.pwned=1</script><img src=x onerror="alert(1)">';
     const card = await mount({

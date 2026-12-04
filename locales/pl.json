@@ -1890,6 +1890,8 @@
     "aff_flag_refund_share": "Wiele ostatnich zamówień partnera zostało zwróconych",
     "aff_flag_fast_purchase": "Zapłacono kilka sekund po kliknięciu",
     "aff_flag_inherited": "Czeka na decyzję o pierwszej płatności tej subskrypcji",
+    "aff_flag_confirm": "Zamówienie {order} jest oznaczone do sprawdzenia: {reasons}. Zatwierdzić je?",
+    "aff_result_flagged": "Czeka na sprawdzenie: {orders}. Zatwierdź każde osobno.",
     "aff_col_order": "Zamówienie",
     "aff_col_date": "Data",
     "aff_col_partner": "Partner",

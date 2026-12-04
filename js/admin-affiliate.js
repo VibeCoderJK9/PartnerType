@@ -121,6 +121,7 @@
     initial_order_cancelled: 'aff_result_initial_cancelled',
     recurring_disabled: 'aff_result_recurring_disabled',
     skipped: 'aff_result_skipped',
+    flagged: 'aff_result_flagged',
   };
 
   /** Money decisions: say what the server actually did, order by order. */
@@ -166,6 +167,20 @@
   function approve(ids) {
     return act(() => ApiClient.post(`${LIST_URL}/approve`, { ids }), 'aff_approved_toast',
       'approved');
+  }
+
+  /**
+   * An order that waits for review is approved on its own, after the
+   * administrator has read its reasons in the question.
+   */
+  function approveFlagged(item) {
+    const reasons = [...reasonLabels(ownFlags(item)), ...reasonLabels(inheritedFlags(item))]
+      .join(', ');
+    if (!window.confirm(App.t('aff_flag_confirm', { order: item.order_id, reasons }))) {
+      return undefined;
+    }
+    return act(() => ApiClient.post(`${LIST_URL}/approve`,
+      { ids: [item.id], confirm_flagged: true }), 'aff_approved_toast', 'approved');
   }
 
   function reject(ids) {
@@ -287,7 +302,8 @@
       cell.appendChild(no);
     } else if (item.status === 'pending') {
       const yes = button('btn btn-primary btn-sm', App.t('aff_approve'));
-      yes.addEventListener('click', () => approve([item.id]));
+      yes.addEventListener('click', () => (hasReasons(item)
+        ? approveFlagged(item) : approve([item.id])));
       const no = button('btn btn-secondary btn-sm', App.t('aff_reject'));
       no.addEventListener('click', () => reject([item.id]));
       cell.append(yes, no);
@@ -305,7 +321,7 @@
 
   function checkbox(item) {
     if (!isAdmin() || item.status !== 'pending' || item.partner_active === false
-      || initialOrderCancelled(item) || recurringDisabled(item)) {
+      || initialOrderCancelled(item) || recurringDisabled(item) || hasReasons(item)) {
       return el('span');
     }
     const box = document.createElement('input');
