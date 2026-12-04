@@ -111,6 +111,7 @@ def test_an_approval_is_announced_to_blocks_after_commit(admin_user, partner_use
 _LINK_BASE_KEYS = {
     "id", "code", "url", "name", "is_default", "landing_path", "status",
     "created_at", "revoked_at", "clicks", "purchases", "renewals", "pending_count",
+    "currency",
 }
 
 
@@ -176,6 +177,7 @@ def test_a_partner_reads_his_links_through_the_gateway(
     assert nl["purchases"] == 1
     assert nl["renewals"] == 1
     assert nl["pending_count"] == 1
+    assert nl["currency"] == "PLN"
     assert "pending_commission" not in nl
     assert "approved_commission" not in nl
     assert "partner_name" not in nl
@@ -199,17 +201,37 @@ def test_a_partner_reads_his_links_through_the_gateway(
     assert "partner_id" not in nl_money
 
 
-def test_partner_passing_another_partners_id_gets_empty_link_list(
+def test_partner_passing_partner_id_to_gateway_is_refused_without_oracle(
         partner_links, partner_user, partner_user_bronze):
     gh.set_integration_settings(enabled=True, partners=True)
 
-    foreign = _gateway_links(partner_user, {"partner_id": partner_user_bronze["id"]})
-    assert foreign["count"] == 0
-    assert foreign["total"] == 0
-    assert foreign["untrusted_data"] == []
+    with pytest.raises(GatewayToolError) as foreign_err:
+        _gateway_links(partner_user, {"partner_id": partner_user_bronze["id"]})
+    with pytest.raises(GatewayToolError) as own_err:
+        _gateway_links(partner_user, {"partner_id": partner_user["id"]})
+    assert foreign_err.value.code == "invalid_arguments"
+    assert own_err.value.code == "invalid_arguments"
+    assert foreign_err.value.message == own_err.value.message
 
-    own = _gateway_links(partner_user, {"partner_id": partner_user["id"]})
-    assert own["count"] == 2
+    # Domain read_links still scopes a partner defensively if called directly.
+    with user_context(partner_user):
+        assert affiliate.read_links(partner_user, partner_id=partner_user_bronze["id"]) == []
+        assert len(affiliate.read_links(partner_user, partner_id=partner_user["id"])) == 2
+
+
+def test_gateway_list_affiliate_links_reports_configured_currency(
+        partner_links, admin_user, partner_user):
+    from api.db import get_conn
+
+    gh.set_integration_settings(enabled=True, partners=True, field_groups=("commissions",))
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('currency', 'EUR') "
+            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"
+        )
+    for caller in (partner_user, admin_user):
+        items = _gateway_links(caller)["untrusted_data"]
+        assert items and all(item["currency"] == "EUR" for item in items)
 
 
 def test_staff_reads_every_partners_links_with_filters_and_field_groups(

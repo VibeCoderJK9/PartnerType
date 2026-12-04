@@ -222,7 +222,7 @@
             }
           },
           {
-            "description": "Only this partner's links (staff only).",
+            "description": "Only this partner's links. Staff only: it is not available for partner callers (their answer is 400), who always see only their own links.",
             "in": "query",
             "name": "partner_id",
             "required": false,

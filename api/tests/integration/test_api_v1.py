@@ -341,16 +341,18 @@ def test_affiliate_links_rest_route_scopes_partners_and_filters(
     assert default_b["code"] not in codes
     nl_item = next(item for item in body["untrusted_data"] if item["code"] == newsletter["code"])
     assert nl_item["clicks"] == 1 and nl_item["purchases"] == 1
+    assert nl_item["currency"] == "PLN"
     assert "pending_commission" not in nl_item and "approved_commission" not in nl_item
     assert "partner_name" not in nl_item
 
-    # Partner asking for another partner's id gets an empty list.
-    foreign = client.get(
-        f"/api/v1/affiliate/links?partner_id={partner_user_bronze['id']}",
-        headers=gh.bearer(partner_key),
-    )
-    assert foreign.status_code == 200
-    assert foreign.get_json()["untrusted_data"] == []
+    # Partner passing partner_id (foreign or own) is refused with 400 invalid_request.
+    for pid in (partner_user_bronze["id"], partner_user["id"]):
+        refused = client.get(
+            f"/api/v1/affiliate/links?partner_id={pid}",
+            headers=gh.bearer(partner_key),
+        )
+        assert refused.status_code == 400
+        assert refused.get_json()["error"] == "invalid_request"
 
     # Status filter works for partners and staff.
     revoked_resp = client.get(

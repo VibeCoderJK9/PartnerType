@@ -2870,6 +2870,7 @@ def _list_links(user, filters, per_page=PAGE_SIZE):
     clause = ("WHERE " + " AND ".join(where)) if where else ""
     conn = get_conn()
     try:
+        settings = _read_settings(conn)
         total = conn.execute(
             f"SELECT count(*) AS n FROM affiliate_links k {clause}", params
         ).fetchone()["n"]
@@ -2897,6 +2898,7 @@ def _list_links(user, filters, per_page=PAGE_SIZE):
         "page": page,
         "per_page": per_page,
         "total": total,
+        "currency": settings["currency"],
     }
 
 
@@ -3082,11 +3084,14 @@ def read_links(user, status=None, partner_id=None, limit=20):
             filters["status"] = status
         if partner_id is not None:
             filters["partner_id"] = partner_id
-        return _list_links(user, filters, per_page=limit)["items"]
+        listing = _list_links(user, filters, per_page=limit)
+        currency = listing["currency"]
+        return [{**item, "currency": currency} for item in listing["items"]]
     if partner_id is not None and partner_id != user["id"]:
         return []
     conn = get_conn()
     try:
+        settings = _read_settings(conn)
         rows = _links_of(conn, user["id"])
         if status == "live":
             rows = [row for row in rows if row["revoked_at"] is None]
@@ -3099,9 +3104,13 @@ def read_links(user, status=None, partner_id=None, limit=20):
     finally:
         conn.close()
     results = _price_link_results(link_ids, click_rows, order_rows)
+    currency = settings["currency"]
     from api.config import Config
     base_url = Config.load().base_url
-    return [{**_link_view(row, base_url), **results[row["id"]]} for row in rows]
+    return [
+        {**_link_view(row, base_url), **results[row["id"]], "currency": currency}
+        for row in rows
+    ]
 
 
 def _route_stripe_secret(user, groups, qs, body):

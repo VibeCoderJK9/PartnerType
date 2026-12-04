@@ -52,6 +52,9 @@ _PARAMETER_NOTES = {
     ("list_leads", "partner_id"): (
         "Only this partner's leads. Staff only: it is not available for partner "
         "callers (their answer is 400), who always see only their own leads."),
+    ("list_affiliate_links", "partner_id"): (
+        "Only this partner's links. Staff only: it is not available for partner "
+        "callers (their answer is 400), who always see only their own links."),
 }
 
 # Per-operation notes a caller needs that the tool description does not carry.

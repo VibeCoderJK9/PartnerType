@@ -1394,6 +1394,7 @@ def test_staff_list_links_live_first_with_partner_info_and_exact_partner_numbers
         status, listing = call_api("GET", ADMIN_LINKS, token=token)
         assert status == 200, listing
         assert (listing["page"], listing["per_page"], listing["total"]) == (1, 50, 4)
+        assert listing["currency"] == "PLN"
         assert [item["id"] for item in listing["items"]] == [
             named_b["id"], named_a["id"], default_a["id"], revoked_a["id"],
         ]
@@ -1824,3 +1825,24 @@ def test_read_links_validates_limit_and_caps_staff_query_size(
     assert len(items) == 2
     assert len(seen_ids) == 1
     assert len(seen_ids[0]) == 2
+
+
+def test_staff_list_links_and_read_links_report_configured_currency(
+        enabled, admin_user, partner_user, call_api):
+    campaign_for(partner_user, "Euro Campaign", "/eur")
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('currency', 'EUR') "
+            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"
+        )
+    admin_token = login(call_api, admin_user)
+    status, listing = call_api("GET", ADMIN_LINKS, token=admin_token)
+    assert status == 200, listing
+    assert listing["currency"] == "EUR"
+
+    with user_context(admin_user):
+        staff_rows = affiliate.read_links(admin_user)
+    with user_context(partner_user):
+        partner_rows = affiliate.read_links(partner_user)
+    assert staff_rows and all(item["currency"] == "EUR" for item in staff_rows)
+    assert partner_rows and all(item["currency"] == "EUR" for item in partner_rows)

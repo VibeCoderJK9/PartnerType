@@ -229,6 +229,7 @@ def list_affiliate_orders(user, args) -> dict:
 _AFFILIATE_LINK_BASE_KEYS = (
     "id", "code", "url", "name", "is_default", "landing_path", "status",
     "created_at", "revoked_at", "clicks", "purchases", "renewals", "pending_count",
+    "currency",
 )
 
 
@@ -239,6 +240,8 @@ def list_affiliate_links(user, args) -> dict:
     from api import affiliate
 
     args = dict(args or {})
+    if args.get("partner_id") is not None and not authz.is_staff(user):
+        raise ValueError("partner_id is not available for this role")
     rows = affiliate.read_links(
         user,
         args.get("status"),
