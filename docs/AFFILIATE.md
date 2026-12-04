@@ -423,9 +423,11 @@ earns nothing.
 **Who sees the reasons.** Administrators and managers read them in **Affiliate › Sales from
 referrals**, where the **To review** filter lists the pending orders with reasons. Every administrator
 gets a bell notice with a link to that filter, and the audit log records the entry `affiliate.flag`
-with the order id and the codes. Partners see the order as waiting for approval; reasons stay in the
-staff order list. The AI assistant, the MCP gateway, `/api/v1`, the GDPR export and outgoing webhook
-events leave them out as well.
+with the order id and the codes. The AI assistant also gives the reasons to an administrator or
+manager who asks about orders. Partners see the order as waiting for approval, and every route keeps
+the reasons to staff: the panel and the AI assistant show them to administrators and managers only,
+and the MCP gateway, `/api/v1`, the GDPR export and outgoing webhook events carry the same order
+fields for every role, reasons left out.
 
 **How approval works.** An order to review is approved on its own with its **Approve** button,
 after a confirmation that names the reasons. Bulk approval, and the daily automatic approval, leave
