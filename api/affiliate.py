@@ -90,6 +90,7 @@ KEY_FLAG_REFUND_SHARE = "affiliate_flag_refund_share"
 KEY_REFUND_SHARE_PERCENT = "affiliate_refund_share_percent"
 KEY_REFUND_SHARE_WINDOW = "affiliate_refund_share_window"
 KEY_REFUND_SHARE_MIN_ORDERS = "affiliate_refund_share_min_orders"
+KEY_FLAG_SELF_REFERRAL = "affiliate_flag_self_referral"
 MAX_LINK_ROWS = 500
 # Calendar grace days beyond the configured renewal months so anniversary invoices
 # finalized a few hours late still qualify.
@@ -111,6 +112,7 @@ DEFAULTS = {
     KEY_REFUND_SHARE_PERCENT: "30",
     KEY_REFUND_SHARE_WINDOW: "20",
     KEY_REFUND_SHARE_MIN_ORDERS: "5",
+    KEY_FLAG_SELF_REFERRAL: "1",
 }
 
 CONVERSION_STATUSES = (
@@ -140,12 +142,16 @@ PING = "ping"
 EVENTS = (ORDER_PAID, ORDER_REFUNDED, PING)
 _EVENT_FIELDS = {
     "event", "order_id", "amount", "currency", "ref", "occurred_at", "subscription_id",
-    "coupon",
+    "coupon", "buyer_email_sha256",
 }
 
 _ORDER_ID_RE = re.compile(r"^[\x21-\x7e]{1,128}$")
 _REF_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _AMOUNT_RE = re.compile(r"^\d{1,12}(\.\d{1,2})?$")
+# The SHA-256 of a buyer e-mail, as hex; always used with `fullmatch`.
+_BUYER_HASH_RE = re.compile(r"[0-9A-Fa-f]{64}")
+# The longest e-mail address there is; anything longer is not hashed.
+MAX_EMAIL_LENGTH = 320
 
 
 def money(value):
@@ -273,6 +279,7 @@ _SETTING_FIELDS = {
     "refund_share_percent": (KEY_REFUND_SHARE_PERCENT, _int_range(1, 100)),
     "refund_share_window": (KEY_REFUND_SHARE_WINDOW, _int_range(5, 100)),
     "refund_share_min_orders": (KEY_REFUND_SHARE_MIN_ORDERS, _int_range(1, 100)),
+    "flag_self_referral": (KEY_FLAG_SELF_REFERRAL, _parse_switch),
 }
 
 
@@ -323,6 +330,7 @@ def settings_view(user):
         "refund_share_percent": int(values[KEY_REFUND_SHARE_PERCENT]),
         "refund_share_window": int(values[KEY_REFUND_SHARE_WINDOW]),
         "refund_share_min_orders": int(values[KEY_REFUND_SHARE_MIN_ORDERS]),
+        "flag_self_referral": values[KEY_FLAG_SELF_REFERRAL] == "1",
         "currency": values["currency"],
         "webhook_url": f"{base}/api/affiliate/webhook",
         "stripe_webhook_url": f"{base}/api/affiliate/stripe",
@@ -917,6 +925,8 @@ def parse_event(body, currency, now=None):
     event = body.get("event")
     if event not in EVENTS:
         raise _bad(N_("Field 'event' must be one of: {values}."), values=", ".join(EVENTS))
+    if "buyer_email_sha256" in body and event != ORDER_PAID:
+        raise _bad(N_("Field 'buyer_email_sha256' belongs to order.paid only."))
     if event == PING:
         return {"event": PING}
     order_id = body.get("order_id")
@@ -946,6 +956,15 @@ def parse_event(body, currency, now=None):
                        max=MAX_ORDER_ID)
     else:
         sub_id = None
+    buyer_hash = body.get("buyer_email_sha256")
+    if buyer_hash is None or buyer_hash == "":
+        buyer_hashes = ()
+    elif isinstance(buyer_hash, str) and _BUYER_HASH_RE.fullmatch(buyer_hash):
+        buyer_hashes = (buyer_hash.lower(),)
+    else:
+        # No parameters: the refused value is never echoed back.
+        raise _bad(N_("Field 'buyer_email_sha256' must be 64 hexadecimal characters: "
+                      "the SHA-256 of the trimmed, lower-case buyer e-mail."))
     # Junk is dropped, not refused: a 400 would make the shop retry a paid
     # order for good and lose its link commission too. A value that is not
     # text (a number, list, object or bool) is junk as well.
@@ -958,8 +977,24 @@ def parse_event(body, currency, now=None):
         "ref": ref,
         "coupon": coupon,
         "subscription_id": sub_id,
+        "buyer_email_hashes": buyer_hashes,
         "occurred_at": _parse_time(body.get("occurred_at"), now),
     }
+
+
+def _email_hash(value):
+    """The SHA-256 (lower-case hex) of an e-mail address once trimmed and
+    lower-cased, or None when `value` is not usable text.
+
+    The address is normalised and hashed in memory for one comparison and is
+    never kept; the function never puts the value into any message.
+    """
+    if not isinstance(value, str):
+        return None
+    text = value.strip().lower()
+    if not text or len(text) > MAX_EMAIL_LENGTH:
+        return None
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _attribution(conn, ref):
@@ -1253,11 +1288,25 @@ def _fraud_flags(conn, settings, event, partner_id, click_id, attribution):
 
     Refund share: when the partner's latest orders (renewals left out, the
     arriving order not yet among them) ended in a full refund often enough,
-    his new link or code order is flagged. Nothing about it is stored.
+    the new link or code order of that partner is flagged. Nothing about it is
+    stored.
+
+    Self-referral: an order whose buyer e-mail hash (sent by the shop, or made
+    in memory from Stripe's own e-mail fields) equals the hash of the
+    partner's login e-mail is flagged, link and discount-code orders alike.
+    Both sides are hashed here and compared in Python; no hash reaches SQL.
 
     Reads through the caller's open `conn` and never commits.
     """
     flags = []
+    hashes = event.get("buyer_email_hashes")
+    if settings[KEY_FLAG_SELF_REFERRAL] == "1" and partner_id and hashes:
+        owner = conn.execute(
+            "SELECT email FROM users WHERE id = ?", (partner_id,)).fetchone()
+        partner_hash = _email_hash(owner["email"]) if owner is not None else None
+        if partner_hash is not None and any(
+                hmac.compare_digest(partner_hash, buyer) for buyer in hashes):
+            flags.append("self_referral")
     if settings[KEY_FLAG_CLICK_ORDERS] == "1" and attribution == "link" and click_id:
         prior = conn.execute(
             """SELECT count(*) AS n FROM affiliate_conversions

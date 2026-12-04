@@ -167,6 +167,8 @@
   "Field 'Link' must point to a relative page of the app.": "Pole 'Link' musi wskazywać względną stronę aplikacji.",
   "Field 'Quantity' must be at least 1.": "Pole 'Ilość' musi wynosić co najmniej 1.",
   "Field 'approve' must be true or false.": "Pole approve musi mieć wartość true albo false.",
+  "Field 'buyer_email_sha256' belongs to order.paid only.": "Pole 'buyer_email_sha256' należy wyłącznie do zdarzenia order.paid.",
+  "Field 'buyer_email_sha256' must be 64 hexadecimal characters: the SHA-256 of the trimmed, lower-case buyer e-mail.": "Pole 'buyer_email_sha256' ma 64 znaki szesnastkowe: skrót SHA-256 e-maila kupującego po usunięciu spacji z brzegów i zamianie liter na małe.",
   "Field 'currency' must be a three-letter code such as {currency}.": "Pole 'currency' musi być trzyliterowym kodem, np. {currency}.",
   "Field 'enabled' must be true or false.": "Pole 'enabled' musi być prawdą lub fałszem.",
   "Field 'event' must be one of: {values}.": "Pole 'event' musi mieć jedną z wartości: {values}.",
