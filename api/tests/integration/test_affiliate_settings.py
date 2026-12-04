@@ -316,8 +316,11 @@ def test_refund_share_numbers_save_within_bounds_and_are_audited(
         admin_token, call_api, mocker, field, low, high, edge):
     mocker.stopall()
     value = low if edge == "low" else high
-    status, body = call_api("PATCH", "/api/affiliate/settings", token=admin_token,
-                            body={field: value})
+    # The minimum of orders reaches its top only with as many recent orders counted.
+    sent = {field: value}
+    if field == "refund_share_min_orders":
+        sent["refund_share_window"] = high
+    status, body = call_api("PATCH", "/api/affiliate/settings", token=admin_token, body=sent)
     assert status == 200
     assert body[field] == value
     _, view = call_api("GET", "/api/affiliate/settings", token=admin_token)
@@ -372,6 +375,40 @@ def test_invalid_refund_share_values_leave_the_stored_values_unchanged(admin_tok
             assert response["error"]
     _, view = call_api("GET", "/api/affiliate/settings", token=admin_token)
     assert {name: view[name] for name in stored} == stored
+
+
+def test_the_minimum_of_orders_may_reach_the_recent_orders_counted(admin_token, call_api):
+    status, body = call_api("PATCH", "/api/affiliate/settings", token=admin_token, body={
+        "refund_share_window": 20, "refund_share_min_orders": 20})
+    assert status == 200
+    assert (body["refund_share_window"], body["refund_share_min_orders"]) == (20, 20)
+
+
+@pytest.mark.parametrize("sent", [
+    {"refund_share_min_orders": 21},
+    {"refund_share_window": 19},
+    {"refund_share_window": 10, "refund_share_min_orders": 11},
+])
+def test_a_minimum_of_orders_above_the_recent_orders_counted_is_refused(
+        admin_token, call_api, sent):
+    status, _ = call_api("PATCH", "/api/affiliate/settings", token=admin_token, body={
+        "refund_share_window": 20, "refund_share_min_orders": 20})
+    assert status == 200
+    status, response = call_api("PATCH", "/api/affiliate/settings", token=admin_token,
+                                body=sent)
+    assert status == 400
+    assert response["error"].startswith("Minimalna liczba zamówień może wynosić najwyżej")
+    _, view = call_api("GET", "/api/affiliate/settings", token=admin_token)
+    assert (view["refund_share_window"], view["refund_share_min_orders"]) == (20, 20)
+
+
+def test_the_minimum_of_orders_message_exists_in_polish():
+    from api.i18n import t, use_language
+    with use_language("pl"):
+        assert t("The minimum number of orders can be at most the number of recent orders "
+                 "counted ({max}).", max=20) == (
+            "Minimalna liczba zamówień może wynosić najwyżej tyle, ile ostatnich zamówień "
+            "jest branych pod uwagę (20).")
 
 
 @pytest.mark.parametrize("who", ["manager_user", "partner_user"])

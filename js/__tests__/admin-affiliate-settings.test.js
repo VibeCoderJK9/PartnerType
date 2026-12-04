@@ -133,7 +133,7 @@ describe("affiliate settings", () => {
       "aff-click-orders-limit": ["aff_click_orders_limit", "2", "50", "3"],
       "aff-refund-share-percent": ["aff_refund_share_percent", "1", "100", "30"],
       "aff-refund-share-window": ["aff_refund_share_window", "5", "100", "20"],
-      "aff-refund-share-min-orders": ["aff_refund_share_min_orders", "1", "100", "5"],
+      "aff-refund-share-min-orders": ["aff_refund_share_min_orders", "1", "20", "5"],
       "aff-fast-purchase-seconds": ["aff_fast_purchase_seconds", "1", "120", "10"],
     };
 
@@ -153,6 +153,16 @@ describe("affiliate settings", () => {
         expect(input.max).toBe(max);
         expect(input.value).toBe(value);
       }
+    });
+
+    it("lets the minimum of orders reach the number of recent orders counted", async () => {
+      await mount({ ...SETTINGS, refund_share_window: 30 });
+      const minOrders = document.getElementById("aff-refund-share-min-orders");
+      expect(minOrders.max).toBe("30");
+      const counted = document.getElementById("aff-refund-share-window");
+      counted.value = "12";
+      counted.dispatchEvent(new Event("input"));
+      expect(minOrders.max).toBe("12");
     });
 
     it("shows the switches as the settings have them", async () => {

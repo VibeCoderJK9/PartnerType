@@ -312,6 +312,14 @@
       20, 5, 100);
     const refundShareMinOrders = reviewNumber('aff-refund-share-min-orders',
       'refund_share_min_orders', 5, 1, 100);
+    // The minimum can reach the number of recent orders counted, as the server checks.
+    const limitMinOrders = () => {
+      const counted = Number.parseInt(refundShareWindow.value, 10);
+      refundShareMinOrders.max = String(
+        Number.isInteger(counted) && counted >= 1 && counted <= 100 ? counted : 100);
+    };
+    limitMinOrders();
+    refundShareWindow.addEventListener('input', limitMinOrders);
     const flagFastPurchase = reviewSwitch('aff-flag-fast-purchase', 'fast_purchase');
     const fastPurchaseSeconds = reviewNumber('aff-fast-purchase-seconds', 'fast_purchase_seconds',
       10, 1, 120);

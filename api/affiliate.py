@@ -356,6 +356,14 @@ def update_settings(user, data):
         key, parse = _SETTING_FIELDS[name]
         updates[key] = parse(value, name)
     with get_conn() as conn:
+        # The pair is judged as it will be stored: an incoming value together
+        # with the stored other one.
+        merged = {**_read_settings(conn), **updates}
+        window = int(merged[KEY_REFUND_SHARE_WINDOW])
+        if int(merged[KEY_REFUND_SHARE_MIN_ORDERS]) > window:
+            raise ValueError(t(
+                "The minimum number of orders can be at most the number of recent orders "
+                "counted ({max}).", max=window))
         for key, value in updates.items():
             conn.execute(
                 """INSERT INTO settings (key, value) VALUES (?, ?)

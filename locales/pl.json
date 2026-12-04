@@ -1905,7 +1905,7 @@
     "aff_refund_share_window": "Liczba ostatnich zamówień branych pod uwagę",
     "aff_refund_share_window_hint": "Od 5 do 100.",
     "aff_refund_share_min_orders": "Liczba zamówień partnera, od której działa sprawdzanie",
-    "aff_refund_share_min_orders_hint": "Od 1 do 100.",
+    "aff_refund_share_min_orders_hint": "Od 1 do liczby ostatnich zamówień branych pod uwagę.",
     "aff_fast_purchase_seconds": "Sekundy od kliknięcia do płatności",
     "aff_fast_purchase_seconds_hint": "Od 1 do 120. Zamówienie opłacone szybciej zostaje oznaczone.",
     "aff_col_order": "Zamówienie",
