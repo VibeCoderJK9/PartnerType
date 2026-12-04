@@ -1,18 +1,19 @@
 # Affiliate programme
 
-Partners share a personal link to your shop, or a discount code you assigned to them. When a visitor
-who came through that link, or paid with that code, completes a purchase, the shop tells
-PartnerType with a signed webhook, and the partner's commission appears automatically: it uses the
-same commission rules as any won lead, and it waits for your approval.
+Partners share a personal link to your shop (their main link or named links to specific pages), or
+a discount code you assigned to them. When a visitor who came through that link, or paid with that
+code, completes a purchase, the shop tells PartnerType with a signed webhook, and the partner's
+commission appears automatically: it uses the same commission rules as any won lead, and it waits
+for your approval.
 
 ```text
-partner's link ──► /r/<code> ──► your shop (?pt_ref=…&pt_click=…)
-                                   │  snippet stores the referral after consent
-                                   ▼
-                          visitor pays ──► signed webhook ──► PENDING order
-                                                                │ you approve (or auto-approve)
-                                                                ▼
-                                            won lead of the partner ──► Payouts
+partner's link (main or named) ──► /r/<code> ──► your shop (/page?…&pt_ref=…&pt_click=…)
+                                                   │  snippet stores the referral after consent
+                                                   ▼
+                                          visitor pays ──► signed webhook ──► PENDING order
+                                                                                │ you approve (or auto-approve)
+                                                                                ▼
+                                                            won lead of the partner ──► Payouts
 ```
 
 The programme is **off by default**. Nothing is reachable until an administrator switches it on.
@@ -297,6 +298,93 @@ promotion code id of the session).
 | `GET /api/affiliate/coupons` | staff | filters `status` (`live` or `revoked`), `partner_id`, `page` (50 per page); live codes first |
 | `POST /api/affiliate/coupons` | administrator | `partner_id`, `code`, optional `stripe_promotion_code_id`; `201` with the code; `409 code_taken` when the text is in use (any letter case, any partner, also revoked); `409 promotion_taken` when the promotion code id belongs to any code, also a revoked one (create a new promotion code in Stripe) |
 | `POST /api/affiliate/coupons/<id>/revoke` | administrator | `200`; `409 already_revoked`; a revoked code stays revoked and stays in the list |
+
+## Named links
+
+A named link lets a partner track each campaign or channel separately (for example a newsletter, a
+video or a landing page). Each named link has a short **name** (1 to 60 printable characters) and an
+optional **page in the shop** (path and optional query string, up to 300 characters). Every
+partner's original link is shown as their **Main link**: it keeps its short `/r/<code>` address and
+all past clicks and orders alongside any named links. Within one partner's active links, names are
+unique regardless of letter case; switching a link off frees its name for a future link.
+
+**Who creates links.** A partner creates and switches off their own named links under **Affiliate ›
+My links** while the programme is on. An administrator creates named links for any active partner
+and switches named links off in **Affiliate › Partner links** (also while the programme is off, so
+links can be prepared in advance). Managers read the full list of partners' links and results and
+download QR codes.
+
+**Limit per partner.** Set **Links per partner** (`max_links`) in **Affiliate › Settings** (default
+**10**, range **1** to **100**). The limit counts every active link of the partner: the Main link,
+links created by the partner, and links created by the administrator. Lowering the limit keeps all
+existing links active and stops new links from being created until the partner's active count is
+below the limit; the Main link is always available. Switching a named link off frees its slot right
+away. PartnerType keeps up to 500 link rows in total per partner across active and switched-off
+links.
+
+**Page in the shop.** Leaving the page blank sends visitors to the configured shop address as-is.
+Setting a page replaces the shop address's own path and query string, while the scheme, host and
+port always come from the configured shop address and PartnerType appends `pt_ref` (plus `pt_click`
+when a click is counted). Every redirect target is verified against the configured shop's scheme,
+host and port before redirecting; a stored path that fails this check sends the visitor to the main
+configured shop address.
+
+**Pages a link may open**
+
+- `/` — shop home page
+- `/pricing` — a specific page in the shop
+- `/offer?utm_source=newsletter` — a page with a query parameter
+- `/pricing?utm_source=newsletter&utm_medium=email` — a page with multiple query parameters
+- `/a/b-c_d~e.html` — a nested path with letters, digits, dashes, underscores, tildes and dots
+- `/search?q=a%20b` — a query string containing a percent-encoded space
+
+**Pages a link refuses**
+
+- `//evil.example` — scheme-relative address
+- `javascript:alert(1)` — script scheme
+- `https://evil.example/x` — full address with a host
+- `evil.example` — relative text missing a leading slash
+- `/a%2Fb` — percent-encoded slash in the path
+- `/a/../b` — parent directory segment
+- `/a/%2e%2e/b` — percent-encoded parent segment
+- `/a@evil.example` — userinfo marker
+- `/a#frag` — URL fragment
+- `/a b` — raw space character
+
+Paths containing backslashes, ASCII control characters, non-ASCII characters, incomplete percent
+escapes or percent-encoded control bytes are also refused.
+
+**Switching off.** Switching a named link off is one way so past clicks, orders and commission stay
+attached to the link in reports. A switched-off link answers `404` on `/r/<code>`. The partner's
+**Main link** stays active for as long as the partner takes part in the programme and refuses
+switch-off with `409 default_link` on both partner and administrator endpoints. When a visitor
+clicks a link and the link is switched off before the purchase arrives, the order arrives as
+`unattributed` so the administrator can assign it manually.
+
+**Results per link.** Each link row shows its own **clicks**, **purchases** (initial subscription
+payments and one-time orders), **renewals**, **pending commission** (estimated with the partner's
+commission rules) and **approved commission**. Orders attributed through a discount code or assigned
+manually appear in the partner's overall totals and stay outside individual link rows. The local AI
+assistant and the read-only gateway expose the same per-link numbers through `list_affiliate_links`
+and `GET /api/v1/affiliate/links` within the caller's role; see [docs/MCP.md](MCP.md).
+
+**QR codes.** Every active link offers downloadable **SVG** and **PNG** QR codes generated on the
+server with `segno`, encoding only the short `/r/<code>` address. Partners download QR codes for
+their own active links; administrators and managers download QR codes for any active link. Responses
+are served as file attachments with `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`,
+and a sandboxed `Content-Security-Policy`.
+
+**API** (session cookie, like the rest of the app; `PATCH /api/affiliate/settings` also accepts
+`max_links` between `1` and `100`):
+
+| Request | Who | Notes |
+|---|---|---|
+| `POST /api/affiliate/me/links` | partner | `name`, optional `landing_path`; `201` with the link; `404 affiliate_disabled` while the programme is off; `409 link_limit_reached`, `409 link_name_taken` (case-insensitive among active links), `409 link_rows_exhausted` |
+| `POST /api/affiliate/me/links/<id>/revoke` | partner | `200`; `404 not_found` (for missing or another partner's link); `409 already_revoked`; `409 default_link` for the Main link |
+| `GET /api/affiliate/links` | staff | filters `status` (`live` or `revoked`), `partner_id`, `page` (50 per page); live links first, each with per-link clicks, purchases, renewals and commission |
+| `POST /api/affiliate/links` | administrator | `partner_id`, `name`, optional `landing_path`; works while the programme is on or off; `201` with the link; `409 link_limit_reached`, `409 link_name_taken`, `409 link_rows_exhausted` |
+| `POST /api/affiliate/links/<id>/revoke` | administrator | `200`; `404 not_found`; `409 already_revoked`; `409 default_link` for the Main link; switched-off links stay in the list with their history |
+| `GET /api/affiliate/links/<id>/qr` | staff or link's partner | query `format` (`svg` default, or `png`); `200` SVG or PNG attachment for an active link; `400` for another format; `404` for a missing, switched-off or another partner's link |
 
 ## Approving and paying
 
