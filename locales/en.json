@@ -1856,6 +1856,7 @@
     "aff_flag_inherited": "Waits for the decision on the first payment of this subscription",
     "aff_flag_confirm": "Order {order} is marked for review: {reasons}. Approve this order?",
     "aff_result_flagged": "Left for review: {orders}. Approve each one on its own.",
+    "aff_result_held_by_first_payment": "Waiting for the first payment: {orders}. Decide the first payment of the subscription first.",
     "aff_fraud_title": "Orders to review",
     "aff_fraud_intro": "A marked order waits for your decision: you approve it one at a time, and the partner sees it as waiting for approval. Changes apply to orders that arrive afterwards.",
     "aff_flag_self_referral_hint": "Compares the buyer's e-mail sent by the shop or Stripe with the partner's login e-mail. The e-mail serves this one comparison only.",

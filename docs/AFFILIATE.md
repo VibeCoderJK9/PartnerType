@@ -416,8 +416,9 @@ as midnight) gives that check no signal.
 
 **Renewals.** A renewal takes the reasons of the first payment of its subscription. While that
 first payment is pending with reasons, the renewal waits behind it and shows that it waits for the
-decision on the first payment. When the first payment is approved, the renewal follows the
-usual rules.
+decision on the first payment; it can be rejected, and approval waits for that decision. When the
+first payment is approved, the renewal follows the usual rules. When it is rejected, the renewal
+earns nothing.
 
 **Who sees the reasons.** Administrators and managers read them in **Affiliate › Sales from
 referrals**, where the **To review** filter lists the pending orders with reasons. Every administrator
@@ -460,6 +461,10 @@ administrator decides.
   confirmation that names the reasons (API: `POST /api/affiliate/conversions/approve` with one id
   and `"confirm_flagged": true`). Bulk approval answers `flagged` for such an order and leaves it
   pending.
+- **Approve** on a renewal whose first payment waits for review: the renewal stays pending and the
+  list asks you to decide the first payment first. Single, bulk and automatic approval all answer
+  `held_by_first_payment` for it, with or without `"confirm_flagged": true`, until the first payment
+  is approved or rejected. **Reject** works on it as on any pending order.
 - **Reject**: the order earns nothing.
 - An order of a partner who has since been **deactivated, deleted or erased** cannot be approved,
   by hand or automatically. It stays pending and the list says why. A deactivated partner can be

@@ -1892,6 +1892,7 @@
     "aff_flag_inherited": "Czeka na decyzję o pierwszej płatności tej subskrypcji",
     "aff_flag_confirm": "Zamówienie {order} jest oznaczone do sprawdzenia: {reasons}. Zatwierdzić je?",
     "aff_result_flagged": "Czeka na sprawdzenie: {orders}. Zatwierdź każde osobno.",
+    "aff_result_held_by_first_payment": "Czeka na pierwszą płatność: {orders}. Najpierw zdecyduj o pierwszej płatności subskrypcji.",
     "aff_fraud_title": "Zamówienia do sprawdzenia",
     "aff_fraud_intro": "Oznaczone zamówienie czeka na Twoją decyzję: zatwierdzasz je pojedynczo, a partner widzi je jako czekające na zatwierdzenie. Zmiany dotyczą zamówień, które przyjdą później.",
     "aff_flag_self_referral_hint": "Porównuje e-mail kupującego przesłany przez sklep lub Stripe z e-mailem logowania partnera. E-mail służy tylko do tego porównania.",

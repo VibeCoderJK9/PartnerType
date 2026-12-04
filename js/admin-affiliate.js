@@ -86,6 +86,12 @@
       && (ownFlags(item).length > 0 || inheritedFlags(item).length > 0);
   }
 
+  /** A pending renewal that waits for the decision on its first payment. */
+  function heldByFirstPayment(item) {
+    return item.status === 'pending' && Boolean(item.is_renewal)
+      && inheritedFlags(item).length > 0;
+  }
+
   /** Translated labels of the known codes, in the order given. */
   function reasonLabels(codes) {
     return codes.filter((code) => Object.hasOwn(FLAG_LABELS, code))
@@ -122,6 +128,7 @@
     recurring_disabled: 'aff_result_recurring_disabled',
     skipped: 'aff_result_skipped',
     flagged: 'aff_result_flagged',
+    held_by_first_payment: 'aff_result_held_by_first_payment',
   };
 
   /** Money decisions: say what the server actually did, order by order. */
@@ -171,11 +178,10 @@
 
   /**
    * An order that waits for review is approved on its own, after the
-   * administrator has read its reasons in the question.
+   * administrator has read its own reasons in the question.
    */
   function approveFlagged(item) {
-    const reasons = [...reasonLabels(ownFlags(item)), ...reasonLabels(inheritedFlags(item))]
-      .join(', ');
+    const reasons = reasonLabels(ownFlags(item)).join(', ');
     if (!window.confirm(App.t('aff_flag_confirm', { order: item.order_id, reasons }))) {
       return undefined;
     }
@@ -302,8 +308,11 @@
       cell.appendChild(no);
     } else if (item.status === 'pending') {
       const yes = button('btn btn-primary btn-sm', App.t('aff_approve'));
-      yes.addEventListener('click', () => (hasReasons(item)
-        ? approveFlagged(item) : approve([item.id])));
+      // A renewal behind its first payment goes to the server as it is; the
+      // answer tells the administrator to decide the first payment first.
+      yes.addEventListener('click', () => (
+        !heldByFirstPayment(item) && ownFlags(item).length > 0
+          ? approveFlagged(item) : approve([item.id])));
       const no = button('btn btn-secondary btn-sm', App.t('aff_reject'));
       no.addEventListener('click', () => reject([item.id]));
       cell.append(yes, no);

@@ -706,16 +706,31 @@ describe("orders to review", () => {
     }));
   });
 
-  it("confirms a renewal held by its first payment with the inherited reasons", async () => {
+  it("tells the administrator to decide the first payment of a held renewal first", async () => {
     window.confirm = vi.fn(() => true);
     const host = await mount([order({ is_renewal: true, flags_inherited: ["click_orders"] })]);
     expect(host.querySelector('input[type="checkbox"]')).toBeNull();
+    ApiClient.post.mockResolvedValue({ results: [
+      { id: 1, result: "held_by_first_payment", status: "pending" }] });
     host.querySelector('tr[data-id="1"] button').click();
     await flush();
-    expect(window.confirm).toHaveBeenCalledWith(App.t("aff_flag_confirm",
-      { order: "A-1001", reasons: pl.aff_flag_click_orders }));
+    // The first payment's reasons never appear in a question about the renewal.
+    expect(window.confirm).not.toHaveBeenCalled();
     expect(ApiClient.post).toHaveBeenCalledWith("/api/affiliate/conversions/approve",
-      { ids: [1], confirm_flagged: true });
+      { ids: [1] });
+    expect(showToast).toHaveBeenCalledWith("warning", App.t("aff_result_held_by_first_payment",
+      { orders: App.pluralize(1, "unit_order") }), "");
+    expect(showToast).not.toHaveBeenCalledWith("success", expect.anything(), expect.anything());
+  });
+
+  it("still rejects a renewal held by its first payment", async () => {
+    window.confirm = vi.fn(() => true);
+    const host = await mount([order({ is_renewal: true, flags_inherited: ["click_orders"] })]);
+    expect(rowButtons(host, 1)).toEqual([pl.aff_approve, pl.aff_reject]);
+    host.querySelectorAll('tr[data-id="1"] button')[1].click();
+    await flush();
+    expect(window.confirm).not.toHaveBeenCalled();
+    expect(ApiClient.post).toHaveBeenCalledWith("/api/affiliate/conversions/reject", { ids: [1] });
   });
 
   it("rejects a flagged order without a confirmation", async () => {

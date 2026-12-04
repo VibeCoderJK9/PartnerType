@@ -2269,7 +2269,12 @@ def _approve(conn, ids, actor_id, automatic=False, confirm_flagged=False):
     also leaves alone any order with a refund or a review reason, which
     waits for a person. An order with a review reason answers `flagged` and
     stays pending, unless `confirm_flagged` is true and it is the only id of
-    the request: a flagged order is approved one at a time."""
+    the request: a flagged order is approved one at a time.
+
+    A renewal whose first payment is pending with review reasons answers
+    `held_by_first_payment` (`skipped` when automatic), whatever
+    `confirm_flagged` says: the decision belongs to the first payment, and
+    the renewal follows it once it is made."""
     from api import leads
     recurring_months = int(_read_settings(conn)[KEY_RECURRING_MONTHS])
     rows = _locked(conn, ids)
@@ -2297,10 +2302,13 @@ def _approve(conn, ids, actor_id, automatic=False, confirm_flagged=False):
             results.append({"id": conversion_id, "result": "recurring_disabled",
                             "status": row["status"]})
             continue
+        if (row["is_renewal"] and row["subscription_id"] is not None
+                and _first_payment_flags(conn, row["subscription_id"])):
+            results.append({"id": conversion_id,
+                            "result": "skipped" if automatic else "held_by_first_payment",
+                            "status": row["status"]})
+            continue
         reasons = list(row["flags"] or [])
-        if row["is_renewal"] and row["subscription_id"] is not None:
-            held = _first_payment_flags(conn, row["subscription_id"])
-            reasons = [code for code in FLAG_CODES if code in reasons or code in held]
         if reasons and (automatic or not (confirm_flagged is True and len(ids) == 1)):
             results.append({"id": conversion_id,
                             "result": "skipped" if automatic else "flagged",
@@ -2360,7 +2368,8 @@ def approve(user, ids, confirm_flagged=False):
 
     An order with a review reason is approved one at a time, with
     `confirm_flagged` true; in a request with several ids such orders answer
-    `flagged` and stay pending."""
+    `flagged` and stay pending. A renewal behind a first payment that waits
+    for review answers `held_by_first_payment` until that payment is decided."""
     _require_decider(user)
     ids = _parse_ids(ids)
     if not isinstance(confirm_flagged, bool):

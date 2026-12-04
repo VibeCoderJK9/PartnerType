@@ -719,14 +719,50 @@ def test_a_renewal_waits_behind_a_flagged_first_payment(
     assert _flags_of("HELD-1") == ["fast_purchase"]
     assert _flags_of("HELD-2") == []
 
-    assert _results(affiliate.approve(admin_user, [renewal])) == [(renewal, "flagged")]
+    assert _results(affiliate.approve(admin_user, [renewal])) == [
+        (renewal, "held_by_first_payment")]
     _age("HELD-2", 30)
     assert affiliate.auto_approve() == 0
     assert _row(renewal)["status"] == "pending"
 
-    [result] = affiliate.approve(admin_user, [renewal], confirm_flagged=True)
-    assert result["result"] == "approved"
-    assert _row(renewal)["status"] == "approved"
+    # A confirmation decides nothing for the renewal: the first payment decides.
+    assert affiliate.approve(admin_user, [renewal], confirm_flagged=True) == [
+        {"id": renewal, "result": "held_by_first_payment", "status": "pending"}]
+    assert _row(renewal)["status"] == "pending"
+    assert _row(first)["status"] == "pending"
+    assert _lead_count() == 0
+
+
+def test_a_held_renewal_is_left_by_bulk_and_automatic_approval(
+        secret, recurring, partner_user, admin_user):
+    first = _subscription_order(secret, "BULK-1", "sub-bulk", ref=recurring)
+    flag_order(first, "click_orders")
+    renewal = _subscription_order(secret, "BULK-2", "sub-bulk")
+    clean = _pending(secret, partner_user, "BULK-CLEAN")
+
+    assert _results(affiliate.approve(admin_user, [renewal, clean], confirm_flagged=True)) == [
+        (renewal, "held_by_first_payment"), (clean, "approved")]
+    conn = get_conn()
+    try:
+        conn.begin()
+        [result] = affiliate._approve(conn, [renewal], None, automatic=True)
+        conn.commit()
+    finally:
+        conn.close()
+    assert result == {"id": renewal, "result": "skipped", "status": "pending"}
+    assert _row(renewal)["status"] == "pending"
+
+
+def test_a_held_renewal_is_rejected_like_any_pending_order(
+        secret, recurring, partner_user, admin_user, call_api):
+    first = _subscription_order(secret, "NO-1", "sub-no", ref=recurring)
+    flag_order(first, "fast_purchase")
+    renewal = _subscription_order(secret, "NO-2", "sub-no")
+    status, body = call_api("POST", REJECT, body={"ids": [renewal]},
+                            token=login(call_api, admin_user))
+    assert status == 200
+    assert body["results"] == [{"id": renewal, "result": "rejected"}]
+    assert _row(renewal)["status"] == "rejected"
     assert _row(first)["status"] == "pending"
 
 
@@ -738,7 +774,9 @@ def test_the_hold_lifts_when_the_first_payment_is_approved(
     two = _subscription_order(secret, "LIFT-3", "sub-lift")
 
     assert _results(affiliate.approve(admin_user, [one, two])) == [
-        (one, "flagged"), (two, "flagged")]
+        (one, "held_by_first_payment"), (two, "held_by_first_payment")]
+    assert _results(affiliate.approve(admin_user, [one], confirm_flagged=True)) == [
+        (one, "held_by_first_payment")]
     [approved] = affiliate.approve(admin_user, [first], confirm_flagged=True)
     assert approved["result"] == "approved"
 
