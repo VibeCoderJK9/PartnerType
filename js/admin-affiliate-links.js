@@ -1,0 +1,240 @@
+/* ============================================================
+   PARTNERTYPE — AFFILIATE PARTNER LINKS
+   Affiliate › Partner links: every partner's referral links and
+   their results, with the form that creates a named link for a
+   partner. Staff read the list; only the administrator creates
+   links and switches named links off, and the server refuses
+   anyone else anyway.
+   Partner names, link names and shop pages are drawn with
+   textContent or as form values only.
+   ============================================================ */
+
+(function initAffiliateLinks(global) {
+  'use strict';
+
+  const LINKS_URL = '/api/affiliate/links';
+  const PARTNERS_URL = '/api/partners';
+
+  let data = null;
+  let partners = [];
+  let page = 1;
+  let busy = false;
+  let rerenderBound = false;
+  let refreshSeq = 0;
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function button(className, text, id) {
+    const node = el('button', className, text);
+    node.type = 'button';
+    if (id) node.id = id;
+    return node;
+  }
+
+  function option(text, value) {
+    const node = el('option', '', text);
+    node.value = value;
+    return node;
+  }
+
+  function isAdmin() {
+    try {
+      return JSON.parse(sessionStorage.getItem('ph_session') || '{}').role === 'admin';
+    } catch {
+      return false;
+    }
+  }
+
+  function locale() {
+    return App.lang === 'en' ? 'en-GB' : 'pl-PL';
+  }
+
+  function money(amount, currency) {
+    if (amount === null || amount === undefined || amount === '') return '—';
+    const value = Number(amount);
+    if (!Number.isFinite(value)) return '—';
+    return new Intl.NumberFormat(locale(), {
+      style: 'currency', currency: currency || (data && data.currency) || 'PLN',
+    }).format(value);
+  }
+
+  function field(id, labelText, input, hintText) {
+    const group = el('div', 'form-group');
+    group.style.marginTop = '16px';
+    const label = el('label', 'form-label', labelText);
+    label.htmlFor = id;
+    input.id = id;
+    group.append(label, input);
+    if (hintText) group.appendChild(el('div', 'form-hint', hintText));
+    return group;
+  }
+
+  function textInput(maxLength) {
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'form-input';
+    input.autocomplete = 'off';
+    if (maxLength) input.maxLength = maxLength;
+    return input;
+  }
+
+  function linkLabel(item) {
+    return item.is_default ? App.t('aff_default_link_name') : (item.name || '');
+  }
+
+  async function refresh() {
+    const seq = ++refreshSeq;
+    const query = new URLSearchParams({ page: String(page) });
+    try {
+      const body = await ApiClient.get(`${LINKS_URL}?${query}`);
+      if (seq !== refreshSeq) return false;
+      data = body && Array.isArray(body.items) ? body : null;
+    } catch {
+      if (seq !== refreshSeq) return false;
+      data = null;
+    }
+    return true;
+  }
+
+  async function create(inputs) {
+    if (busy) return;
+    const partnerId = Number.parseInt(inputs.partner.value, 10);
+    const name = inputs.name.value.trim();
+    const landingPath = inputs.page.value.trim();
+    if (!(partnerId > 0) || !name) return;
+    busy = true;
+    let shouldRender = false;
+    try {
+      await ApiClient.post(LINKS_URL, {
+        partner_id: partnerId,
+        name,
+        landing_path: landingPath,
+      });
+      showToast('success', App.t('aff_link_created'), '');
+      page = 1;
+      shouldRender = await refresh();
+    } catch (error) {
+      // The typed values stay in the form so the administrator can correct them.
+      showToast('error', App.t('aff_action_failed'), error?.message || '');
+    } finally {
+      busy = false;
+      if (shouldRender) render();
+    }
+  }
+
+  function form() {
+    const wrap = el('div');
+    wrap.style.marginBottom = '16px';
+    const partner = document.createElement('select');
+    partner.className = 'form-input';
+    partner.appendChild(option(App.t('aff_choose_partner'), ''));
+    for (const item of partners) {
+      partner.appendChild(option(item.name || item.email || String(item.id), String(item.id)));
+    }
+    const name = textInput(60);
+    const pageInput = textInput(300);
+    const add = button('btn btn-primary btn-sm', App.t('aff_link_create'), 'aff-link-create');
+    add.style.marginTop = '8px';
+    const inputs = { partner, name, page: pageInput };
+    add.addEventListener('click', () => create(inputs));
+    const choose = field('aff-link-partner', App.t('aff_link_col_partner'), partner);
+    choose.style.marginTop = '0';
+    wrap.append(
+      choose,
+      field('aff-link-name', App.t('aff_link_name_label'), name, App.t('aff_link_name_hint')),
+      field('aff-link-page', App.t('aff_link_page_label'), pageInput, App.t('aff_link_page_hint')),
+      add,
+    );
+    return wrap;
+  }
+
+  function table(items) {
+    const wrap = el('div', 'table-scroll');
+    const tbl = el('table', 'data-table');
+    tbl.id = 'aff-links-table';
+    const head = el('tr');
+    const keys = [
+      'aff_link_col_partner', 'aff_link_col_name', 'aff_my_link', 'aff_link_col_page',
+      'aff_clicks', 'aff_purchases', 'aff_renewals',
+      'aff_pending_commission', 'aff_approved_commission', 'aff_link_col_status',
+    ];
+    for (const key of keys) head.appendChild(el('th', '', App.t(key)));
+    const thead = el('thead');
+    thead.appendChild(head);
+    const tbody = el('tbody');
+    for (const item of items) {
+      const row = el('tr');
+      row.dataset.id = String(item.id);
+      const live = item.status === 'live';
+      const badge = el('span', live ? 'badge badge-success' : 'badge badge-neutral',
+        App.t(live ? 'aff_link_live' : 'aff_link_off'));
+      const cells = [
+        item.partner_name || App.t('aff_no_partner'),
+        linkLabel(item),
+        item.url || '—',
+        item.landing_path || '—',
+        String(item.clicks ?? 0),
+        String(item.purchases ?? 0),
+        String(item.renewals ?? 0),
+        money(item.pending_commission, item.currency),
+        money(item.approved_commission, item.currency),
+        badge,
+      ];
+      for (const cell of cells) {
+        const td = el('td');
+        if (cell instanceof Node) td.appendChild(cell);
+        else td.textContent = String(cell ?? '');
+        row.appendChild(td);
+      }
+      tbody.appendChild(row);
+    }
+    tbl.append(thead, tbody);
+    wrap.appendChild(tbl);
+    return wrap;
+  }
+
+  function render() {
+    const host = document.getElementById('affiliate-links');
+    if (!host) return;
+    host.textContent = '';
+    const root = el('div', 'panel');
+    const header = el('div', 'panel-header');
+    header.appendChild(el('div', 'panel-title', App.t('aff_links_admin_title')));
+    const body = el('div', 'panel-body');
+    root.append(header, body);
+    body.appendChild(el('div', 'form-hint', App.t('aff_links_admin_intro')));
+    body.lastChild.style.margin = '0 0 16px';
+    if (isAdmin()) body.appendChild(form());
+    if (!data) {
+      body.appendChild(el('p', 'text-sm text-tertiary', App.t('aff_links_load_failed')));
+    } else if (!data.items.length) {
+      body.appendChild(el('p', 'text-sm text-tertiary', App.t('aff_links_empty')));
+    } else {
+      body.appendChild(table(data.items));
+    }
+    host.appendChild(root);
+  }
+
+  async function load() {
+    const host = document.getElementById('affiliate-links');
+    if (!host) return;
+    page = 1;
+    const [, people] = await Promise.allSettled([refresh(), ApiClient.get(PARTNERS_URL)]);
+    partners = people.status === 'fulfilled' && Array.isArray(people.value?.partners)
+      ? people.value.partners : [];
+    render();
+    const registerRerender = App.onRerender;
+    if (!rerenderBound && typeof registerRerender === 'function') {
+      rerenderBound = true;
+      App.onRerender(render);
+    }
+  }
+
+  global.AffiliateLinks = { load, render };
+  document.addEventListener('DOMContentLoaded', load);
+})(window);
