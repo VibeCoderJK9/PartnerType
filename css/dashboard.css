@@ -675,6 +675,55 @@ body {
   box-shadow: -6px 0 8px -6px rgb(0 0 0 / 18%);
 }
 
+/* Affiliate links tables (partner "My links" and staff "Partner links").
+   Multi-word headers wrap and cells use compact padding so wide tables fit
+   inside .table-scroll without clipping action buttons, while live partner
+   URL inputs keep a readable minimum width beside the Copy button. */
+.aff-links-table th,
+.aff-links-table td {
+  padding: 8px 10px;
+}
+
+.aff-links-table th {
+  white-space: normal;
+  line-height: 1.3;
+  vertical-align: bottom;
+}
+
+.aff-links-table .aff-link-url {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.aff-links-table .aff-link-url-input {
+  min-width: 240px;
+  flex: 1 1 240px;
+  font-size: 0.8125rem;
+  padding: 6px 10px;
+}
+
+.aff-links-table .aff-link-url .btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.aff-links-table .aff-link-cell-wrap {
+  overflow-wrap: anywhere;
+  max-width: 220px;
+}
+
+.aff-links-table .aff-link-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.aff-links-table .aff-link-actions .btn {
+  white-space: nowrap;
+}
+
 /* Table pagination */
 .table-pagination {
   display: flex;

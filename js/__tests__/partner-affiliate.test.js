@@ -27,6 +27,7 @@ const SUMMARY = {
 async function mount(summary) {
   document.body.innerHTML = '<p id="affiliate-off" hidden></p>'
     + '<div id="affiliate-card" hidden><div id="affiliate-card-body"></div></div>'
+    + '<div id="affiliate-links-card" hidden><div id="affiliate-links-body"></div></div>'
     + '<div id="affiliate-codes-card" hidden><div id="affiliate-codes-body"></div></div>';
   ApiClient.get.mockReset();
   if (summary instanceof Error) ApiClient.get.mockRejectedValue(summary);
@@ -383,6 +384,402 @@ describe("sales without a link and the Link or Code badge", () => {
     });
     expect(card.querySelector("img")).toBeNull();
     expect(card.textContent).not.toContain("onerror");
+  });
+});
+
+describe("my links", () => {
+  const linksCard = () => document.getElementById("affiliate-links-card");
+  const LINK_DEFAULT = {
+    id: 1,
+    code: "abcde12345",
+    url: "https://partners.example.com/r/abcde12345",
+    name: null,
+    is_default: true,
+    landing_path: null,
+    status: "live",
+    clicks: 12,
+    purchases: 2,
+    renewals: 0,
+    pending_count: 0,
+    pending_commission: "0.00",
+    approved_commission: "140.00",
+  };
+  const LINK_NEWSLETTER = {
+    id: 2,
+    code: "news123456",
+    url: "https://partners.example.com/r/news123456",
+    name: "Newsletter",
+    is_default: false,
+    landing_path: "/pricing",
+    status: "live",
+    clicks: 3,
+    purchases: 1,
+    renewals: 0,
+    pending_count: 1,
+    pending_commission: "35.00",
+    approved_commission: "0.00",
+  };
+  const WITH_LINKS = {
+    ...SUMMARY,
+    links: [LINK_DEFAULT, LINK_NEWSLETTER],
+    max_links: 10,
+    link_slots_left: 8,
+  };
+
+  it("creates a link and shows it with its results", async () => {
+    await mount(WITH_LINKS);
+    expect(linksCard().hidden).toBe(false);
+    expect(linksCard().textContent).toContain(pl.aff_links_hint);
+
+    const table = linksCard().querySelector("table");
+    expect(table.classList.contains("data-table")).toBe(true);
+    expect(table.classList.contains("aff-links-table")).toBe(true);
+
+    const headers = [...linksCard().querySelectorAll("thead th")].map((th) => th.textContent);
+    expect(pl.aff_link_col_url).toBe("Link");
+    expect(headers[1]).toBe(pl.aff_link_col_url);
+    expect(headers[1]).not.toBe(pl.aff_my_link);
+    expect(document.getElementById("affiliate-link").getAttribute("aria-label")).toBe(pl.aff_my_link);
+    expect(headers).not.toContain(pl.aff_renewals);
+
+    const rows = linksCard().querySelectorAll("tbody tr");
+    expect(rows).toHaveLength(2);
+    expect(rows[0].querySelector("td").textContent).toBe(pl.aff_default_link_name);
+    const defaultUrlTd = rows[0].querySelectorAll("td")[1];
+    expect(defaultUrlTd.classList.contains("aff-link-cell-wrap")).toBe(false);
+    const defaultInput = defaultUrlTd.querySelector(".aff-link-url > input.form-input.aff-link-url-input");
+    expect(defaultInput).not.toBeNull();
+    expect(defaultInput.readOnly).toBe(true);
+    expect(defaultInput.value).toBe(LINK_DEFAULT.url);
+    expect(defaultInput.title).toBe(LINK_DEFAULT.url);
+    expect(defaultInput.getAttribute("aria-label")).toBe(pl.aff_my_link);
+    expect(defaultUrlTd.querySelector(".aff-link-url > button").textContent).toBe(pl.int_copy);
+    expect(rows[0].querySelector(".aff-link-actions")).not.toBeNull();
+    expect(rows[0].textContent).toContain("12");
+    expect(rows[0].textContent).toContain("2");
+    expect(rows[0].textContent).toContain(money(140));
+    expect(rows[0].textContent).toContain(pl.aff_link_live);
+
+    const newsCells = [...rows[1].querySelectorAll("td")];
+    expect(newsCells[0].textContent).toBe("Newsletter");
+    expect(newsCells[1].classList.contains("aff-link-cell-wrap")).toBe(false);
+    const newsInput = newsCells[1].querySelector(".aff-link-url > input.form-input.aff-link-url-input");
+    expect(newsInput.value).toBe(LINK_NEWSLETTER.url);
+    expect(newsInput.title).toBe(LINK_NEWSLETTER.url);
+    expect(newsCells[2].classList.contains("aff-link-cell-wrap")).toBe(true);
+    expect(newsCells[2].textContent).toBe("/pricing");
+    expect(newsCells[3].textContent).toBe("3");
+    expect(newsCells[4].textContent).toBe("1");
+    expect(newsCells[5].textContent).toBe(money(35));
+    expect(newsCells[6].textContent).toBe(money(0));
+    expect(newsCells[7].textContent).toBe(pl.aff_link_live);
+
+    const created = {
+      id: 3,
+      code: "ig12345678",
+      url: "https://partners.example.com/r/ig12345678",
+      name: "Instagram",
+      is_default: false,
+      landing_path: "/offer",
+      status: "live",
+      clicks: 0,
+      purchases: 0,
+      renewals: 0,
+      pending_count: 0,
+      pending_commission: "0.00",
+      approved_commission: "0.00",
+    };
+    ApiClient.post.mockResolvedValue(created);
+    ApiClient.get.mockResolvedValue({
+      ...WITH_LINKS,
+      links: [LINK_DEFAULT, created, LINK_NEWSLETTER],
+      link_slots_left: 7,
+    });
+
+    document.getElementById("affiliate-link-name").value = "Instagram";
+    document.getElementById("affiliate-link-page").value = "/offer";
+    document.getElementById("affiliate-link-create").click();
+    await flush();
+
+    expect(ApiClient.post).toHaveBeenCalledWith("/api/affiliate/me/links", {
+      name: "Instagram",
+      landing_path: "/offer",
+    });
+    expect(ApiClient.get).toHaveBeenCalledTimes(2);
+    expect(ApiClient.get).toHaveBeenLastCalledWith("/api/affiliate/me");
+    expect(showToast).toHaveBeenCalledWith("success", pl.aff_link_created, "");
+    const updatedRows = linksCard().querySelectorAll("tbody tr");
+    expect(updatedRows).toHaveLength(3);
+    expect(updatedRows[1].textContent).toContain("Instagram");
+    expect(updatedRows[1].textContent).toContain("/offer");
+    expect(updatedRows[1].querySelectorAll("td")[3].textContent).toBe("0");
+    expect(updatedRows[1].querySelectorAll("td")[4].textContent).toBe("0");
+  });
+
+  it("sends an empty landing_path when the page field is left blank", async () => {
+    await mount(WITH_LINKS);
+    ApiClient.post.mockResolvedValue({ id: 4, code: "yt12345678" });
+    ApiClient.get.mockResolvedValue(WITH_LINKS);
+
+    document.getElementById("affiliate-link-name").value = "YouTube";
+    document.getElementById("affiliate-link-page").value = "";
+    document.getElementById("affiliate-link-create").click();
+    await flush();
+
+    expect(ApiClient.post).toHaveBeenCalledWith("/api/affiliate/me/links", {
+      name: "YouTube",
+      landing_path: "",
+    });
+  });
+
+  it("reports a rejected link creation and keeps the typed values", async () => {
+    await mount(WITH_LINKS);
+    const refusal = "Ta nazwa jest już używana przez aktywny link.";
+    ApiClient.post.mockRejectedValue(new Error(refusal));
+
+    document.getElementById("affiliate-link-name").value = "Newsletter";
+    document.getElementById("affiliate-link-page").value = "/pricing";
+    document.getElementById("affiliate-link-create").click();
+    await flush();
+
+    expect(showToast).toHaveBeenCalledWith("error", pl.aff_action_failed, refusal);
+    expect(document.getElementById("affiliate-link-name").value).toBe("Newsletter");
+    expect(document.getElementById("affiliate-link-page").value).toBe("/pricing");
+    expect(document.getElementById("affiliate-link-create").disabled).toBe(false);
+  });
+
+  it("stays hidden when the programme is off or the summary fails", async () => {
+    await mount({ ...WITH_LINKS, enabled: false });
+    expect(linksCard().hidden).toBe(true);
+    expect(document.getElementById("affiliate-links-body").children).toHaveLength(0);
+
+    await mount(new Error("offline"));
+    expect(linksCard().hidden).toBe(true);
+    expect(document.getElementById("affiliate-links-body").children).toHaveLength(0);
+  });
+
+  it("shows the renewals column when recurring commission is on or a link has renewals", async () => {
+    await mount({ ...WITH_LINKS, recurring_months: 12 });
+    const headers = [...linksCard().querySelectorAll("thead th")].map((th) => th.textContent);
+    expect(headers).toContain(pl.aff_renewals);
+
+    await mount({
+      ...WITH_LINKS,
+      recurring_months: 0,
+      links: [LINK_DEFAULT, { ...LINK_NEWSLETTER, renewals: 2 }],
+    });
+    const rows = linksCard().querySelectorAll("tbody tr");
+    expect([...linksCard().querySelectorAll("thead th")].map((th) => th.textContent))
+      .toContain(pl.aff_renewals);
+    expect(rows[1].querySelectorAll("td")[5].textContent).toBe("2");
+  });
+
+  it("copies a link short URL from its row and marks switched-off links neutrally", async () => {
+    await mount({
+      ...WITH_LINKS,
+      links: [LINK_DEFAULT, { ...LINK_NEWSLETTER, status: "revoked" }],
+    });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(window.navigator, "clipboard", { value: { writeText }, configurable: true });
+    const rows = linksCard().querySelectorAll("tbody tr");
+    rows[0].querySelector("td:nth-child(2) button").click();
+    await flush();
+    expect(writeText).toHaveBeenCalledWith(LINK_DEFAULT.url);
+    expect(showToast).toHaveBeenCalledWith("success", pl.aff_link_copied, "");
+    expect(rows[1].textContent).toContain(pl.aff_link_off);
+    expect(rows[1].querySelector(".badge-neutral")).not.toBeNull();
+  });
+
+  it("renders switched-off link URLs as plain muted text without input or copy button", async () => {
+    await mount({
+      ...WITH_LINKS,
+      links: [
+        LINK_DEFAULT,
+        { ...LINK_NEWSLETTER, status: "revoked" },
+        { ...LINK_NEWSLETTER, id: 7, code: "gone123456", name: "Gone", url: null, status: "revoked" },
+        { ...LINK_NEWSLETTER, id: 8, code: "empty12345", name: "Empty", url: "", status: "revoked" },
+      ],
+    });
+    const rows = linksCard().querySelectorAll("tbody tr");
+    const revokedWithUrl = rows[1].querySelectorAll("td");
+    expect(revokedWithUrl[1].classList.contains("aff-link-cell-wrap")).toBe(true);
+    expect(revokedWithUrl[1].querySelector("input")).toBeNull();
+    expect(revokedWithUrl[1].querySelector("button")).toBeNull();
+    const muted = revokedWithUrl[1].querySelector("span.text-tertiary");
+    expect(muted).not.toBeNull();
+    expect(muted.textContent).toBe(LINK_NEWSLETTER.url);
+    expect(revokedWithUrl[2].classList.contains("aff-link-cell-wrap")).toBe(true);
+
+    const revokedNullUrl = rows[2].querySelectorAll("td")[1];
+    expect(revokedNullUrl.classList.contains("aff-link-cell-wrap")).toBe(true);
+    expect(revokedNullUrl.querySelector("input, button")).toBeNull();
+    expect(revokedNullUrl.querySelector("span.text-tertiary").textContent).toBe("—");
+
+    const revokedEmptyUrl = rows[3].querySelectorAll("td")[1];
+    expect(revokedEmptyUrl.querySelector("span.text-tertiary").textContent).toBe("—");
+  });
+
+  it("renders hostile URL text on a switched-off link strictly as plain text", async () => {
+    const hostileUrl = '<script>window.pwnedLinkUrl=1</script><img src=x onerror="alert(1)">';
+    await mount({
+      ...WITH_LINKS,
+      links: [
+        LINK_DEFAULT,
+        { ...LINK_NEWSLETTER, id: 9, name: "Hostile", url: hostileUrl, status: "revoked" },
+      ],
+    });
+    const revokedRow = linksCard().querySelectorAll("tbody tr")[1];
+    const urlCell = revokedRow.querySelectorAll("td")[1];
+    expect(linksCard().querySelector("script, img")).toBeNull();
+    expect(urlCell.querySelector("input, button")).toBeNull();
+    expect(urlCell.querySelector("span.text-tertiary").textContent).toBe(hostileUrl);
+    expect(window.pwnedLinkUrl).toBeUndefined();
+  });
+
+  it("switches off a live named link after confirmation and reloads", async () => {
+    const confirm = vi.fn(() => true);
+    window.confirm = confirm;
+    await mount(WITH_LINKS);
+    ApiClient.post.mockResolvedValue({ id: 2, status: "revoked" });
+    ApiClient.get.mockResolvedValue({
+      ...WITH_LINKS,
+      links: [LINK_DEFAULT, { ...LINK_NEWSLETTER, status: "revoked" }],
+      link_slots_left: 9,
+    });
+
+    document.getElementById("affiliate-link-revoke-2").click();
+    await flush();
+
+    expect(confirm).toHaveBeenCalledWith(App.t("aff_link_revoke_q", { name: "Newsletter" }));
+    expect(ApiClient.post).toHaveBeenCalledWith("/api/affiliate/me/links/2/revoke", {});
+    expect(showToast).toHaveBeenCalledWith("success", pl.aff_link_revoked, "");
+    expect(ApiClient.get).toHaveBeenCalledTimes(2);
+    expect(ApiClient.get).toHaveBeenLastCalledWith("/api/affiliate/me");
+    expect(document.getElementById("affiliate-link-revoke-2")).toBeNull();
+    expect(document.getElementById("affiliate-link-qr-svg-2")).toBeNull();
+    expect(document.getElementById("affiliate-link-qr-png-2")).toBeNull();
+  });
+
+  it("sends nothing when switch-off confirmation is declined", async () => {
+    window.confirm = vi.fn(() => false);
+    await mount(WITH_LINKS);
+
+    document.getElementById("affiliate-link-revoke-2").click();
+    await flush();
+
+    expect(ApiClient.post).not.toHaveBeenCalled();
+    expect(showToast).not.toHaveBeenCalled();
+  });
+
+  it("reports a refused switch-off with the server message", async () => {
+    window.confirm = vi.fn(() => true);
+    await mount(WITH_LINKS);
+    const refusal = "Ten link jest już wyłączony.";
+    ApiClient.post.mockRejectedValue(new Error(refusal));
+
+    document.getElementById("affiliate-link-revoke-2").click();
+    await flush();
+
+    expect(showToast).toHaveBeenCalledWith("error", pl.aff_action_failed, refusal);
+    expect(document.getElementById("affiliate-link-revoke-2").disabled).toBe(false);
+  });
+
+  it("omits switch-off on the default link and on switched-off links", async () => {
+    await mount({
+      ...WITH_LINKS,
+      links: [
+        LINK_DEFAULT,
+        LINK_NEWSLETTER,
+        { ...LINK_NEWSLETTER, id: 5, code: "old1234567", name: "Old", status: "revoked" },
+      ],
+    });
+
+    expect(document.getElementById("affiliate-link-revoke-1")).toBeNull();
+    expect(document.getElementById("affiliate-link-revoke-5")).toBeNull();
+    const revokeBtn = document.getElementById("affiliate-link-revoke-2");
+    expect(revokeBtn).not.toBeNull();
+    expect(revokeBtn.textContent).toBe(pl.aff_link_revoke);
+  });
+
+  it("offers SVG and PNG QR download anchors for live links and omits them for switched-off links", async () => {
+    await mount({
+      ...WITH_LINKS,
+      links: [
+        LINK_DEFAULT,
+        LINK_NEWSLETTER,
+        { ...LINK_NEWSLETTER, id: 5, code: "old1234567", name: "Old", status: "revoked" },
+      ],
+    });
+
+    const svgDefault = document.getElementById("affiliate-link-qr-svg-1");
+    const pngDefault = document.getElementById("affiliate-link-qr-png-1");
+    expect(svgDefault.tagName).toBe("A");
+    expect(svgDefault.getAttribute("href")).toBe("/api/affiliate/links/1/qr?format=svg");
+    expect(svgDefault.getAttribute("download")).toBe("partnertype-link-abcde12345.svg");
+    expect(svgDefault.textContent).toBe(pl.aff_link_qr_svg);
+    expect(pngDefault.tagName).toBe("A");
+    expect(pngDefault.getAttribute("href")).toBe("/api/affiliate/links/1/qr?format=png");
+    expect(pngDefault.getAttribute("download")).toBe("partnertype-link-abcde12345.png");
+    expect(pngDefault.textContent).toBe(pl.aff_link_qr_png);
+
+    const svgNews = document.getElementById("affiliate-link-qr-svg-2");
+    const pngNews = document.getElementById("affiliate-link-qr-png-2");
+    expect(svgNews.getAttribute("href")).toBe("/api/affiliate/links/2/qr?format=svg");
+    expect(svgNews.getAttribute("download")).toBe("partnertype-link-news123456.svg");
+    expect(pngNews.getAttribute("href")).toBe("/api/affiliate/links/2/qr?format=png");
+    expect(pngNews.getAttribute("download")).toBe("partnertype-link-news123456.png");
+
+    expect(document.getElementById("affiliate-link-qr-svg-5")).toBeNull();
+    expect(document.getElementById("affiliate-link-qr-png-5")).toBeNull();
+  });
+
+  it("shows remaining link slots and disables the form when no slot is left", async () => {
+    await mount({ ...WITH_LINKS, max_links: 10, link_slots_left: 3 });
+    expect(linksCard().textContent).toContain(App.t("aff_link_slots", { count: 3 }));
+    expect(document.getElementById("affiliate-link-name").disabled).toBe(false);
+    expect(document.getElementById("affiliate-link-page").disabled).toBe(false);
+    expect(document.getElementById("affiliate-link-create").disabled).toBe(false);
+
+    await mount({ ...WITH_LINKS, max_links: 10, link_slots_left: 0 });
+    expect(linksCard().textContent).toContain(App.t("aff_link_limit_full", { max: 10 }));
+    expect(document.getElementById("affiliate-link-name").disabled).toBe(true);
+    expect(document.getElementById("affiliate-link-page").disabled).toBe(true);
+    expect(document.getElementById("affiliate-link-create").disabled).toBe(true);
+  });
+
+  it("renders a hostile link name and landing path strictly as text", async () => {
+    const hostileName = "<img src=x onerror=alert(1)>";
+    const hostilePath = "/a?<b>";
+    await mount({
+      ...WITH_LINKS,
+      links: [
+        LINK_DEFAULT,
+        { ...LINK_NEWSLETTER, id: 6, name: hostileName, landing_path: hostilePath },
+      ],
+    });
+    expect(linksCard().querySelector("img, b, script")).toBeNull();
+    expect(linksCard().textContent).toContain(hostileName);
+    expect(linksCard().textContent).toContain(hostilePath);
+  });
+
+  it("shows main-link copy and total clicks in the top card when named links exist before the default link", async () => {
+    const card = await mount({
+      ...SUMMARY,
+      link: null,
+      links: [{ ...LINK_NEWSLETTER, clicks: 7, purchases: 0 }],
+      clicks: 7,
+      purchases: 0,
+      pending_commission: "0.00",
+      approved_commission: "0.00",
+      orders: [],
+      max_links: 10,
+      link_slots_left: 9,
+    });
+    expect(card.textContent).toContain(pl.aff_main_link_hint);
+    expect(card.textContent).not.toContain(pl.aff_no_link_yet);
+    expect(document.getElementById("affiliate-create-link")).not.toBeNull();
+    expect(document.getElementById("affiliate-clicks").textContent).toBe("7");
+    expect(document.getElementById("affiliate-purchases").textContent).toBe("0");
   });
 });
 

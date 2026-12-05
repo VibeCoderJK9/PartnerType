@@ -5,12 +5,30 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-Partner discount codes and outgoing webhooks. Database migrations `0023_affiliate_coupons` and
-`0024_webhooks` are applied automatically on start; webhooks start once an administrator adds and
-switches on an address.
+Partner named links, discount codes and outgoing webhooks. Database migrations
+`0023_affiliate_coupons`, `0024_webhooks` and `0025_affiliate_campaigns` are applied automatically
+on start; webhooks start once an administrator adds and switches on an address.
 
 ### Added
 
+- Affiliate named links: partners create and switch off their own named referral links under
+  **Affiliate › My links**, and administrators create links for any active partner and switch named
+  links off in **Affiliate › Partner links** (also while the programme is off), while managers read
+  the full list. Each link carries a short name and an optional page in the shop (path and query
+  string verified against the configured shop's scheme, host and port at save and redirect time); a
+  partner's original link stays active as their **Main link** with its existing code and history.
+  Administrators configure **Links per partner** (`max_links`, 1–100, default 10) in **Affiliate ›
+  Settings**; lowering the limit keeps existing links active, and switching a named link off is one
+  way so past clicks, orders and commission stay attached to it. Partners and staff see clicks,
+  purchases, renewals, pending and approved commission per link (discount-code and manual orders
+  stay in overall totals outside link rows), and download server-generated SVG and PNG QR codes for
+  active links. Crawlers, link-preview fetchers, `HEAD` requests and empty `User-Agent` visits still
+  reach the shop and leave no click, with the `User-Agent` read only in memory and kept nowhere.
+  Per-link results are also readable through the `list_affiliate_links` tool in the AI assistant
+  and MCP gateway and `GET /api/v1/affiliate/links`. Link rows live in `affiliate_links` under
+  forced row-level security with a column-guard trigger, are audited on creation and switch-off,
+  and names and pages are included in GDPR export and cleared on erasure. See `docs/AFFILIATE.md`
+  and `docs/MCP.md`.
 - Outgoing webhooks: administrators configure up to 10 public `https://` receiver addresses in
   **Settings › Integrations › Webhooks** (off by default, with a signing secret shown once, a
   synchronous test button, 30-day delivery history and manual resend, all recorded in the audit

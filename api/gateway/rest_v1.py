@@ -58,6 +58,8 @@ V1_ROUTES = [
             "Partners of the programme (staff only)"),
     V1Route("GET", "/reminders", "list_reminders", None,
             "The caller's automatic programme reminders (staff only)"),
+    V1Route("GET", "/affiliate/links", "list_affiliate_links", None,
+            "Referral links and their results in the caller's scope"),
 ]
 
 

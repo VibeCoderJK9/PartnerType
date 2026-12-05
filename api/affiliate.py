@@ -21,6 +21,7 @@ import base64
 import calendar
 import hashlib
 import hmac
+import io
 import ipaddress
 import json
 import logging
@@ -28,12 +29,14 @@ import re
 import secrets
 import string
 import time
+import unicodedata
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from cryptography.fernet import Fernet, InvalidToken
+import segno
 
 from api import audit
 from api import webhooks
@@ -76,6 +79,9 @@ KEY_AUTO_APPROVE = "affiliate_auto_approve"
 KEY_AUTO_APPROVE_DAYS = "affiliate_auto_approve_days"
 KEY_RECURRING_MONTHS = "affiliate_recurring_months"
 MAX_RECURRING_MONTHS = 60
+KEY_MAX_LINKS = "affiliate_max_links"
+MAX_LINKS_LIMIT = 100
+MAX_LINK_ROWS = 500
 # Calendar grace days beyond the configured renewal months so anniversary invoices
 # finalized a few hours late still qualify.
 RENEWAL_WINDOW_GRACE_DAYS = 3
@@ -87,6 +93,7 @@ DEFAULTS = {
     KEY_AUTO_APPROVE: "0",
     KEY_AUTO_APPROVE_DAYS: "14",
     KEY_RECURRING_MONTHS: "0",
+    KEY_MAX_LINKS: "10",
 }
 
 CONVERSION_STATUSES = (
@@ -188,6 +195,14 @@ def _parse_months(value, field):
     return str(value)
 
 
+def _parse_max_links(value, field):
+    if (isinstance(value, bool) or not isinstance(value, int)
+            or not 1 <= value <= MAX_LINKS_LIMIT):
+        raise ValueError(t("Field '{field}' must be a whole number from {min} to {max}.",
+                           field=field, min=1, max=MAX_LINKS_LIMIT))
+    return str(value)
+
+
 def parse_shop_url(value):
     """The one address /r/ may send a visitor to.
 
@@ -223,6 +238,7 @@ _SETTING_FIELDS = {
     "auto_approve": (KEY_AUTO_APPROVE, _parse_switch),
     "auto_approve_days": (KEY_AUTO_APPROVE_DAYS, _parse_days),
     "recurring_months": (KEY_RECURRING_MONTHS, _parse_months),
+    "max_links": (KEY_MAX_LINKS, _parse_max_links),
 }
 
 
@@ -264,6 +280,7 @@ def settings_view(user):
         "auto_approve": values[KEY_AUTO_APPROVE] == "1",
         "auto_approve_days": int(values[KEY_AUTO_APPROVE_DAYS]),
         "recurring_months": int(values[KEY_RECURRING_MONTHS]),
+        "max_links": int(values[KEY_MAX_LINKS]),
         "currency": values["currency"],
         "webhook_url": f"{base}/api/affiliate/webhook",
         "stripe_webhook_url": f"{base}/api/affiliate/stripe",
@@ -396,6 +413,18 @@ def _load_secret(conn, kind):
 
 # ─── LINKS ───────────────────────────────────────────────────────────────────
 
+MAX_LINK_NAME = 60
+MAX_LANDING_PATH = 300
+_LINK_FIELDS = {"name", "landing_path"}
+_ADMIN_LINK_FIELDS = {"partner_id", "name", "landing_path"}
+_UNSET = object()
+_BIDI_CONTROLS = frozenset((
+    0x061C, 0x200B, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A), 0xFEFF,
+))
+_PERCENT_RE = re.compile(r"%([0-9A-Fa-f]{2})?")
+_DEFAULT_PORTS = {"https": 443, "http": 80}
+
+
 def _new_code():
     return "".join(secrets.choice(_CODE_ALPHABET) for _ in range(CODE_LENGTH))
 
@@ -403,9 +432,317 @@ def _new_code():
 def _live_link(conn, partner_id):
     return conn.execute(
         """SELECT id, code, created_at FROM affiliate_links
-            WHERE partner_id = ? AND revoked_at IS NULL""",
+            WHERE partner_id = ? AND revoked_at IS NULL AND name IS NULL""",
         (partner_id,),
     ).fetchone()
+
+
+def parse_link_name(value):
+    """Validate and trim a referral link name."""
+    invalid = ValueError(t("A link name has 1 to 60 characters."))
+    if not isinstance(value, str):
+        raise invalid
+    if any(unicodedata.category(ch) == "Cc" or ord(ch) in _BIDI_CONTROLS for ch in value):
+        raise invalid
+    value = value.strip()
+    if not value or len(value) > MAX_LINK_NAME:
+        raise invalid
+    return value
+
+
+def parse_landing_path(value):
+    """Validate an optional landing path on the configured shop origin.
+
+    Only a relative path (with an optional query string) is stored; never a
+    scheme, host, backslash, fragment, userinfo marker or control escape.
+    """
+    if value is None:
+        return None
+    invalid = ValueError(t(
+        "A page in the shop is a path that starts with a single /, "
+        "for example /pricing or /offer?utm_source=newsletter."
+    ))
+    if not isinstance(value, str):
+        raise invalid
+    value = value.strip(" ")
+    if value == "":
+        return None
+    if len(value) > MAX_LANDING_PATH:
+        raise invalid
+    if not value.startswith("/") or value.startswith("//") or value.startswith("/\\"):
+        raise invalid
+    if "\\" in value or "#" in value:
+        raise invalid
+    if any(not (0x21 <= ord(ch) <= 0x7E) for ch in value):
+        raise invalid
+    path_part, _, _ = value.partition("?")
+    if "@" in path_part:
+        raise invalid
+    if any(segment in (".", "..") for segment in path_part.split("/")):
+        raise invalid
+    for match in _PERCENT_RE.finditer(value):
+        digits = match.group(1)
+        if digits is None:
+            raise invalid
+        byte = int(digits, 16)
+        if byte <= 0x1F or byte == 0x7F:
+            raise invalid
+        if match.start() < len(path_part) and byte in (0x2F, 0x5C, 0x2E):
+            raise invalid
+    return value
+
+
+def same_origin(target, shop_url):
+    """True only when target stays on the exact scheme, host and port of shop_url."""
+    if not isinstance(target, str) or not isinstance(shop_url, str):
+        return False
+    try:
+        t_parts = urlsplit(target)
+        s_parts = urlsplit(shop_url)
+        t_port = t_parts.port
+        s_port = s_parts.port
+    except ValueError:
+        return False
+    if t_parts.scheme not in _DEFAULT_PORTS or s_parts.scheme not in _DEFAULT_PORTS:
+        return False
+    if not t_parts.hostname or not s_parts.hostname:
+        return False
+    if t_parts.username is not None or t_parts.password is not None:
+        return False
+    if s_parts.username is not None or s_parts.password is not None:
+        return False
+    t_effective = _DEFAULT_PORTS[t_parts.scheme] if t_port is None else t_port
+    s_effective = _DEFAULT_PORTS[s_parts.scheme] if s_port is None else s_port
+    return (
+        t_parts.scheme == s_parts.scheme
+        and t_parts.hostname.lower() == s_parts.hostname.lower()
+        and t_effective == s_effective
+    )
+
+
+def redirect_target(shop_url, code, landing_path=None, click_id=None):
+    """Build the shop redirect URL for a link, always keeping the shop origin.
+
+    Re-validates the stored landing path and checks the final origin against
+    shop_url; any mismatch falls back to the plain configured shop address.
+    """
+    plain = shop_address(shop_url, code, click_id)
+    if not same_origin(plain, shop_url):
+        return None
+    if landing_path is None:
+        return plain
+    try:
+        clean = parse_landing_path(landing_path)
+    except ValueError:
+        return plain
+    if clean is None:
+        return plain
+    parts = urlsplit(shop_url)
+    target = shop_address(f"{parts.scheme}://{parts.netloc}{clean}", code, click_id)
+    return target if same_origin(target, shop_url) else plain
+
+
+def _link_view(row, base_url):
+    view = {
+        "id": row["id"],
+        "code": row["code"],
+        "url": f"{base_url}/r/{row['code']}",
+        "name": row["name"],
+        "is_default": row["name"] is None,
+        "landing_path": row["landing_path"],
+        "partner_id": row["partner_id"],
+        "created_at": _iso(row["created_at"]),
+        "revoked_at": _iso(row["revoked_at"]),
+        "status": "revoked" if row["revoked_at"] is not None else "live",
+    }
+    keys = row.keys() if hasattr(row, "keys") else row
+    if "partner_name" in keys:
+        view["partner_name"] = row["partner_name"]
+    if "partner_active" in keys:
+        view["partner_active"] = bool(row["partner_active"])
+    return view
+
+
+def _require_link_admin(user):
+    from api.authz import can_pay_commission
+    if not can_pay_commission(user):
+        raise PermissionError(
+            t("Only the administrator creates and switches off links for partners."))
+
+
+def _require_free_link_row(conn, partner_id):
+    """Cap total stored link rows per partner across live and switched-off rows.
+
+    The caller already holds the per-partner advisory lock.
+    """
+    rows = conn.execute(
+        "SELECT count(*) AS n FROM affiliate_links WHERE partner_id = ?",
+        (partner_id,),
+    ).fetchone()["n"]
+    if rows >= MAX_LINK_ROWS:
+        raise AffiliateError(
+            409, "link_rows_exhausted",
+            t("This partner has used all {max} links the programme keeps.",
+              max=MAX_LINK_ROWS))
+
+
+def create_link(user, data, partner_id=_UNSET):
+    """Create a named referral link for a partner (partner or administrator path)."""
+    if not isinstance(data, dict):
+        data = {}
+    admin_path = partner_id is not _UNSET or (
+        "partner_id" in data and (user or {}).get("role") != "partner"
+    )
+    if admin_path:
+        _require_link_admin(user)
+        unknown = sorted(set(data) - _ADMIN_LINK_FIELDS)
+        if unknown:
+            raise ValueError(t("Unknown field: {field}.", field=str(unknown[0])[:40]))
+        raw_partner_id = data.get("partner_id") if partner_id is _UNSET else partner_id
+        if (isinstance(raw_partner_id, bool)
+                or not isinstance(raw_partner_id, int)
+                or raw_partner_id <= 0):
+            raise ValueError(t("Choose an active partner."))
+        owner_id = raw_partner_id
+    else:
+        if (user or {}).get("role") != "partner":
+            raise PermissionError(t("Only a partner has a referral link."))
+        if not is_enabled():
+            raise AffiliateError(404, "affiliate_disabled",
+                                 t("The affiliate programme is switched off."))
+        unknown = sorted(set(data) - _LINK_FIELDS)
+        if unknown:
+            raise ValueError(t("Unknown field: {field}.", field=str(unknown[0])[:40]))
+        owner_id = user["id"]
+    name = parse_link_name(data.get("name"))
+    landing = parse_landing_path(data.get("landing_path"))
+    conn = get_conn()
+    try:
+        conn.begin()
+        if admin_path:
+            partner = conn.execute(
+                "SELECT id, active, role FROM users WHERE id = ?",
+                (owner_id,),
+            ).fetchone()
+            if partner is None or not partner["active"] or partner["role"] != "partner":
+                raise ValueError(t("Choose an active partner."))
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",
+                     (f"affiliate-link:{owner_id}",))
+        limit = int(_read_settings(conn)[KEY_MAX_LINKS])
+        live = conn.execute(
+            "SELECT count(*) AS n FROM affiliate_links "
+            "WHERE partner_id = ? AND revoked_at IS NULL",
+            (owner_id,),
+        ).fetchone()["n"]
+        if live >= limit:
+            raise AffiliateError(
+                409, "link_limit_reached",
+                t("All {max} active links are in use. Switch one off to create a new one.",
+                  max=limit))
+        _require_free_link_row(conn, owner_id)
+        for _ in range(5):
+            conn.execute("SAVEPOINT affiliate_link_code")
+            try:
+                row = conn.execute(
+                    """INSERT INTO affiliate_links
+                              (partner_id, code, name, landing_path, created_by)
+                       VALUES (?, ?, ?, ?, ?)
+                    RETURNING id, code, name, landing_path, partner_id,
+                              created_at, revoked_at""",
+                    (owner_id, _new_code(), name, landing, user["id"]),
+                ).fetchone()
+                break
+            except IntegrityError as exc:
+                constraint = getattr(exc.diag, "constraint_name", None)
+                if constraint == "affiliate_links_code_key":
+                    conn.execute("ROLLBACK TO SAVEPOINT affiliate_link_code")
+                    continue
+                if constraint == "affiliate_links_name_live_idx":
+                    conn.rollback()
+                    raise AffiliateError(
+                        409, "link_name_taken",
+                        t("This name is already used by an active link."))
+                raise
+        else:
+            raise RuntimeError("no free referral code")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    audit.log(user, "affiliate.link_create", "affiliate_link", row["id"],
+              f"{row['code']} → {owner_id}")
+    from api.config import Config
+    return _link_view(row, Config.load().base_url)
+
+
+def revoke_link(user, link_id, own=False):
+    """Switch off a named referral link for good.
+
+    The default link (name IS NULL) stays active for as long as the partner
+    takes part in the programme; only named links may be switched off here.
+    """
+    if own:
+        if (user or {}).get("role") != "partner":
+            raise PermissionError(t("Only a partner has a referral link."))
+        if not is_enabled():
+            raise AffiliateError(404, "affiliate_disabled",
+                                 t("The affiliate programme is switched off."))
+    else:
+        _require_link_admin(user)
+    link_id = None if isinstance(link_id, bool) else _positive_int(link_id)
+    if link_id is None:
+        raise ValueError(t("Invalid link."))
+    conn = get_conn()
+    try:
+        conn.begin()
+        if own:
+            row = conn.execute(
+                """UPDATE affiliate_links SET revoked_at = now()
+                    WHERE id = ? AND partner_id = ?
+                      AND revoked_at IS NULL AND name IS NOT NULL
+                RETURNING id, code, name, partner_id, revoked_at""",
+                (link_id, user["id"]),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                """UPDATE affiliate_links SET revoked_at = now()
+                    WHERE id = ? AND revoked_at IS NULL AND name IS NOT NULL
+                RETURNING id, code, name, partner_id, revoked_at""",
+                (link_id,),
+            ).fetchone()
+        if row is None:
+            existing = conn.execute(
+                "SELECT revoked_at, name, partner_id FROM affiliate_links WHERE id = ?",
+                (link_id,),
+            ).fetchone()
+            if existing is None or (own and existing["partner_id"] != user["id"]):
+                raise AffiliateError(404, "not_found", t("Link not found."))
+            if existing["revoked_at"] is not None:
+                raise AffiliateError(
+                    409, "already_revoked", t("This link is already switched off."))
+            if existing["name"] is None:
+                raise AffiliateError(
+                    409, "default_link",
+                    t("The main link stays active for as long as the partner takes part in "
+                      "the programme."))
+            raise AffiliateError(
+                409, "already_revoked", t("This link is already switched off."))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    audit.log(user, "affiliate.link_revoke", "affiliate_link", link_id, str(row["code"]))
+    return {
+        "id": row["id"],
+        "code": str(row["code"]),
+        "name": row["name"],
+        "status": "revoked",
+        "revoked_at": _iso(row["revoked_at"]),
+    }
 
 
 def ensure_link(user):
@@ -422,14 +759,15 @@ def ensure_link(user):
                      (f"affiliate-link:{user['id']}",))
         link = _live_link(conn, user["id"])
         if link is None:
+            _require_free_link_row(conn, user["id"])
             # The partner's own context cannot see other partners' codes, so
             # only the unique constraint can tell a collision; draw again then.
             for _ in range(5):
                 conn.execute("SAVEPOINT affiliate_link_code")
                 try:
                     conn.execute(
-                        "INSERT INTO affiliate_links (partner_id, code) VALUES (?, ?)",
-                        (user["id"], _new_code()),
+                        "INSERT INTO affiliate_links (partner_id, code, created_by) VALUES (?, ?, ?)",
+                        (user["id"], _new_code(), user["id"]),
                     )
                     break
                 except IntegrityError as exc:
@@ -1068,15 +1406,86 @@ def shop_address(shop_url, code, click_id=None):
     return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", urlencode(query), ""))
 
 
-def follow_link(code, address):
+_BOT_TOKEN_RE = re.compile(r"bot(?:[/;).\-]|\s\(|$)")
+_BOT_SUBSTRINGS = (
+    "crawler",
+    "spider",
+    "slurp",
+    "slackbot",
+    "facebookexternalhit",
+    "facebot",
+    "whatsapp/",
+    "skypeuripreview",
+    "bingpreview",
+    "web preview",
+    "link preview",
+    "embedly",
+    "iframely",
+    "vkshare",
+    "outbrain",
+    "quora link preview",
+    "chatgpt-user",
+    "mediapartners-google",
+    "google-inspectiontool",
+    "lighthouse",
+    "headlesschrome",
+    "phantomjs",
+    "python-requests",
+    "python-urllib",
+    "aiohttp",
+    "httpx",
+    "curl/",
+    "wget/",
+    "go-http-client",
+    "java/",
+    "apache-httpclient",
+    "libwww-perl",
+    "node-fetch",
+    "axios/",
+    "postmanruntime",
+    "uptimerobot",
+    "pingdom",
+    "statuscake",
+    "site24x7",
+    "ahrefs",
+    "semrush",
+    "mj12",
+    "dotbot",
+    "petalbot",
+    "bytespider",
+    "perplexity",
+)
+
+
+def is_bot(method, user_agent):
+    """Whether a redirect visit comes from a crawler, link preview or HEAD check.
+
+    The User-Agent is read for this one decision and never stored or logged.
+    """
+    if str(method or "").upper() == "HEAD":
+        return True
+    if not isinstance(user_agent, str):
+        return True
+    ua = user_agent.strip().lower()
+    if not ua:
+        return True
+    if _BOT_TOKEN_RE.search(ua):
+        return True
+    return any(token in ua for token in _BOT_SUBSTRINGS)
+
+
+def follow_link(code, address, method="GET", user_agent=""):
     """Count one click on a live link; return the shop address to send the
     visitor to, or None when the link does not work (any reason, one answer).
 
-    The code is the only input: nothing else from the request reaches the
-    address, so the redirect can never point anywhere but the shop.
+    The code, the request method and the User-Agent are the inputs; only the
+    code and the stored landing path shape the address, so the redirect can
+    never point anywhere but the shop. Crawlers and link previews still reach
+    the shop without spending click budget or writing a click row.
     """
     if not isinstance(code, str) or not re.fullmatch(r"[a-z0-9]{10}", code):
         return None
+    bot = is_bot(method, user_agent)
     with system_context("affiliate link redirect"):
         settings = current_settings()
         if settings[KEY_ENABLED] != "1":
@@ -1087,19 +1496,22 @@ def follow_link(code, address):
             return None
         if not shop_url:
             return None
-        # The limits stop inflated click counts, never a visit: many real
-        # buyers share one address (mobile carriers, offices, public Wi-Fi),
-        # and the shop address is fixed, so over a limit the visitor is still
-        # sent on and only the click goes uncounted. The visitor's own limit
-        # comes first, so one sender over it never spends the instance-wide
-        # budget that every buyer shares.
-        from api.gateway import limits
-        counted, _ = limits.consume(_visitor_bucket(address), CLICKS_PER_MINUTE_PER_VISITOR, 60)
-        if counted:
-            counted, _ = limits.consume("affiliate:clicks", CLICKS_PER_MINUTE, 60)
+        if bot:
+            counted = False
+        else:
+            # The limits stop inflated click counts, never a visit: many real
+            # buyers share one address (mobile carriers, offices, public Wi-Fi),
+            # and the shop address is fixed, so over a limit the visitor is still
+            # sent on and only the click goes uncounted. The visitor's own limit
+            # comes first, so one sender over it never spends the instance-wide
+            # budget that every buyer shares.
+            from api.gateway import limits
+            counted, _ = limits.consume(_visitor_bucket(address), CLICKS_PER_MINUTE_PER_VISITOR, 60)
+            if counted:
+                counted, _ = limits.consume("affiliate:clicks", CLICKS_PER_MINUTE, 60)
         with get_conn() as conn:
             link = conn.execute(
-                """SELECT l.id, l.partner_id FROM affiliate_links l
+                """SELECT l.id, l.partner_id, l.landing_path FROM affiliate_links l
                      JOIN users u ON u.id = l.partner_id
                     WHERE l.code = ? AND l.revoked_at IS NULL
                       AND u.active = 1 AND u.role = 'partner'""",
@@ -1108,12 +1520,12 @@ def follow_link(code, address):
                 return None
             if not counted:
                 # The code alone still attributes the order.
-                return shop_address(shop_url, code)
+                return redirect_target(shop_url, code, link["landing_path"])
             click_id = secrets.token_urlsafe(16)
             conn.execute(
                 "INSERT INTO affiliate_clicks (click_id, link_id, partner_id) VALUES (?, ?, ?)",
                 (click_id, link["id"], link["partner_id"]))
-        return shop_address(shop_url, code, click_id)
+        return redirect_target(shop_url, code, link["landing_path"], click_id)
 
 
 def sweep_clicks(conn):
@@ -1940,7 +2352,9 @@ def register(app, config):
 
     def affiliate_redirect(code):
         from flask import Response
-        target = follow_link(code, request.remote_addr)
+        target = follow_link(
+            code, request.remote_addr, request.method, request.headers.get("User-Agent", ""),
+        )
         if target is None:
             return Response(status=404)
         return Response(status=302, headers={"Location": target, "Cache-Control": "no-store"})
@@ -1967,6 +2381,106 @@ def register(app, config):
 
 # ─── PARTNER AND ADMIN API (cookie router) ───────────────────────────────────
 
+def _fetch_link_activity(conn, link_ids):
+    """Fetch per-link click counts and link-attributed conversion rows."""
+    ids = list(dict.fromkeys(link_ids))
+    if not ids:
+        return [], [], []
+    click_rows = conn.execute(
+        """SELECT link_id, count(*) AS n
+             FROM affiliate_clicks
+            WHERE link_id = ANY(?)
+            GROUP BY link_id""",
+        (ids,),
+    ).fetchall()
+    order_rows = conn.execute(
+        """SELECT c.id, c.link_id, c.partner_id, c.status, c.amount,
+                  c.refunded_amount, c.is_renewal, l.commission
+             FROM affiliate_conversions c
+             LEFT JOIN leads l ON l.id = c.lead_id
+            WHERE c.attribution = 'link'
+              AND c.link_id = ANY(?)
+              AND c.status IN ('pending', 'approved', 'refund_after_approval')""",
+        (ids,),
+    ).fetchall()
+    return ids, click_rows, order_rows
+
+
+def _price_link_results(ids, click_rows, order_rows, forecast=None, pending_by_id=None):
+    """Aggregate fetched click and order rows into per-link counters and money."""
+    from api import leads
+    if not ids:
+        return {}
+    results = {
+        link_id: {
+            "clicks": 0,
+            "purchases": 0,
+            "renewals": 0,
+            "pending_count": 0,
+            "pending_commission": Decimal("0"),
+            "approved_commission": Decimal("0"),
+        }
+        for link_id in ids
+    }
+    for row in click_rows:
+        entry = results.get(row["link_id"])
+        if entry is not None:
+            entry["clicks"] = row["n"]
+    if forecast is None:
+        forecast = leads.affiliate_commission_forecaster()
+    for row in order_rows:
+        entry = results.get(row["link_id"])
+        if entry is None:
+            continue
+        if row["is_renewal"]:
+            entry["renewals"] += 1
+        else:
+            entry["purchases"] += 1
+        if row["status"] == "pending":
+            entry["pending_count"] += 1
+            if row["partner_id"] is not None:
+                if pending_by_id is not None and row["id"] in pending_by_id:
+                    amount = pending_by_id[row["id"]]
+                else:
+                    net = money(row["amount"]) - money(row["refunded_amount"] or 0)
+                    amount = Decimal(str(forecast(row["partner_id"], net)))
+                entry["pending_commission"] += amount
+        else:
+            entry["approved_commission"] += money(row["commission"] or 0)
+    for entry in results.values():
+        entry["pending_commission"] = f"{money(entry['pending_commission']):.2f}"
+        entry["approved_commission"] = f"{money(entry['approved_commission']):.2f}"
+    return results
+
+
+def link_results(conn, link_ids):
+    """Per-link clicks, purchases, renewals and commission for `link_ids`.
+
+    Counts only link-attributed orders (`attribution = 'link'`) so discount code
+    orders and manually assigned orders stay outside every link row. Pending
+    commission is priced using the same commission rules as
+    leads.affiliate_commission_forecast without opening a nested connection.
+    """
+    from api import leads
+    ids, click_rows, order_rows = _fetch_link_activity(conn, link_ids)
+    if not ids:
+        return {}
+    return _price_link_results(
+        ids, click_rows, order_rows,
+        forecast=leads.affiliate_commission_forecaster(conn=conn),
+    )
+
+
+def _links_of(conn, partner_id):
+    return conn.execute(
+        """SELECT id, code, name, landing_path, partner_id, created_at, revoked_at
+             FROM affiliate_links
+            WHERE partner_id = ?
+            ORDER BY (revoked_at IS NULL) DESC, (name IS NULL) DESC, id DESC""",
+        (partner_id,),
+    ).fetchall()
+
+
 def my_summary(user):
     """The partner's own link and what it brought, for his dashboard."""
     from api import leads
@@ -1974,11 +2488,15 @@ def my_summary(user):
     conn = get_conn()
     try:
         link = _live_link(conn, user["id"])
+        partner_links = _links_of(conn, user["id"])
+        link_ids, click_rows, link_order_rows = _fetch_link_activity(
+            conn, [row["id"] for row in partner_links],
+        )
         clicks = conn.execute(
             "SELECT count(*) AS n FROM affiliate_clicks WHERE partner_id = ?",
             (user["id"],)).fetchone()["n"]
         rows = conn.execute(
-            """SELECT c.status, c.amount, c.refunded_amount, c.is_renewal, l.commission
+            """SELECT c.id, c.status, c.amount, c.refunded_amount, c.is_renewal, l.commission
                  FROM affiliate_conversions c
                  LEFT JOIN leads l ON l.id = c.lead_id
                 WHERE c.partner_id = ?
@@ -1991,21 +2509,36 @@ def my_summary(user):
             (user["id"],)).fetchall()
     finally:
         conn.close()
+    forecast = leads.affiliate_commission_forecaster()
     pending = [row for row in rows if row["status"] == "pending"]
     renewals = sum(1 for row in rows if row["is_renewal"])
-    pending_commission = sum(
-        Decimal(str(leads.affiliate_commission_forecast(
-            user["id"], money(row["amount"]) - money(row["refunded_amount"] or 0))))
-        for row in pending)
+    pending_by_id = {
+        row["id"]: Decimal(str(forecast(
+            user["id"], money(row["amount"]) - money(row["refunded_amount"] or 0),
+        )))
+        for row in pending
+    }
+    pending_commission = sum(pending_by_id.values(), Decimal("0"))
     approved_commission = sum(
         money(row["commission"] or 0) for row in rows if row["status"] != "pending")
+    per_link = _price_link_results(
+        link_ids, click_rows, link_order_rows,
+        forecast=forecast, pending_by_id=pending_by_id,
+    )
     from api.config import Config
+    base_url = Config.load().base_url
     link = dict(link) if link else None
     if link:
-        link["url"] = f"{Config.load().base_url}/r/{link['code']}"
+        link["url"] = f"{base_url}/r/{link['code']}"
+    max_links = int(settings[KEY_MAX_LINKS])
+    live_count = sum(1 for row in partner_links if row["revoked_at"] is None)
     return {
         "enabled": settings[KEY_ENABLED] == "1",
         "link": link,
+        "links": [{**_link_view(row, base_url), **per_link[row["id"]]}
+                  for row in partner_links],
+        "max_links": max_links,
+        "link_slots_left": max(0, max_links - live_count),
         "coupons": [{"id": c["id"], "code": str(c["code"]),
                      "created_at": _iso(c["created_at"])} for c in coupons],
         "clicks": clicks,
@@ -2016,7 +2549,7 @@ def my_summary(user):
         "pending_commission": f"{money(pending_commission):.2f}",
         "approved_commission": f"{money(approved_commission):.2f}",
         "currency": settings["currency"],
-        "orders": read_orders(user, limit=20),
+        "orders": _read_orders(user, limit=20, forecast=forecast),
     }
 
 
@@ -2086,6 +2619,7 @@ def list_conversions(user, filters):
         ).fetchall()
     finally:
         conn.close()
+    forecast = leads.affiliate_commission_forecaster()
     items = []
     for row in rows:
         item = dict(row)
@@ -2103,7 +2637,7 @@ def list_conversions(user, filters):
         if row["status"] == "pending":
             # A deleted partner leaves a pending order with nobody to earn on it.
             commission = (None if row["partner_id"] is None
-                          else leads.affiliate_commission_forecast(row["partner_id"], net))
+                          else forecast(row["partner_id"], net))
         else:
             commission = row["commission"]
         item.update({
@@ -2309,18 +2843,172 @@ def revoke_coupon(user, coupon_id):
             "revoked_at": _iso(row["revoked_at"])}
 
 
+def _list_links(user, filters, per_page=PAGE_SIZE):
+    """Referral links for the producer's staff: live ones first, newest first."""
+    from api.authz import is_staff
+    if not is_staff(user):
+        raise PermissionError(t("Access denied."))
+    filters = filters or {}
+    status = filters.get("status")
+    if status is not None and status not in ("live", "revoked"):
+        raise ValueError(t("Unknown link status."))
+    partner_id = filters.get("partner_id")
+    if partner_id is not None:
+        partner_id = None if isinstance(partner_id, bool) else _positive_int(partner_id)
+        if partner_id is None:
+            raise ValueError(t("Invalid partner."))
+    page = filters.get("page") or "1"
+    page = int(page) if str(page).isascii() and str(page).isdigit() and 0 < int(page) <= 10000 else 1
+    where, params = [], []
+    if status == "live":
+        where.append("k.revoked_at IS NULL")
+    elif status == "revoked":
+        where.append("k.revoked_at IS NOT NULL")
+    if partner_id:
+        where.append("k.partner_id = ?")
+        params.append(partner_id)
+    clause = ("WHERE " + " AND ".join(where)) if where else ""
+    conn = get_conn()
+    try:
+        settings = _read_settings(conn)
+        total = conn.execute(
+            f"SELECT count(*) AS n FROM affiliate_links k {clause}", params
+        ).fetchone()["n"]
+        rows = conn.execute(
+            f"""SELECT k.id, k.code, k.name, k.landing_path, k.partner_id,
+                       k.created_at, k.revoked_at, u.name AS partner_name,
+                       (u.active = 1 AND u.role = 'partner') AS partner_active
+                  FROM affiliate_links k
+                  LEFT JOIN users u ON u.id = k.partner_id
+                  {clause}
+                 ORDER BY (k.revoked_at IS NULL) DESC, k.id DESC
+                 LIMIT ? OFFSET ?""",
+            params + [per_page, (page - 1) * per_page],
+        ).fetchall()
+        link_ids, click_rows, order_rows = _fetch_link_activity(
+            conn, [row["id"] for row in rows],
+        )
+    finally:
+        conn.close()
+    results = _price_link_results(link_ids, click_rows, order_rows)
+    from api.config import Config
+    base_url = Config.load().base_url
+    return {
+        "items": [{**_link_view(row, base_url), **results[row["id"]]} for row in rows],
+        "page": page,
+        "per_page": per_page,
+        "total": total,
+        "currency": settings["currency"],
+    }
+
+
+def list_links(user, filters):
+    """Referral links for the producer's staff: live ones first, newest first."""
+    return _list_links(user, filters, per_page=PAGE_SIZE)
+
+
 def _route_my_link(user, groups, qs, body):
     ensure_link(user)
     return 200, my_summary(user)
+
+
+def _route_my_link_create(user, groups, qs, body):
+    return 201, create_link(user, body)
+
+
+def _route_my_link_revoke(user, groups, qs, body):
+    return 200, revoke_link(user, groups["id"], own=True)
+
+
+def _route_links(user, groups, qs, body):
+    return 200, list_links(user, _first(qs))
+
+
+def _route_link_create(user, groups, qs, body):
+    data = body if isinstance(body, dict) else {}
+    return 201, create_link(user, data, partner_id=data.get("partner_id"))
+
+
+def _route_link_revoke(user, groups, qs, body):
+    return 200, revoke_link(user, groups["id"])
+
+
+_QR_CONTENT_TYPES = {
+    "svg": "image/svg+xml",
+    "png": "image/png",
+}
+
+
+def qr_bytes(url, fmt):
+    """Encode `url` as a QR code in SVG or PNG bytes using segno."""
+    if fmt not in _QR_CONTENT_TYPES:
+        raise ValueError(t("Choose the svg or png format."))
+    buffer = io.BytesIO()
+    qr = segno.make(url, error="m")
+    if fmt == "svg":
+        qr.save(buffer, kind="svg", scale=8, border=4, dark="#111827")
+    else:
+        qr.save(buffer, kind="png", scale=10, border=4)
+    return buffer.getvalue()
+
+
+def handle_link_qr(handler, user, raw_id, qs):
+    """Stream one live referral link's QR code as an SVG or PNG attachment.
+
+    Encodes only `<base_url>/r/<code>` so partner-typed names and landing paths
+    never enter the downloaded file or filename. Returns `(None, None)` once the
+    raw image bytes have been written.
+    """
+    from api.authz import is_partner, is_staff_or_partner
+    if not is_staff_or_partner(user):
+        return 403, {"error": t("Access denied.")}
+    if is_partner(user) and not is_enabled():
+        return 404, {
+            "error": t("The affiliate programme is switched off."),
+            "code": "affiliate_disabled",
+        }
+    fmt = (qs.get("format") or ["svg"])[0] if qs else "svg"
+    if fmt not in _QR_CONTENT_TYPES:
+        return 400, {"error": t("Choose the svg or png format.")}
+    link_id = None if isinstance(raw_id, bool) else _positive_int(raw_id)
+    if link_id is None:
+        return 404, {"error": t("Link not found.")}
+    conn = get_conn()
+    try:
+        row = conn.execute(
+            """SELECT id, code, partner_id
+                 FROM affiliate_links
+                WHERE id = ? AND revoked_at IS NULL""",
+            (link_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is None or (is_partner(user) and row["partner_id"] != user["id"]):
+        return 404, {"error": t("Link not found.")}
+    from api.config import Config
+    from api.knowledge import DOWNLOAD_POLICY
+    url = f"{Config.load().base_url}/r/{row['code']}"
+    data = qr_bytes(url, fmt)
+    handler.send_response(200)
+    handler.send_header("Content-Type", _QR_CONTENT_TYPES[fmt])
+    handler.send_header("Content-Length", str(len(data)))
+    handler.send_header(
+        "Content-Disposition",
+        f'attachment; filename="partnertype-link-{row["code"]}.{fmt}"',
+    )
+    handler.send_header("X-Content-Type-Options", "nosniff")
+    handler.send_header("Content-Security-Policy", DOWNLOAD_POLICY)
+    handler.send_header("Cache-Control", "no-store")
+    handler.end_headers()
+    handler.wfile.write(data)
+    return None, None
 
 
 def _route_me(user, groups, qs, body):
     return 200, my_summary(user)
 
 
-def read_orders(user, status=None, limit=20):
-    """Orders the user may see, newest first, for the AI assistant and the
-    gateway. Reading only: no decision is ever made through here."""
+def _read_orders(user, status=None, limit=20, forecast=None):
     from api import leads
     role = (user or {}).get("role")
     if role not in ("admin", "manager", "partner"):
@@ -2345,10 +3033,12 @@ def read_orders(user, status=None, limit=20):
             params + [limit]).fetchall()
     finally:
         conn.close()
+    if forecast is None:
+        forecast = leads.affiliate_commission_forecaster()
     items = []
     for row in rows:
         net = money(row["amount"]) - money(row["refunded_amount"] or 0)
-        commission = (leads.affiliate_commission_forecast(user["id"], net)
+        commission = (forecast(user["id"], net)
                       if row["status"] == "pending" else row["commission"])
         items.append({
             "id": row["id"], "order_id": row["order_id"], "status": row["status"],
@@ -2359,6 +3049,68 @@ def read_orders(user, status=None, limit=20):
             "attribution": row["attribution"],
         })
     return items
+
+
+def read_orders(user, status=None, limit=20):
+    """Orders the user may see, newest first, for the AI assistant and the
+    gateway. Reading only: no decision is ever made through here."""
+    return _read_orders(user, status=status, limit=limit)
+
+
+def read_links(user, status=None, partner_id=None, limit=20):
+    """Referral links the user may see with their results, for the assistant
+    and the gateway. Reading only: no link is created or switched off here."""
+    role = (user or {}).get("role")
+    if role not in ("admin", "manager", "partner"):
+        raise PermissionError(t("Access denied."))
+    if status is not None and status not in ("live", "revoked"):
+        raise ValueError(t("Unknown link status."))
+    if partner_id is not None:
+        partner_id = None if isinstance(partner_id, bool) else _positive_int(partner_id)
+        if partner_id is None:
+            raise ValueError(t("Invalid partner."))
+    if limit is None:
+        limit = 20
+    if isinstance(limit, (bool, float)):
+        raise ValueError(t("The limit must be an integer."))
+    try:
+        limit = int(limit)
+    except (TypeError, ValueError):
+        raise ValueError(t("The limit must be an integer."))
+    limit = max(1, min(limit, PAGE_SIZE))
+    if role != "partner":
+        filters = {}
+        if status is not None:
+            filters["status"] = status
+        if partner_id is not None:
+            filters["partner_id"] = partner_id
+        listing = _list_links(user, filters, per_page=limit)
+        currency = listing["currency"]
+        return [{**item, "currency": currency} for item in listing["items"]]
+    if partner_id is not None and partner_id != user["id"]:
+        return []
+    conn = get_conn()
+    try:
+        settings = _read_settings(conn)
+        rows = _links_of(conn, user["id"])
+        if status == "live":
+            rows = [row for row in rows if row["revoked_at"] is None]
+        elif status == "revoked":
+            rows = [row for row in rows if row["revoked_at"] is not None]
+        rows = rows[:limit]
+        link_ids, click_rows, order_rows = _fetch_link_activity(
+            conn, [row["id"] for row in rows],
+        )
+    finally:
+        conn.close()
+    results = _price_link_results(link_ids, click_rows, order_rows)
+    currency = settings["currency"]
+    from api.config import Config
+    base_url = Config.load().base_url
+    return [
+        {**_link_view(row, base_url), **results[row["id"]], "currency": currency}
+        for row in rows
+    ]
 
 
 def _route_stripe_secret(user, groups, qs, body):
@@ -2425,6 +3177,11 @@ _ROUTES = {
     "affiliate_stripe_secret": _route_stripe_secret,
     "affiliate_me": _route_me,
     "affiliate_my_link": _route_my_link,
+    "affiliate_my_link_create": _route_my_link_create,
+    "affiliate_my_link_revoke": _route_my_link_revoke,
+    "affiliate_links": _route_links,
+    "affiliate_link_create": _route_link_create,
+    "affiliate_link_revoke": _route_link_revoke,
     "affiliate_conversions": _route_conversions,
     "affiliate_approve": _route_approve,
     "affiliate_reject": _route_reject,

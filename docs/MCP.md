@@ -94,7 +94,7 @@ Every list has an envelope: `untrusted_data` (the records), `security_note`, `co
 
 ## Tools, routes and roles
 
-Eight MCP tools and six `/api/v1` routes use the same functions, the same argument schemas and the
+Nine MCP tools and seven `/api/v1` routes use the same functions, the same argument schemas and the
 same role matrix. All of them carry `readOnlyHint: true`.
 
 | MCP tool | `/api/v1` route | Returns | admin, manager | observer | partner |
@@ -107,6 +107,10 @@ same role matrix. All of them carry `readOnlyHint: true`.
 | `get_partners_count_by_tier` | — (MCP only) | number of partners per tier | ✓ | — | — |
 | `list_reminders` | `GET /reminders` | automatic reminders from blocks | ✓ | — | — |
 | `list_affiliate_orders` | — (MCP only) | shop orders from referral links (commission only with the "Commissions" group) | ✓ | — | ✓ (own only) |
+| `list_affiliate_links` | `GET /affiliate/links` | partners' named referral links with clicks, purchases and renewals per link (commission only with the "Commissions" group) | ✓ | — | ✓ (own only) |
+
+Affiliate link names and landing paths are returned inside `untrusted_data` alongside
+`security_note`, and each partner sees only their own links.
 
 Someone else's lead looks exactly like a lead that does not exist (404 / "not found"), and a tool
 the role may not use gives the same error as an unknown tool. The gateway never shows partner

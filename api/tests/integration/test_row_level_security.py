@@ -510,6 +510,50 @@ def test_downgrade_removes_the_policies_and_upgrade_restores_them(test_db_path):
     assert forced() == len(RLS_TABLES + SHARED_TABLES)
 
 
+def test_downgrade_keeps_one_live_link_per_partner(partner_user, partner_user_bronze):
+    from alembic import command
+    from alembic.config import Config as AlembicConfig
+    from api.postgres import close_pools
+
+    with get_conn() as conn:
+        # Insert a named link before the default link so the downgrade must
+        # prefer the default (name IS NULL) rather than simply the lowest id.
+        conn.execute(
+            "INSERT INTO affiliate_links (partner_id, code, name) VALUES (?, 'p1named001', 'First')",
+            (partner_user["id"],))
+        default_id = conn.execute(
+            "INSERT INTO affiliate_links (partner_id, code) VALUES (?, 'p1def00001') RETURNING id",
+            (partner_user["id"],)).fetchone()["id"]
+        conn.execute(
+            "INSERT INTO affiliate_links (partner_id, code, name) VALUES (?, 'p1named002', 'Second')",
+            (partner_user["id"],))
+        lowest_named_id = conn.execute(
+            "INSERT INTO affiliate_links (partner_id, code, name) VALUES (?, 'p2named001', 'Alpha') "
+            "RETURNING id",
+            (partner_user_bronze["id"],)).fetchone()["id"]
+        conn.execute(
+            "INSERT INTO affiliate_links (partner_id, code, name) VALUES (?, 'p2named002', 'Beta')",
+            (partner_user_bronze["id"],))
+    close_pools()
+
+    config = AlembicConfig("alembic.ini")
+    command.downgrade(config, "0024_webhooks")
+    with connect(os.environ["MIGRATION_DATABASE_URL"]) as conn:
+        live = conn.execute(
+            "SELECT partner_id, id FROM affiliate_links WHERE revoked_at IS NULL ORDER BY partner_id, id"
+        ).fetchall()
+        total = conn.execute("SELECT count(*) FROM affiliate_links").fetchone()[0]
+    assert live == [(partner_user["id"], default_id), (partner_user_bronze["id"], lowest_named_id)]
+    assert total == 5
+
+    command.upgrade(config, "head")
+    with connect(os.environ["MIGRATION_DATABASE_URL"]) as conn:
+        columns = {row[0] for row in conn.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = 'affiliate_links'"
+        ).fetchall()}
+    assert {"name", "landing_path", "created_by"} <= columns
+
+
 @pytest.mark.parametrize("role", ["partner", "observer"])
 def test_write_only_tables_accept_appends_they_cannot_read(two_partners, admin_user, mocker, role):
     """A partner's lead notifies the producer and every action is audited,
@@ -682,6 +726,157 @@ def test_partner_cannot_rewrite_or_revive_his_own_link(two_partners, assignment)
         row = conn.execute("SELECT code, revoked_at FROM affiliate_links WHERE id = ?",
                            (a["affiliate_links"],)).fetchone()
     assert row["code"] != "rewritten0" and row["revoked_at"] is not None
+
+
+def test_partner_can_only_switch_off_his_own_live_named_link(two_partners):
+    partner_a, partner_b, a, b = two_partners
+    # Partner A cannot revoke his own default link (name IS NULL) even via raw SQL.
+    with user_context(partner_a), get_conn() as conn:
+        assert conn.execute(
+            "UPDATE affiliate_links SET revoked_at = now() WHERE id = ?",
+            (a["affiliate_links"],)).rowcount == 0
+    with get_conn() as conn:
+        assert _one(conn, "SELECT revoked_at FROM affiliate_links WHERE id = ?",
+                    (a["affiliate_links"],)) is None
+
+    # Revoking his own live named link succeeds once; reviving it afterwards changes nothing.
+    with get_conn() as conn:
+        own_named = conn.execute(
+            """INSERT INTO affiliate_links (partner_id, code, name, landing_path)
+               VALUES (?, 'ownnamd001', 'Spring', '/spring') RETURNING id""",
+            (partner_a["id"],)).fetchone()["id"]
+    with user_context(partner_a), get_conn() as conn:
+        assert conn.execute(
+            "UPDATE affiliate_links SET revoked_at = now() WHERE id = ?",
+            (own_named,)).rowcount == 1
+        assert conn.execute(
+            "UPDATE affiliate_links SET revoked_at = NULL WHERE id = ?",
+            (own_named,)).rowcount == 0
+
+    # On another own live named link, rewriting any guarded column or keeping revoked_at NULL fails.
+    with get_conn() as conn:
+        own_live = conn.execute(
+            """INSERT INTO affiliate_links (partner_id, code, name, landing_path)
+               VALUES (?, 'ownlive001', 'Newsletter', '/pricing') RETURNING id""",
+            (partner_a["id"],)).fetchone()["id"]
+        other_named = conn.execute(
+            """INSERT INTO affiliate_links (partner_id, code, name, landing_path)
+               VALUES (?, 'othnamd001', 'PartnerB', '/b') RETURNING id""",
+            (partner_b["id"],)).fetchone()["id"]
+    for assignment in (
+        "code = 'rewritten0'",
+        "revoked_at = now(), code = 'rewritten1'",
+        "revoked_at = now(), name = 'Renamed'",
+        "revoked_at = now(), landing_path = '/other'",
+    ):
+        with user_context(partner_a), get_conn() as conn:
+            with pytest.raises(errors.InsufficientPrivilege):
+                conn.execute(f"UPDATE affiliate_links SET {assignment} WHERE id = ?", (own_live,))
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT code, name, landing_path, revoked_at FROM affiliate_links WHERE id = ?",
+            (own_live,)).fetchone()
+    assert dict(row) == {
+        "code": "ownlive001", "name": "Newsletter", "landing_path": "/pricing", "revoked_at": None,
+    }
+
+    # Partner A cannot revoke or modify partner B's default or named live link.
+    with user_context(partner_a), get_conn() as conn:
+        for target_id in (b["affiliate_links"], other_named):
+            assert conn.execute(
+                "UPDATE affiliate_links SET revoked_at = now() WHERE id = ?",
+                (target_id,)).rowcount == 0
+    with get_conn() as conn:
+        for target_id in (b["affiliate_links"], other_named):
+            assert _one(conn, "SELECT revoked_at FROM affiliate_links WHERE id = ?",
+                        (target_id,)) is None
+
+
+def test_only_the_administrator_mutates_affiliate_links_while_manager_reads(
+        two_partners, admin_user, manager_user, observer_user):
+    partner_a, _b, a, b = two_partners
+    # Observer sees nothing and cannot mutate affiliate_links.
+    with user_context(observer_user), get_conn() as conn:
+        assert _one(conn, "SELECT count(*) FROM affiliate_links") == 0
+        assert conn.execute(
+            "UPDATE affiliate_links SET revoked_at = now() WHERE id = ?",
+            (a["affiliate_links"],)).rowcount == 0
+        assert conn.execute(
+            "DELETE FROM affiliate_links WHERE id = ?",
+            (a["affiliate_links"],)).rowcount == 0
+    with user_context(observer_user), get_conn() as conn, pytest.raises(errors.InsufficientPrivilege):
+        conn.execute(
+            "INSERT INTO affiliate_links (partner_id, code, name) VALUES (?, 'obslink001', 'Obs')",
+            (partner_a["id"],))
+
+    # Manager reads every partner's links, but cannot insert, update or delete any link.
+    assert {a["affiliate_links"], b["affiliate_links"]} <= _visible_ids(
+        "affiliate_links", manager_user)
+    with user_context(manager_user), get_conn() as conn, pytest.raises(errors.InsufficientPrivilege):
+        conn.execute(
+            "INSERT INTO affiliate_links (partner_id, code, name) VALUES (?, 'mgrlink001', 'Mgr')",
+            (partner_a["id"],))
+    with user_context(manager_user), get_conn() as conn:
+        assert conn.execute(
+            "UPDATE affiliate_links SET revoked_at = now() WHERE id = ?",
+            (b["affiliate_links"],)).rowcount == 0
+        assert conn.execute(
+            "UPDATE affiliate_links SET name = 'Manager renamed', revoked_at = now() WHERE id = ?",
+            (b["affiliate_links"],)).rowcount == 0
+        assert conn.execute(
+            "DELETE FROM affiliate_links WHERE id = ?",
+            (b["affiliate_links"],)).rowcount == 0
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT name, revoked_at FROM affiliate_links WHERE id = ?",
+            (b["affiliate_links"],)).fetchone()
+    assert row["name"] is None and row["revoked_at"] is None
+
+    # Administrator reads, inserts, updates (including guarded columns) and deletes links.
+    assert {a["affiliate_links"], b["affiliate_links"]} <= _visible_ids(
+        "affiliate_links", admin_user)
+    with user_context(admin_user), get_conn() as conn:
+        created_id = conn.execute(
+            "INSERT INTO affiliate_links (partner_id, code, name) VALUES (?, 'admlink001', 'Admin') "
+            "RETURNING id",
+            (partner_a["id"],)).fetchone()["id"]
+        assert conn.execute(
+            "UPDATE affiliate_links SET name = 'Admin renamed', revoked_at = now() WHERE id = ?",
+            (created_id,)).rowcount == 1
+        assert conn.execute(
+            "DELETE FROM affiliate_links WHERE id = ?",
+            (created_id,)).rowcount == 1
+
+
+def test_affiliate_link_unique_indexes_keep_default_and_live_names_unique(two_partners):
+    partner_a, partner_b, _a, _b = two_partners
+    # Partner A already has one live default link from two_partners.
+    with pytest.raises(errors.UniqueViolation) as exc, get_conn() as conn:
+        conn.execute("INSERT INTO affiliate_links (partner_id, code) VALUES (?, 'defdup0001')",
+                     (partner_a["id"],))
+    assert exc.value.diag.constraint_name == "affiliate_links_default_live_idx"
+
+    with get_conn() as conn:
+        first_id = conn.execute(
+            "INSERT INTO affiliate_links (partner_id, code, name) VALUES (?, 'promo00001', 'promo') "
+            "RETURNING id",
+            (partner_a["id"],)).fetchone()["id"]
+    with pytest.raises(errors.UniqueViolation) as exc, get_conn() as conn:
+        conn.execute(
+            "INSERT INTO affiliate_links (partner_id, code, name) VALUES (?, 'promo00002', 'Promo')",
+            (partner_a["id"],))
+    assert exc.value.diag.constraint_name == "affiliate_links_name_live_idx"
+
+    # Two different partners may hold live links with the same name.
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT INTO affiliate_links (partner_id, code, name) VALUES (?, 'promo00003', 'Promo')",
+            (partner_b["id"],))
+        # After revoking the first, partner A may reuse the same name.
+        conn.execute("UPDATE affiliate_links SET revoked_at = now() WHERE id = ?", (first_id,))
+        conn.execute(
+            "INSERT INTO affiliate_links (partner_id, code, name) VALUES (?, 'promo00004', 'Promo')",
+            (partner_a["id"],))
 
 
 def _knowledge_document(conn, title="Price list"):

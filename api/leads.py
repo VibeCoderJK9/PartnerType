@@ -32,7 +32,7 @@ from api import partner_bonuses
 from api import blocks
 from api import webhooks
 from api.postgres import system_context
-from api.settings_api import get as get_setting
+from api.settings_api import DEFAULTS as _SETTING_DEFAULTS, get as get_setting
 from api.validation import (
     parse_allowed_fields,
     parse_boolean_flag,
@@ -1206,9 +1206,52 @@ def _affiliate_draft(partner_id, value):
             "commission_override_pct": None}
 
 
+def _first_queue_share(raw):
+    queue_shares = [
+        float(value.strip())
+        for value in (raw or "100").split(",")
+    ]
+    return queue_shares[0]
+
+
 def affiliate_commission_forecast(partner_id, value):
     """What an order of `value` would earn `partner_id` once approved."""
     return _projected_commission(_affiliate_draft(partner_id, value))["amount"]
+
+
+def affiliate_commission_forecaster(conn=None):
+    """Return a cached forecast(partner_id, value) pricer for one batch.
+
+    Reads lead_queue_shares once and looks up each distinct partner's rate once
+    using the exact same commission rules as affiliate_commission_forecast.
+    When conn is provided, reads run on that connection without checking out a
+    second connection from the pool.
+    """
+    queue_share = None
+    rates = {}
+
+    def forecast(partner_id, value):
+        nonlocal queue_share
+        if queue_share is None:
+            if conn is not None:
+                row = conn.execute(
+                    "SELECT value FROM settings WHERE key = ?",
+                    ("lead_queue_shares",),
+                ).fetchone()
+                raw = row["value"] if row else _SETTING_DEFAULTS.get("lead_queue_shares", "")
+            else:
+                raw = get_setting("lead_queue_shares")
+            queue_share = _first_queue_share(raw)
+        if partner_id not in rates:
+            if conn is not None:
+                summary = partner_bonuses._partner_summary_on(conn, partner_id)
+            else:
+                summary = partner_bonuses.get_partner_summary(partner_id)
+            rates[partner_id] = float((summary or {}).get("total_percent") or 0)
+        scale = (float(value) or 0) * (queue_share / 100)
+        return round(scale * (rates[partner_id] / 100), 2)
+
+    return forecast
 
 
 def create_affiliate_lead(conn, *, partner_id, order_id, value, actor_id):

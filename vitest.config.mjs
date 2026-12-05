@@ -11,6 +11,7 @@ export default defineConfig({
       reporter: [["text", { maxCols: 200 }], "html"],
       include: [
         "js/admin-affiliate-codes.js",
+        "js/admin-affiliate-links.js",
         "js/admin-affiliate-settings.js",
         "js/admin-affiliate.js",
         "js/admin-dashboard.js",

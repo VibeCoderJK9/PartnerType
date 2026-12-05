@@ -72,14 +72,24 @@ context in `api/postgres.py`; with no context, protected tables return nothing (
 `docs/AFFILIATE.md`.
 
 - The shop's doors (`POST /api/affiliate/webhook`, `POST /api/affiliate/stripe`, `GET /r/<code>`)
-  are registered by `api.affiliate.register`, not the cookie router, and authenticate only by
-  signature. They run in narrow `system_context` blocks. `/r/` redirects only to the configured
-  shop address; nothing from the request reaches the `Location`.
+  are registered by `api.affiliate.register` alongside the cookie router and authenticate webhooks
+  only by signature. They run in narrow `system_context` blocks. `/r/` builds the redirect target
+  from the configured shop origin plus the stored `landing_path` and re-checks the origin (scheme,
+  host and port) before redirecting, falling back to the plain shop address if the check fails. The
+  bot gate (`is_bot`) runs before rate-limit token consumption and before the click `INSERT`,
+  reading the `User-Agent` only in memory.
+- Named links are rows of `affiliate_links` with `name`, `landing_path` and `created_by` (migration
+  0025). Each partner's default link is the live row with `name IS NULL`. PostgreSQL row-level
+  security (`INSERT`/`UPDATE`/`DELETE` policies) paired with the `affiliate_links_guard_columns`
+  trigger restricts staff writes to the administrator and limits a partner's updates to switching
+  off their own live named rows while keeping the default row active; live link limits and the
+  total row cap are enforced under a per-partner advisory lock.
 - An approved order becomes a won lead through `leads.create_affiliate_lead`, which reuses the
   commission rules; no other code writes affiliate money. Approving, rejecting, assigning and
   reversing are the administrator's clicks. The assistant and the gateway only read
-  (`list_affiliate_orders`).
-- Never store buyer data or webhook bodies: the order facts and a SHA-256 of the body only.
+  (`list_affiliate_orders` and `list_affiliate_links`).
+- Store only the order facts and a SHA-256 of the webhook body, keeping buyer data and webhook
+  bodies out of the database.
 - Discount codes live in `affiliate_coupons` (forced row-level security, writes by the administrator
   only, no delete so a code text stays reserved). Both shop doors resolve the partner through one
   resolver in `api/affiliate.py`, where a live discount code wins over the link.

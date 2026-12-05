@@ -69,11 +69,11 @@ def test_string_length_is_enforced():
         validate_arguments(LIST_SCHEMA, {"q": "x" * 201})
 
 
-def test_registry_declares_exactly_eight_read_tools():
+def test_registry_declares_exactly_nine_read_tools():
     assert set(agent_tools.GATEWAY_TOOL_REGISTRY) == {
         "list_leads", "get_lead_details", "get_lead_stats", "list_products",
         "list_partners", "get_partners_count_by_tier", "list_reminders",
-        "list_affiliate_orders",
+        "list_affiliate_orders", "list_affiliate_links",
     }
     for name, spec in agent_tools.GATEWAY_TOOL_REGISTRY.items():
         assert spec["risk"] == "read", name
@@ -93,7 +93,7 @@ def test_every_registry_schema_stays_inside_the_supported_subset():
 def test_local_agent_registry_is_untouched():
     assert set(agent_tools.TOOL_REGISTRY) == {
         "list_leads", "get_lead_details", "get_lead_stats", "list_products",
-        "get_partners_count_by_tier", "list_affiliate_orders", "list_custom_labels",
-        "prepare_translate_labels",
+        "get_partners_count_by_tier", "list_affiliate_orders", "list_affiliate_links",
+        "list_custom_labels", "prepare_translate_labels",
         "prepare_create_lead", "prepare_update_lead_status", "prepare_update_lead_quantity",
     }

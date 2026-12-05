@@ -35,7 +35,7 @@ def test_claude_shaped_session_with_an_api_key(admin_user, partner_user):
     listed = gh.mcp_call(client, raw, "tools/list", msg_id=2)
     assert listed.status_code == 200, listed.get_data(as_text=True)
     tools = listed.get_json()["result"]["tools"]
-    assert len(tools) == 8
+    assert len(tools) == 9
     assert all(tool["annotations"]["readOnlyHint"] is True for tool in tools)
 
     called = gh.mcp_call(client, raw, "tools/call",
@@ -358,3 +358,43 @@ def test_sales_won_today_are_answerable_through_mcp(admin_user, partner_user):
     assert {"won_from", "won_to"} <= set(schema["properties"])
     assert [item["id"] for item in listed["untrusted_data"]] == [won_today["id"]]
     assert stats["data"]["won_today"] == 1
+
+
+def test_partner_reads_only_own_affiliate_links_over_mcp(
+        admin_user, partner_user, partner_user_bronze):
+    from api.tests.integration.affiliate_helpers import campaign_for, enable, link_for
+
+    gh.set_integration_settings(enabled=True, partners=True)
+    enable(admin_user)
+    own_default = link_for(partner_user)
+    own_named = campaign_for(partner_user, "PartnerBlog", "/blog")
+    foreign = link_for(partner_user_bronze)
+    partner_key = gh.make_key(partner_user)
+    observer = gh.create_user("observer", "observer.mcplinks@test.pl")
+    observer_key = gh.make_key(observer)
+    client = gh.client()
+
+    listed = gh.mcp_call(client, partner_key, "tools/list").get_json()["result"]["tools"]
+    link_tool = next(t for t in listed if t["name"] == "list_affiliate_links")
+    assert link_tool["annotations"]["readOnlyHint"] is True
+    assert link_tool["inputSchema"]["properties"]["status"]["enum"] == ["live", "revoked"]
+    assert "partner_id" not in link_tool["inputSchema"]["properties"]
+
+    called = gh.mcp_call(
+        client, partner_key, "tools/call",
+        {"name": "list_affiliate_links", "arguments": {}},
+    ).get_json()["result"]
+    assert called["isError"] is False
+    content = called["structuredContent"]
+    assert content["count"] == 2
+    assert {item["code"] for item in content["untrusted_data"]} == {
+        own_default["code"], own_named["code"],
+    }
+    assert foreign["code"] not in {item["code"] for item in content["untrusted_data"]}
+
+    obs = gh.mcp_call(
+        client, observer_key, "tools/call",
+        {"name": "list_affiliate_links", "arguments": {}},
+    ).get_json()
+    assert obs["error"]["code"] == -32602
+    assert obs["error"]["message"] == "Unknown tool: list_affiliate_links"

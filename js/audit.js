@@ -88,6 +88,8 @@ const ACTION_ICONS = {
   'affiliate.stripe_secret': { icon: 'key', cls: 'warning' },
   'affiliate.coupon_create': { icon: 'percent', cls: 'brand' },
   'affiliate.coupon_revoke': { icon: 'ban', cls: 'warning' },
+  'affiliate.link_create': { icon: 'link', cls: 'brand' },
+  'affiliate.link_revoke': { icon: 'ban', cls: 'warning' },
   // Outgoing webhooks.
   'webhook.create': { icon: 'link', cls: 'brand' },
   'webhook.update': { icon: 'pencil', cls: 'warning' },
@@ -220,6 +222,8 @@ const ACTION_LABEL_KEYS = {
   'affiliate.stripe_secret': 'audit_action_affiliate_stripe_secret',
   'affiliate.coupon_create': 'audit_action_affiliate_coupon_create',
   'affiliate.coupon_revoke': 'audit_action_affiliate_coupon_revoke',
+  'affiliate.link_create': 'audit_action_affiliate_link_create',
+  'affiliate.link_revoke': 'audit_action_affiliate_link_revoke',
   // Outgoing webhooks.
   'webhook.create': 'audit_action_webhook_create',
   'webhook.update': 'audit_action_webhook_update',

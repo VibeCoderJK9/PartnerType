@@ -17,6 +17,7 @@ def test_everything_is_off_by_default(admin_token, call_api):
     assert body["auto_approve"] is False
     assert (body["cookie_days"], body["auto_approve_days"]) == (30, 14)
     assert body["recurring_months"] == 0
+    assert body["max_links"] == 10
     assert body["shop_url"] == ""
     assert body["secret"] is None
     assert body["currency"] == "PLN"
@@ -60,6 +61,13 @@ def test_nobody_else_configures_it(who, request, admin_user, call_api):
     {"recurring_months": False},
     {"recurring_months": "12"},
     {"recurring_months": None},
+    {"max_links": 0},
+    {"max_links": 101},
+    {"max_links": True},
+    {"max_links": False},
+    {"max_links": "10"},
+    {"max_links": None},
+    {"max_links": 1.5},
     {"currency": "EUR"},
     {"shop_url": "http://shop.example.com/"},
     {"shop_url": "javascript:alert(1)"},
@@ -102,6 +110,49 @@ def test_non_admin_cannot_change_recurring_months(who, request, admin_user, call
     token = login(call_api, request.getfixturevalue(who))
     status, _ = call_api("PATCH", "/api/affiliate/settings", token=token,
                          body={"recurring_months": 12})
+    assert status == 403
+
+
+@pytest.mark.parametrize("limit", [1, 10, 100])
+def test_max_links_saves_within_bounds_and_is_audited(admin_token, call_api, mocker, limit):
+    mocker.stopall()
+    status, body = call_api("PATCH", "/api/affiliate/settings", token=admin_token,
+                            body={"max_links": limit})
+    assert status == 200
+    assert body["max_links"] == limit
+    get_status, view = call_api("GET", "/api/affiliate/settings", token=admin_token)
+    assert get_status == 200
+    assert view["max_links"] == limit
+    with get_conn() as conn:
+        entry = conn.execute(
+            """SELECT action, entity, entity_id, detail FROM audit_log
+                WHERE action = 'affiliate.settings'
+                  AND entity_id = 'affiliate_max_links'
+                ORDER BY id DESC LIMIT 1""",
+        ).fetchone()
+    assert entry is not None
+    assert (entry["action"], entry["entity"], entry["entity_id"], entry["detail"]) == (
+        "affiliate.settings", "settings", "affiliate_max_links", str(limit))
+
+
+def test_invalid_max_links_leaves_stored_value_unchanged(admin_token, call_api):
+    status, body = call_api("PATCH", "/api/affiliate/settings", token=admin_token,
+                            body={"max_links": 7})
+    assert status == 200 and body["max_links"] == 7
+    for bad in (0, 101, True, False, "10", None, 1.5):
+        status, response = call_api("PATCH", "/api/affiliate/settings", token=admin_token,
+                                    body={"max_links": bad})
+        assert status == 400, bad
+        assert response["error"]
+    _, view = call_api("GET", "/api/affiliate/settings", token=admin_token)
+    assert view["max_links"] == 7
+
+
+@pytest.mark.parametrize("who", ["manager_user", "partner_user"])
+def test_non_admin_cannot_change_max_links(who, request, admin_user, call_api):
+    token = login(call_api, request.getfixturevalue(who))
+    status, _ = call_api("PATCH", "/api/affiliate/settings", token=token,
+                         body={"max_links": 5})
     assert status == 403
 
 

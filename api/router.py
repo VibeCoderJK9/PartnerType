@@ -170,7 +170,10 @@ from api.gateway.admin_api import (
     handle_admin_log          as integrations_admin_log,
     handle_admin_usage        as integrations_admin_usage,
 )
-from api.affiliate import handle_route as affiliate_route
+from api.affiliate import (
+    handle_link_qr as affiliate_link_qr,
+    handle_route   as affiliate_route,
+)
 from api.webhooks import handle_route as webhooks_route
 from api.http_security import (
     DEFAULT_ALLOWED_ORIGINS,
@@ -576,6 +579,9 @@ ROUTES = [
     ("PUT",    r"^/api/affiliate/stripe-secret$",                  "can_manage_integrations", "affiliate_stripe_secret"),
     ("GET",    r"^/api/affiliate/me$",                             "is_partner", "affiliate_me"),
     ("POST",   r"^/api/affiliate/me/link$",                        "is_partner", "affiliate_my_link"),
+    # A partner's named links: he creates and switches them off himself.
+    ("POST",   r"^/api/affiliate/me/links$",                       "is_partner", "affiliate_my_link_create"),
+    ("POST",   r"^/api/affiliate/me/links/(?P<id>\d+)/revoke$",    "is_partner", "affiliate_my_link_revoke"),
     # Staff read the orders; deciding about money is the administrator's.
     ("GET",    r"^/api/affiliate/conversions$",                    "is_staff", "affiliate_conversions"),
     ("POST",   r"^/api/affiliate/conversions/approve$",            "can_pay_commission", "affiliate_approve"),
@@ -586,6 +592,11 @@ ROUTES = [
     ("GET",    r"^/api/affiliate/coupons$",                        "is_staff", "affiliate_coupons"),
     ("POST",   r"^/api/affiliate/coupons$",                        "can_pay_commission", "affiliate_coupon_create"),
     ("POST",   r"^/api/affiliate/coupons/(?P<id>\d+)/revoke$",     "can_pay_commission", "affiliate_coupon_revoke"),
+    # Partners' named links: staff read them; only the administrator creates and switches them off for a partner.
+    ("GET",    r"^/api/affiliate/links$",                          "is_staff", "affiliate_links"),
+    ("POST",   r"^/api/affiliate/links$",                          "can_pay_commission", "affiliate_link_create"),
+    ("POST",   r"^/api/affiliate/links/(?P<id>\d+)/revoke$",       "can_pay_commission", "affiliate_link_revoke"),
+    ("GET",    r"^/api/affiliate/links/(?P<id>\d+)/qr$",           "is_staff_or_partner", "affiliate_link_qr"),
 
     # Outgoing webhooks: the administrator's endpoints, tests and delivery history.
     ("GET",    r"^/api/webhooks$",                                 "can_manage_integrations", "webhooks_list"),
@@ -1042,6 +1053,11 @@ def _dispatch(handler, method: str, path: str):
                     status, data = integrations_admin_log(handler, user, qs)
                 elif action == "integrations_admin_usage":
                     status, data = integrations_admin_usage(handler, user, qs)
+
+                elif action == "affiliate_link_qr":
+                    status, data = affiliate_link_qr(handler, user, groups["id"], qs)
+                    if status is None:
+                        return True
 
                 elif action.startswith("affiliate_"):
                     status, data = affiliate_route(action, user, groups, qs, body)
