@@ -2,6 +2,7 @@
 webhook calls through the real Flask app. Everything writes to the per-test
 database from api/tests/conftest.py."""
 import json
+import secrets
 import time
 
 from api import affiliate
@@ -62,6 +63,42 @@ def link_for(partner):
         return dict(conn.execute(
             "INSERT INTO affiliate_links (partner_id, code) VALUES (?, ?) RETURNING id, code",
             (partner["id"], code)).fetchone())
+
+
+def click_for(link, partner, click_id=None, age_seconds=3600, created_at=None):
+    """Record one click of `link` and return its click id.
+
+    The click is `age_seconds` old unless `created_at` (an aware datetime)
+    says exactly when it happened, so an order paid on it later is not taken
+    for one paid within seconds of the click.
+    """
+    click_id = click_id or f"click-{secrets.token_hex(8)}"
+    with get_conn() as conn:
+        if created_at is not None:
+            conn.execute(
+                "INSERT INTO affiliate_clicks (click_id, link_id, partner_id, created_at) "
+                "VALUES (?, ?, ?, ?)", (click_id, link["id"], partner["id"], created_at))
+        else:
+            conn.execute(
+                "INSERT INTO affiliate_clicks (click_id, link_id, partner_id, created_at) "
+                "VALUES (?, ?, ?, now() - make_interval(secs => ?))",
+                (click_id, link["id"], partner["id"], age_seconds))
+    return click_id
+
+
+def set_fraud_settings(**values):
+    """Set review signal settings, for example `flag_fast_purchase="0"` or
+    `fast_purchase_seconds="1"`."""
+    set_affiliate_settings(**values)
+
+
+def flag_order(conversion_id, *codes):
+    """Give an order review reasons directly, for tests where the signal
+    itself is not under test."""
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE affiliate_conversions SET flags = CAST(? AS text[]) WHERE id = ?",
+            (list(codes), conversion_id))
 
 
 def campaign_for(partner, name, landing_path=None):

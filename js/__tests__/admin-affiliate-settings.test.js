@@ -30,6 +30,15 @@ const SETTINGS = {
   max_links: 10,
   auto_approve: false,
   auto_approve_days: 14,
+  flag_self_referral: true,
+  flag_click_orders: true,
+  click_orders_limit: 3,
+  flag_refund_share: true,
+  refund_share_percent: 30,
+  refund_share_window: 20,
+  refund_share_min_orders: 5,
+  flag_fast_purchase: true,
+  fast_purchase_seconds: 10,
   currency: "PLN",
   webhook_url: "https://partners.example.com/api/affiliate/webhook",
   link_base: "https://partners.example.com/r/",
@@ -107,6 +116,94 @@ describe("affiliate settings", () => {
     expect(ApiClient.patch).toHaveBeenCalledWith("/api/affiliate/settings", {
       shop_url: "https://shop.example.com/", cookie_days: 45, recurring_months: 12,
       max_links: 25, auto_approve: true, auto_approve_days: 21,
+      flag_self_referral: true, flag_click_orders: true, click_orders_limit: 3,
+      flag_refund_share: true, refund_share_percent: 30, refund_share_window: 20,
+      refund_share_min_orders: 5, flag_fast_purchase: true, fast_purchase_seconds: 10,
+    });
+  });
+
+  describe("orders to review", () => {
+    const SWITCHES = {
+      "aff-flag-self-referral": "aff_flag_self_referral",
+      "aff-flag-click-orders": "aff_flag_click_orders",
+      "aff-flag-refund-share": "aff_flag_refund_share",
+      "aff-flag-fast-purchase": "aff_flag_fast_purchase",
+    };
+    const NUMBERS = {
+      "aff-click-orders-limit": ["aff_click_orders_limit", "2", "50", "3"],
+      "aff-refund-share-percent": ["aff_refund_share_percent", "1", "100", "30"],
+      "aff-refund-share-window": ["aff_refund_share_window", "5", "100", "20"],
+      "aff-refund-share-min-orders": ["aff_refund_share_min_orders", "1", "20", "5"],
+      "aff-fast-purchase-seconds": ["aff_fast_purchase_seconds", "1", "120", "10"],
+    };
+
+    it("shows the section with four switches and five number fields", async () => {
+      const host = await mount();
+      expect(host.textContent).toContain(pl.aff_fraud_title);
+      expect(host.textContent).toContain(pl.aff_fraud_intro);
+      for (const id of Object.keys(SWITCHES)) {
+        const box = document.getElementById(id);
+        expect(box.type).toBe("checkbox");
+        expect(box.checked).toBe(true);
+      }
+      for (const [id, [, min, max, value]] of Object.entries(NUMBERS)) {
+        const input = document.getElementById(id);
+        expect(input.type).toBe("number");
+        expect(input.min).toBe(min);
+        expect(input.max).toBe(max);
+        expect(input.value).toBe(value);
+      }
+    });
+
+    it("lets the minimum of orders reach the number of recent orders counted", async () => {
+      await mount({ ...SETTINGS, refund_share_window: 30 });
+      const minOrders = document.getElementById("aff-refund-share-min-orders");
+      expect(minOrders.max).toBe("30");
+      const counted = document.getElementById("aff-refund-share-window");
+      counted.value = "12";
+      counted.dispatchEvent(new Event("input"));
+      expect(minOrders.max).toBe("12");
+    });
+
+    it("shows the switches as the settings have them", async () => {
+      await mount({ ...SETTINGS, flag_self_referral: false, flag_fast_purchase: false });
+      expect(document.getElementById("aff-flag-self-referral").checked).toBe(false);
+      expect(document.getElementById("aff-flag-click-orders").checked).toBe(true);
+      expect(document.getElementById("aff-flag-fast-purchase").checked).toBe(false);
+    });
+
+    it("links every label and gives every control a hint", async () => {
+      const host = await mount();
+      for (const [id, key] of Object.entries(SWITCHES)) {
+        const label = host.querySelector(`label[for="${id}"]`);
+        expect(label.textContent).toBe(pl[key]);
+        expect(host.textContent).toContain(pl[`${key}_hint`]);
+      }
+      for (const [id, [key]] of Object.entries(NUMBERS)) {
+        const label = host.querySelector(`label[for="${id}"]`);
+        expect(label.textContent).toBe(pl[key]);
+        expect(host.textContent).toContain(pl[`${key}_hint`]);
+      }
+    });
+
+    it("saves every changed control with the other settings", async () => {
+      await mount();
+      ApiClient.patch.mockResolvedValue(SETTINGS);
+      for (const id of Object.keys(SWITCHES)) document.getElementById(id).checked = false;
+      document.getElementById("aff-click-orders-limit").value = "4";
+      document.getElementById("aff-refund-share-percent").value = "40";
+      document.getElementById("aff-refund-share-window").value = "25";
+      document.getElementById("aff-refund-share-min-orders").value = "6";
+      document.getElementById("aff-fast-purchase-seconds").value = "15";
+      document.getElementById("aff-save").click();
+      await flush();
+      expect(ApiClient.patch).toHaveBeenCalledWith("/api/affiliate/settings", {
+        shop_url: "", cookie_days: 30, recurring_months: 0, max_links: 10,
+        auto_approve: false, auto_approve_days: 14,
+        flag_self_referral: false, flag_click_orders: false, click_orders_limit: 4,
+        flag_refund_share: false, refund_share_percent: 40, refund_share_window: 25,
+        refund_share_min_orders: 6, flag_fast_purchase: false, fast_purchase_seconds: 15,
+      });
     });
   });
 

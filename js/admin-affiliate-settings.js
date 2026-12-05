@@ -285,6 +285,45 @@
     autoDays.max = '365';
     body.appendChild(field('aff-auto-days', App.t('aff_auto_days'), autoDays));
 
+    // Orders to review: each switch turns one signal on, each number is its threshold.
+    body.appendChild(el('div', 'panel-title', App.t('aff_fraud_title')));
+    body.lastChild.style.marginTop = '24px';
+    body.appendChild(el('div', 'form-hint', App.t('aff_fraud_intro')));
+    const reviewSwitch = (id, code) => {
+      const control = toggle(id, App.t(`aff_flag_${code}`), settings[`flag_${code}`] ?? true,
+        App.t(`aff_flag_${code}_hint`));
+      body.appendChild(control.row);
+      return control.input;
+    };
+    const reviewNumber = (id, name, fallback, min, max) => {
+      const input = textInput(String(settings[name] ?? fallback), 'number');
+      input.min = String(min);
+      input.max = String(max);
+      body.appendChild(field(id, App.t(`aff_${name}`), input, App.t(`aff_${name}_hint`)));
+      return input;
+    };
+    const flagSelfReferral = reviewSwitch('aff-flag-self-referral', 'self_referral');
+    const flagClickOrders = reviewSwitch('aff-flag-click-orders', 'click_orders');
+    const clickOrdersLimit = reviewNumber('aff-click-orders-limit', 'click_orders_limit', 3, 2, 50);
+    const flagRefundShare = reviewSwitch('aff-flag-refund-share', 'refund_share');
+    const refundSharePercent = reviewNumber('aff-refund-share-percent', 'refund_share_percent',
+      30, 1, 100);
+    const refundShareWindow = reviewNumber('aff-refund-share-window', 'refund_share_window',
+      20, 5, 100);
+    const refundShareMinOrders = reviewNumber('aff-refund-share-min-orders',
+      'refund_share_min_orders', 5, 1, 100);
+    // The minimum can reach the number of recent orders counted, as the server checks.
+    const limitMinOrders = () => {
+      const counted = Number.parseInt(refundShareWindow.value, 10);
+      refundShareMinOrders.max = String(
+        Number.isInteger(counted) && counted >= 1 && counted <= 100 ? counted : 100);
+    };
+    limitMinOrders();
+    refundShareWindow.addEventListener('input', limitMinOrders);
+    const flagFastPurchase = reviewSwitch('aff-flag-fast-purchase', 'fast_purchase');
+    const fastPurchaseSeconds = reviewNumber('aff-fast-purchase-seconds', 'fast_purchase_seconds',
+      10, 1, 120);
+
     const saveButton = button('btn btn-primary btn-sm', App.t('aff_save'), 'aff-save');
     saveButton.style.marginTop = '16px';
     saveButton.addEventListener('click', async () => {
@@ -296,6 +335,15 @@
         max_links: Number.parseInt(maxLinks.value, 10),
         auto_approve: auto.input.checked,
         auto_approve_days: Number.parseInt(autoDays.value, 10),
+        flag_self_referral: flagSelfReferral.checked,
+        flag_click_orders: flagClickOrders.checked,
+        click_orders_limit: Number.parseInt(clickOrdersLimit.value, 10),
+        flag_refund_share: flagRefundShare.checked,
+        refund_share_percent: Number.parseInt(refundSharePercent.value, 10),
+        refund_share_window: Number.parseInt(refundShareWindow.value, 10),
+        refund_share_min_orders: Number.parseInt(refundShareMinOrders.value, 10),
+        flag_fast_purchase: flagFastPurchase.checked,
+        fast_purchase_seconds: Number.parseInt(fastPurchaseSeconds.value, 10),
       });
       render();
     });

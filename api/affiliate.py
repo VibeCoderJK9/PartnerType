@@ -13,9 +13,12 @@ with the instance's affiliate secret.
 
     PartnerType-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>." + body)>
 
-Nothing personal is kept: no buyer e-mail, name or IP address and no request
-body, only the order id, net amount, currency, time, partner code or click id
-and the SHA-256 of the body. See docs/AFFILIATE.md.
+An order keeps only its order id, net amount, currency, time, partner code or
+click id and a keyed HMAC-SHA256 digest of the body. The buyer's e-mail, when the shop sends
+its SHA-256 (as `buyer_email_sha256`) or Stripe sends the address itself, is
+read in memory for one comparison with the partner's e-mail and stored
+nowhere; the buyer's name and IP address are never read. See
+docs/AFFILIATE.md.
 """
 import base64
 import calendar
@@ -81,6 +84,16 @@ KEY_RECURRING_MONTHS = "affiliate_recurring_months"
 MAX_RECURRING_MONTHS = 60
 KEY_MAX_LINKS = "affiliate_max_links"
 MAX_LINKS_LIMIT = 100
+KEY_FLAG_FAST_PURCHASE = "affiliate_flag_fast_purchase"
+KEY_FAST_PURCHASE_SECONDS = "affiliate_fast_purchase_seconds"
+FAST_PURCHASE_MAX_SECONDS = 120
+KEY_FLAG_CLICK_ORDERS = "affiliate_flag_click_orders"
+KEY_CLICK_ORDERS_LIMIT = "affiliate_click_orders_limit"
+KEY_FLAG_REFUND_SHARE = "affiliate_flag_refund_share"
+KEY_REFUND_SHARE_PERCENT = "affiliate_refund_share_percent"
+KEY_REFUND_SHARE_WINDOW = "affiliate_refund_share_window"
+KEY_REFUND_SHARE_MIN_ORDERS = "affiliate_refund_share_min_orders"
+KEY_FLAG_SELF_REFERRAL = "affiliate_flag_self_referral"
 MAX_LINK_ROWS = 500
 # Calendar grace days beyond the configured renewal months so anniversary invoices
 # finalized a few hours late still qualify.
@@ -94,12 +107,24 @@ DEFAULTS = {
     KEY_AUTO_APPROVE_DAYS: "14",
     KEY_RECURRING_MONTHS: "0",
     KEY_MAX_LINKS: "10",
+    KEY_FLAG_FAST_PURCHASE: "1",
+    KEY_FAST_PURCHASE_SECONDS: "10",
+    KEY_FLAG_CLICK_ORDERS: "1",
+    KEY_CLICK_ORDERS_LIMIT: "3",
+    KEY_FLAG_REFUND_SHARE: "1",
+    KEY_REFUND_SHARE_PERCENT: "30",
+    KEY_REFUND_SHARE_WINDOW: "20",
+    KEY_REFUND_SHARE_MIN_ORDERS: "5",
+    KEY_FLAG_SELF_REFERRAL: "1",
 }
 
 CONVERSION_STATUSES = (
     "pending", "unattributed", "approved", "rejected", "refunded",
     "refund_after_approval", "reversed",
 )
+# Reason codes an order may carry (in display order); an order with any code
+# waits for a person and is never approved automatically.
+FLAG_CODES = ("self_referral", "click_orders", "refund_share", "fast_purchase")
 
 STRIPE_SIGNATURE_HEADER = "Stripe-Signature"
 STRIPE_PAID_EVENTS = ("checkout.session.completed", "checkout.session.async_payment_succeeded")
@@ -120,12 +145,16 @@ PING = "ping"
 EVENTS = (ORDER_PAID, ORDER_REFUNDED, PING)
 _EVENT_FIELDS = {
     "event", "order_id", "amount", "currency", "ref", "occurred_at", "subscription_id",
-    "coupon",
+    "coupon", "buyer_email_sha256",
 }
 
 _ORDER_ID_RE = re.compile(r"^[\x21-\x7e]{1,128}$")
 _REF_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _AMOUNT_RE = re.compile(r"^\d{1,12}(\.\d{1,2})?$")
+# The SHA-256 of a buyer e-mail, as hex; always used with `fullmatch`.
+_BUYER_HASH_RE = re.compile(r"[0-9A-Fa-f]{64}")
+# The longest e-mail address there is; anything longer is not hashed.
+MAX_EMAIL_LENGTH = 320
 
 
 def money(value):
@@ -195,12 +224,17 @@ def _parse_months(value, field):
     return str(value)
 
 
-def _parse_max_links(value, field):
-    if (isinstance(value, bool) or not isinstance(value, int)
-            or not 1 <= value <= MAX_LINKS_LIMIT):
-        raise ValueError(t("Field '{field}' must be a whole number from {min} to {max}.",
-                           field=field, min=1, max=MAX_LINKS_LIMIT))
-    return str(value)
+def _int_range(low, high):
+    """A settings parser for a whole number from `low` to `high`."""
+    def parse(value, field):
+        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+            raise ValueError(t("Field '{field}' must be a whole number from {min} to {max}.",
+                               field=field, min=low, max=high))
+        return str(value)
+    return parse
+
+
+_parse_max_links = _int_range(1, MAX_LINKS_LIMIT)
 
 
 def parse_shop_url(value):
@@ -239,6 +273,16 @@ _SETTING_FIELDS = {
     "auto_approve_days": (KEY_AUTO_APPROVE_DAYS, _parse_days),
     "recurring_months": (KEY_RECURRING_MONTHS, _parse_months),
     "max_links": (KEY_MAX_LINKS, _parse_max_links),
+    "flag_fast_purchase": (KEY_FLAG_FAST_PURCHASE, _parse_switch),
+    "fast_purchase_seconds": (KEY_FAST_PURCHASE_SECONDS,
+                              _int_range(1, FAST_PURCHASE_MAX_SECONDS)),
+    "flag_click_orders": (KEY_FLAG_CLICK_ORDERS, _parse_switch),
+    "click_orders_limit": (KEY_CLICK_ORDERS_LIMIT, _int_range(2, 50)),
+    "flag_refund_share": (KEY_FLAG_REFUND_SHARE, _parse_switch),
+    "refund_share_percent": (KEY_REFUND_SHARE_PERCENT, _int_range(1, 100)),
+    "refund_share_window": (KEY_REFUND_SHARE_WINDOW, _int_range(5, 100)),
+    "refund_share_min_orders": (KEY_REFUND_SHARE_MIN_ORDERS, _int_range(1, 100)),
+    "flag_self_referral": (KEY_FLAG_SELF_REFERRAL, _parse_switch),
 }
 
 
@@ -281,6 +325,15 @@ def settings_view(user):
         "auto_approve_days": int(values[KEY_AUTO_APPROVE_DAYS]),
         "recurring_months": int(values[KEY_RECURRING_MONTHS]),
         "max_links": int(values[KEY_MAX_LINKS]),
+        "flag_fast_purchase": values[KEY_FLAG_FAST_PURCHASE] == "1",
+        "fast_purchase_seconds": int(values[KEY_FAST_PURCHASE_SECONDS]),
+        "flag_click_orders": values[KEY_FLAG_CLICK_ORDERS] == "1",
+        "click_orders_limit": int(values[KEY_CLICK_ORDERS_LIMIT]),
+        "flag_refund_share": values[KEY_FLAG_REFUND_SHARE] == "1",
+        "refund_share_percent": int(values[KEY_REFUND_SHARE_PERCENT]),
+        "refund_share_window": int(values[KEY_REFUND_SHARE_WINDOW]),
+        "refund_share_min_orders": int(values[KEY_REFUND_SHARE_MIN_ORDERS]),
+        "flag_self_referral": values[KEY_FLAG_SELF_REFERRAL] == "1",
         "currency": values["currency"],
         "webhook_url": f"{base}/api/affiliate/webhook",
         "stripe_webhook_url": f"{base}/api/affiliate/stripe",
@@ -291,7 +344,8 @@ def settings_view(user):
 
 
 def update_settings(user, data):
-    """Change any of the affiliate settings; each change is audited."""
+    """Change any of the affiliate settings; each value that changes is
+    audited, and a value saved again as it was leaves no entry."""
     _require_settings_admin(user)
     if not isinstance(data, dict) or not data:
         raise ValueError(t("No data to update."))
@@ -303,13 +357,23 @@ def update_settings(user, data):
         key, parse = _SETTING_FIELDS[name]
         updates[key] = parse(value, name)
     with get_conn() as conn:
+        # The pair is judged as it will be stored: an incoming value together
+        # with the stored other one.
+        stored = _read_settings(conn)
+        merged = {**stored, **updates}
+        window = int(merged[KEY_REFUND_SHARE_WINDOW])
+        if int(merged[KEY_REFUND_SHARE_MIN_ORDERS]) > window:
+            raise ValueError(t(
+                "The minimum number of orders can be at most the number of recent orders "
+                "counted ({max}).", max=window))
         for key, value in updates.items():
             conn.execute(
                 """INSERT INTO settings (key, value) VALUES (?, ?)
                    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value""",
                 (key, value))
     for key, value in updates.items():
-        audit.log(user, "affiliate.settings", "settings", key, value)
+        if stored.get(key) != value:
+            audit.log(user, "affiliate.settings", "settings", key, value)
     return settings_view(user)
 
 
@@ -346,6 +410,21 @@ def _cipher():
     material = config_secret("PARTNERTYPE_SESSION_SECRET", True).encode()
     digest = hashlib.sha256(b"partnertype-affiliate:" + material).digest()
     return Fernet(base64.urlsafe_b64encode(digest))
+
+
+def _body_digest(body):
+    """The keyed digest of a received order body that is kept with the order.
+
+    An HMAC-SHA256 under a key derived from the instance session secret (its
+    own derivation), so a reader of the database who guesses a buyer e-mail
+    cannot rebuild a body that carries it (the generic `buyer_email_sha256`
+    field or Stripe's own e-mail fields) and test the guess against the
+    stored value. Nothing compares stored digests; a rotated session secret
+    only changes the digests of later orders.
+    """
+    material = config_secret("PARTNERTYPE_SESSION_SECRET", True).encode()
+    key = hashlib.sha256(b"partnertype-affiliate-body:" + material).digest()
+    return hmac.new(key, body, hashlib.sha256).hexdigest()
 
 
 def _fingerprint(raw):
@@ -864,7 +943,10 @@ def parse_event(body, currency, now=None):
     """Validate a decoded webhook body; return the clean event.
 
     Unknown fields are refused rather than ignored, so a shop that sends buyer
-    data by mistake learns it at once instead of believing it is stored.
+    data by mistake learns it at once instead of believing it is stored. The
+    one buyer field accepted is `buyer_email_sha256` (a value on `order.paid`
+    only; `null` or "" counts as not sent on any event): a hash used once for
+    the self-referral comparison and never stored.
     """
     now = now or datetime.now(timezone.utc)
     if not isinstance(body, dict):
@@ -875,6 +957,10 @@ def parse_event(body, currency, now=None):
     event = body.get("event")
     if event not in EVENTS:
         raise _bad(N_("Field 'event' must be one of: {values}."), values=", ".join(EVENTS))
+    # `null` or an empty string counts as not sent on every event, so a shop
+    # that serialises one order shape for all events keeps its refunds working.
+    if body.get("buyer_email_sha256") not in (None, "") and event != ORDER_PAID:
+        raise _bad(N_("Field 'buyer_email_sha256' belongs to order.paid only."))
     if event == PING:
         return {"event": PING}
     order_id = body.get("order_id")
@@ -904,6 +990,15 @@ def parse_event(body, currency, now=None):
                        max=MAX_ORDER_ID)
     else:
         sub_id = None
+    buyer_hash = body.get("buyer_email_sha256")
+    if buyer_hash is None or buyer_hash == "":
+        buyer_hashes = ()
+    elif isinstance(buyer_hash, str) and _BUYER_HASH_RE.fullmatch(buyer_hash):
+        buyer_hashes = (buyer_hash.lower(),)
+    else:
+        # No parameters: the refused value is never echoed back.
+        raise _bad(N_("Field 'buyer_email_sha256' must be 64 hexadecimal characters: "
+                      "the SHA-256 of the trimmed, lower-case buyer e-mail."))
     # Junk is dropped, not refused: a 400 would make the shop retry a paid
     # order for good and lose its link commission too. A value that is not
     # text (a number, list, object or bool) is junk as well.
@@ -916,8 +1011,38 @@ def parse_event(body, currency, now=None):
         "ref": ref,
         "coupon": coupon,
         "subscription_id": sub_id,
+        "buyer_email_hashes": buyer_hashes,
         "occurred_at": _parse_time(body.get("occurred_at"), now),
     }
+
+
+def _email_hash(value):
+    """The SHA-256 (lower-case hex) of an e-mail address once trimmed and
+    lower-cased, or None when `value` is not usable text.
+
+    The address is normalised and hashed in memory for one comparison and is
+    never kept; the function never puts the value into any message.
+    """
+    if not isinstance(value, str):
+        return None
+    text = value.strip().lower()
+    if not text or len(text) > MAX_EMAIL_LENGTH:
+        return None
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _stripe_buyer_hashes(*values):
+    """The distinct hashes of the e-mail addresses among `values`, as a tuple.
+
+    Anything that is not usable text is skipped. The raw addresses are hashed
+    here and neither kept nor returned.
+    """
+    hashes = []
+    for value in values:
+        digest = _email_hash(value)
+        if digest is not None and digest not in hashes:
+            hashes.append(digest)
+    return tuple(hashes)
 
 
 def _attribution(conn, ref):
@@ -1147,6 +1272,120 @@ def _subscription_first_payment_invalid(conn, sub_id):
     ).fetchone() is not None
 
 
+def _held_by_first_payment_cond(alias):
+    """SQL condition: a renewal whose subscription's first payment is pending
+    and carries review reasons. The renewal waits behind it, evaluated live
+    from the first payment and never stored on the renewal. `alias` is the
+    name or alias of the outer conversions table."""
+    return (f"({alias}.is_renewal AND {alias}.subscription_id IS NOT NULL"
+            " AND EXISTS (SELECT 1 FROM affiliate_conversions h"
+            f" WHERE h.subscription_id = {alias}.subscription_id"
+            " AND NOT h.is_renewal AND h.status = 'pending'"
+            " AND cardinality(h.flags) > 0))")
+
+
+def _first_payment_flags(conn, subscription_id):
+    """The review reasons of the subscription's pending first payment, or an
+    empty list when that payment is decided or has none."""
+    row = conn.execute(
+        """SELECT flags FROM affiliate_conversions
+            WHERE subscription_id = ? AND NOT is_renewal AND status = 'pending'
+              AND cardinality(flags) > 0
+            ORDER BY id LIMIT 1""",
+        (subscription_id,)).fetchone()
+    return list(row["flags"]) if row else []
+
+
+def _fully_refunded(row):
+    """Whether an order ended in a full refund: refunded or reversed, or
+    refunded in full after its approval. A partial refund, a rejection and a
+    pending or approved order do not count."""
+    status = row["status"]
+    if status in ("refunded", "reversed"):
+        return True
+    return (status == "refund_after_approval"
+            and money(row["refunded_amount"] or 0) >= money(row["amount"]))
+
+
+def _refund_share_hit(rows, percent, min_orders, window):
+    """Whether the share of fully refunded orders among the latest `window`
+    of `rows` (newest first) reaches `percent`, with at least `min_orders`
+    of them (never more than the window itself). Whole numbers only."""
+    judged = list(rows)[:window]
+    total = len(judged)
+    if total == 0 or total < min(min_orders, window):
+        return False
+    refunded = sum(1 for row in judged if _fully_refunded(row))
+    return refunded * 100 >= percent * total
+
+
+def _fraud_flags(conn, settings, event, partner_id, click_id, attribution):
+    """The review reasons of an order that has just arrived, in `FLAG_CODES`
+    order; an order with any reason waits for a person.
+
+    Fast purchase: a link order with a click id whose payment time lies at or
+    after its click and less than the configured number of seconds after it
+    is flagged. A payment time before the click (a coarse `occurred_at` such
+    as a bare date, or a shop clock running behind) gives no signal. The
+    payment time is the event's `paid_at` when it has one, else its
+    `occurred_at`. Renewals, discount-code orders and orders without a click
+    row are never flagged for this reason.
+
+    Several orders from one click: a link order is flagged when the orders
+    already stored for its click (renewals excluded, any status or
+    attribution) plus this one reach the configured limit. The caller holds
+    the click lock while this counts.
+
+    Refund share: when the partner's latest orders (renewals left out, the
+    arriving order not yet among them) ended in a full refund often enough,
+    the new link or code order of that partner is flagged. Nothing about it is
+    stored.
+
+    Self-referral: an order whose buyer e-mail hash (sent by the shop, or made
+    in memory from Stripe's own e-mail fields) equals the hash of the
+    partner's login e-mail is flagged, link and discount-code orders alike.
+    Both sides are hashed here and compared in Python; no hash reaches SQL.
+
+    Reads through the caller's open `conn` and never commits.
+    """
+    flags = []
+    hashes = event.get("buyer_email_hashes")
+    if settings[KEY_FLAG_SELF_REFERRAL] == "1" and partner_id and hashes:
+        owner = conn.execute(
+            "SELECT email FROM users WHERE id = ?", (partner_id,)).fetchone()
+        partner_hash = _email_hash(owner["email"]) if owner is not None else None
+        if partner_hash is not None and any(
+                hmac.compare_digest(partner_hash, buyer) for buyer in hashes):
+            flags.append("self_referral")
+    if settings[KEY_FLAG_CLICK_ORDERS] == "1" and attribution == "link" and click_id:
+        prior = conn.execute(
+            """SELECT count(*) AS n FROM affiliate_conversions
+                WHERE click_id = ? AND NOT is_renewal""", (click_id,)).fetchone()["n"]
+        if prior + 1 >= int(settings[KEY_CLICK_ORDERS_LIMIT]):
+            flags.append("click_orders")
+    if settings[KEY_FLAG_REFUND_SHARE] == "1" and partner_id:
+        recent = conn.execute(
+            """SELECT status, amount, refunded_amount FROM affiliate_conversions
+                WHERE partner_id = ? AND NOT is_renewal
+                ORDER BY id DESC LIMIT ?""",
+            (partner_id, int(settings[KEY_REFUND_SHARE_WINDOW]))).fetchall()
+        if _refund_share_hit(recent, int(settings[KEY_REFUND_SHARE_PERCENT]),
+                             int(settings[KEY_REFUND_SHARE_MIN_ORDERS]),
+                             int(settings[KEY_REFUND_SHARE_WINDOW])):
+            flags.append("refund_share")
+    if settings[KEY_FLAG_FAST_PURCHASE] == "1" and attribution == "link" and click_id:
+        # Payment times arrive in whole seconds, so the click is read at the
+        # same precision: a payment in the click's own second counts as 0.
+        row = conn.execute(
+            """SELECT EXTRACT(EPOCH FROM (CAST(? AS timestamptz)
+                                          - date_trunc('second', created_at))) AS seconds
+                 FROM affiliate_clicks WHERE click_id = ?""",
+            (event.get("paid_at") or event["occurred_at"], click_id)).fetchone()
+        if row is not None and 0 <= row["seconds"] < int(settings[KEY_FAST_PURCHASE_SECONDS]):
+            flags.append("fast_purchase")
+    return [code for code in FLAG_CODES if code in flags]
+
+
 def record_order(event, body_sha256, source="webhook", payment_ref=None, other_refs=(),
                  subscription_id=None, require_subscription=False, window_at=None):
     """Store one paid order once; return (status code, response body).
@@ -1267,22 +1506,33 @@ def record_order(event, body_sha256, source="webhook", payment_ref=None, other_r
             event["amount"])
         if refunded is not None and refunded >= event["amount"]:
             status = "refunded"
+        flags = []
+        if status == "pending" and not is_renewal:
+            if click_id:
+                # Taken last, and only here: concurrent orders of one click are
+                # counted one after the other.
+                _lock(conn, f"affiliate-click:{click_id}")
+            flags = _fraud_flags(
+                conn, _read_settings(conn), event, partner_id, click_id, attribution)
         row = conn.execute(
             """INSERT INTO affiliate_conversions
                       (order_id, source, status, amount, currency, occurred_at, ref,
                        partner_id, link_id, click_id, body_sha256, payment_ref,
                        refunded_amount, refunded_at, subscription_id, is_renewal,
                        external_subscription_id, attribution, coupon_id, coupon_ref,
-                       link_partner_id)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       link_partner_id, flags)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                       CAST(? AS text[]))
                RETURNING id, status""",
             (event["order_id"], source, status, event["amount"], event["currency"],
              event["occurred_at"], event["ref"], partner_id, link_id, click_id,
              body_sha256, payment_ref, refunded, refunded_at, sub_row_id, is_renewal,
-             external_sub, attribution, coupon_id, coupon_ref, link_partner_id),
+             external_sub, attribution, coupon_id, coupon_ref, link_partner_id, flags),
         ).fetchone()
         webhooks.on_conversion_created(conn, row["id"])
         conn.commit()
+        if flags:
+            _announce_flags(row["id"], event["order_id"], flags)
         return 200, _conversion_result(row)
     except Exception:
         conn.rollback()
@@ -1353,6 +1603,34 @@ def record_refund(event):
     if status == "refund_after_approval" and row["status"] == "approved":
         _notify_admins_of_late_refund(event["order_id"])
     return 200, {"status": status, "conversion_id": row["id"]}
+
+
+def _announce_flags(conversion_id, order_id, flags):
+    """Tell the administrators that an order waits for review; never raises.
+
+    One bell notification to every active administrator and one audit entry
+    of the system, both written after the arrival is committed so that a
+    failing side effect cannot undo the order. The bell names the order only;
+    the reasons are read in the order list. The audit detail is the order id
+    and the reason codes.
+    """
+    from api import notifications as notif
+    for effect in (
+        lambda: notif.notify_all_admins(
+            "warning",
+            t("Order to review: {order}", order=order_id),
+            t("Open the order under Affiliate to see the reasons."),
+            "affiliate.html?status=review",
+            title_key="ntf_affiliate_flagged_title",
+            body_key="ntf_affiliate_flagged_body",
+            params={"order": order_id}),
+        lambda: audit.log(None, "affiliate.flag", "affiliate_conversion", conversion_id,
+                          f"{order_id} | {','.join(flags)}"),
+    ):
+        try:
+            effect()
+        except Exception as exc:
+            logger.warning("affiliate_flag_effect_failed type=%s", type(exc).__name__)
 
 
 def _notify_admins_of_late_refund(order_id):
@@ -1596,7 +1874,7 @@ def receive_webhook(headers, body, address=None, test_event=False):
             return 200, {"status": "ok"}
         if not enabled:
             raise disabled
-        body_sha256 = hashlib.sha256(body).hexdigest()
+        body_sha256 = _body_digest(body)
         if event["event"] == ORDER_PAID:
             return record_order(event, body_sha256)
         return record_refund(event)
@@ -1651,9 +1929,12 @@ def _stripe_promotion_ids(obj):
     return tuple(found)
 
 
-def _stripe_order(obj, currency, body):
+def _stripe_order(obj, currency, body, event_created=None):
     """A paid Checkout session (or free-trial subscription checkout); an unpaid
-    session waits for its async event."""
+    session waits for its async event.
+
+    `event_created` is the time of the Stripe event that reported it, which is
+    when the payment completed; the session itself was opened earlier."""
     is_sub = obj.get("mode") == "subscription"
     sub_id = _stripe_id(obj.get("subscription")) if is_sub else None
     payment_status = obj.get("payment_status")
@@ -1688,6 +1969,7 @@ def _stripe_order(obj, currency, body):
             raise _bad(N_("The Stripe event has no valid amount."))
     now = datetime.now(timezone.utc)
     payment = obj.get("payment_intent")
+    customer = obj.get("customer_details") if isinstance(obj.get("customer_details"), dict) else {}
     event = {
         "event": ORDER_PAID,
         "order_id": session_id,
@@ -1696,13 +1978,19 @@ def _stripe_order(obj, currency, body):
         "ref": ref if isinstance(ref, str) and _REF_RE.fullmatch(ref) else None,
         "coupon": _coupon_text(metadata.get("pt_coupon")),
         "promotion_ids": _stripe_promotion_ids(obj),
+        "buyer_email_hashes": _stripe_buyer_hashes(
+            customer.get("email"), obj.get("customer_email")),
         "occurred_at": _stripe_timestamp(obj.get("created"), now),
     }
+    event["paid_at"] = (
+        _stripe_timestamp(event_created, now)
+        if isinstance(event_created, int) and not isinstance(event_created, bool)
+        and event_created > 0 else event["occurred_at"])
     # A subscription session has no payment intent of its own; its first
     # invoice is the only handle a later refund can be matched by.
     invoice = _stripe_id(obj.get("invoice"))
     payment_ref = _stripe_id(payment) or invoice
-    return record_order(event, hashlib.sha256(body).hexdigest(), source="stripe",
+    return record_order(event, _body_digest(body), source="stripe",
                         payment_ref=payment_ref, other_refs=(invoice,),
                         subscription_id=sub_id)
 
@@ -1839,6 +2127,7 @@ def _stripe_invoice(obj, currency, body):
         "amount": net,
         "currency": currency,
         "ref": None,
+        "buyer_email_hashes": _stripe_buyer_hashes(obj.get("customer_email")),
         "occurred_at": _stripe_timestamp(raw_ts, now),
     }
     created_raw = obj.get("created")
@@ -1848,7 +2137,7 @@ def _stripe_invoice(obj, currency, body):
         else event["occurred_at"]
     )
     return record_order(
-        event, hashlib.sha256(body).hexdigest(), source="stripe",
+        event, _body_digest(body), source="stripe",
         payment_ref=primary, other_refs=others, subscription_id=sub_id,
         require_subscription=True, window_at=window_at,
     )
@@ -1926,7 +2215,8 @@ def receive_stripe(headers, body, address=None):
         if not isinstance(kind, str) or not isinstance(obj, dict):
             raise _bad(N_("The body is not a Stripe event."))
         if kind in STRIPE_PAID_EVENTS:
-            return _stripe_order(obj, settings["currency"], body)
+            return _stripe_order(obj, settings["currency"], body,
+                                 event_created=decoded.get("created"))
         if kind == STRIPE_INVOICE_EVENT:
             return _stripe_invoice(obj, settings["currency"], body)
         if kind == STRIPE_REFUND_EVENT:
@@ -1982,10 +2272,18 @@ def _partner_is_active(conn, partner_id):
     return partner is not None and bool(partner["active"]) and partner["role"] == "partner"
 
 
-def _approve(conn, ids, actor_id, automatic=False):
+def _approve(conn, ids, actor_id, automatic=False, confirm_flagged=False):
     """Approve the pending conversions among `ids` inside the caller's
     transaction; return one result per id, in order. An automatic approval
-    also leaves alone any order with a refund, which waits for a person."""
+    also leaves alone any order with a refund or a review reason, which
+    waits for a person. An order with a review reason answers `flagged` and
+    stays pending, unless `confirm_flagged` is true and it is the only id of
+    the request: a flagged order is approved one at a time.
+
+    A renewal whose first payment is pending with review reasons answers
+    `held_by_first_payment` (`skipped` when automatic), whatever
+    `confirm_flagged` says: the decision belongs to the first payment, and
+    the renewal follows it once it is made."""
     from api import leads
     recurring_months = int(_read_settings(conn)[KEY_RECURRING_MONTHS])
     rows = _locked(conn, ids)
@@ -1993,7 +2291,7 @@ def _approve(conn, ids, actor_id, automatic=False):
     for conversion_id in ids:
         row = rows.get(conversion_id)
         if (row is None or row["status"] != "pending"
-                or (automatic and row["refunded_amount"] is not None)):
+                or (automatic and (row["refunded_amount"] is not None or row["flags"]))):
             results.append({"id": conversion_id, "result": "skipped",
                             "status": row["status"] if row else None})
             continue
@@ -2013,6 +2311,18 @@ def _approve(conn, ids, actor_id, automatic=False):
             results.append({"id": conversion_id, "result": "recurring_disabled",
                             "status": row["status"]})
             continue
+        if (row["is_renewal"] and row["subscription_id"] is not None
+                and _first_payment_flags(conn, row["subscription_id"])):
+            results.append({"id": conversion_id,
+                            "result": "skipped" if automatic else "held_by_first_payment",
+                            "status": row["status"]})
+            continue
+        reasons = list(row["flags"] or [])
+        if reasons and (automatic or not (confirm_flagged is True and len(ids) == 1)):
+            results.append({"id": conversion_id,
+                            "result": "skipped" if automatic else "flagged",
+                            "status": row["status"]})
+            continue
         value = money(row["amount"]) - money(row["refunded_amount"] or 0)
         lead_id, commission = leads.create_affiliate_lead(
             conn, partner_id=row["partner_id"], order_id=row["order_id"],
@@ -2026,7 +2336,7 @@ def _approve(conn, ids, actor_id, automatic=False):
         webhooks.on_conversion_approved(conn, conversion_id, automatic)
         results.append({"id": conversion_id, "result": "approved", "lead_id": lead_id,
                         "commission": commission, "partner_id": row["partner_id"],
-                        "order_id": row["order_id"]})
+                        "order_id": row["order_id"], "flags": reasons})
     return results
 
 
@@ -2047,7 +2357,8 @@ def _after_approval(results, user, actor_id):
                 body_key="ntf_affiliate_approved_body",
                 params={"order": item["order_id"], "amount": f"{item['commission']:.2f}"}),
             lambda: audit.log(user, "affiliate.approve", "lead", item["lead_id"],
-                              f"{item['order_id']} | {item['commission']:.2f}"),
+                              f"{item['order_id']} | {item['commission']:.2f}"
+                              + (f" | {','.join(item['flags'])}" if item.get("flags") else "")),
         ):
             try:
                 effect()
@@ -2057,18 +2368,26 @@ def _after_approval(results, user, actor_id):
 
 
 def _public_results(results):
-    return [{key: value for key, value in item.items() if key != "partner_id"}
+    return [{key: value for key, value in item.items() if key not in ("partner_id", "flags")}
             for item in results]
 
 
-def approve(user, ids):
-    """The administrator approves the selected pending orders, all or none."""
+def approve(user, ids, confirm_flagged=False):
+    """The administrator approves the selected pending orders, all or none.
+
+    An order with a review reason is approved one at a time, with
+    `confirm_flagged` true; in a request with several ids such orders answer
+    `flagged` and stay pending. A renewal behind a first payment that waits
+    for review answers `held_by_first_payment` until that payment is decided."""
     _require_decider(user)
     ids = _parse_ids(ids)
+    if not isinstance(confirm_flagged, bool):
+        raise ValueError(t("Field '{field}' accepts only true or false.",
+                           field="confirm_flagged"))
     conn = get_conn()
     try:
         conn.begin()
-        results = _approve(conn, ids, user["id"])
+        results = _approve(conn, ids, user["id"], confirm_flagged=confirm_flagged)
         conn.commit()
     except Exception:
         conn.rollback()
@@ -2085,10 +2404,10 @@ def auto_approve():
     administrator has switched that on. The window starts at the later of
     the shop's order time and its arrival here, so an order reported late
     (or paid late, as with bank debits) still gets the whole window. Orders
-    with any refund wait for a person, and so do Stripe subscription orders
-    and renewals (whose refunds newer Stripe API versions do not expose
-    reliably on webhooks) and renewals when recurring commission is switched
-    off. Returns how many were approved."""
+    with any refund or any review reason wait for a person, and so do Stripe
+    subscription orders and renewals (whose refunds newer Stripe API versions
+    do not expose reliably on webhooks), renewals whose first payment waits
+    for review, and renewals when recurring commission is switched off. Returns how many were approved."""
     settings = current_settings()
     if settings[KEY_ENABLED] != "1" or settings[KEY_AUTO_APPROVE] != "1":
         return 0
@@ -2103,6 +2422,7 @@ def auto_approve():
         ids = [row["id"] for row in conn.execute(
             f"""SELECT id FROM affiliate_conversions
                 WHERE status = 'pending' AND refunded_amount IS NULL
+                  AND cardinality(flags) = 0
                   AND partner_id IS NOT NULL
                   AND EXISTS (SELECT 1 FROM users u WHERE u.id = partner_id
                                  AND u.active = 1 AND u.role = 'partner')
@@ -2116,6 +2436,7 @@ def auto_approve():
                                        WHERE init.subscription_id = affiliate_conversions.subscription_id
                                          AND NOT init.is_renewal
                                          AND {_INVALID_INITIAL_COND}))
+                  AND NOT {_held_by_first_payment_cond("affiliate_conversions")}
                   AND GREATEST(occurred_at, received_at) <= now() - make_interval(days => ?)
                 ORDER BY id LIMIT 1000
                 FOR UPDATE SKIP LOCKED""",
@@ -2575,6 +2896,9 @@ def list_conversions(user, filters):
         partner_id = _positive_int(partner_id)
         if partner_id is None:
             raise ValueError(t("Invalid partner."))
+    review = filters.get("review")
+    if review is not None and review != "1":
+        raise ValueError(t("Field 'review' must be 1."))
     page = filters.get("page") or "1"
     page = int(page) if str(page).isdigit() and 0 < int(page) <= 10000 else 1
     where, params = [], []
@@ -2584,6 +2908,11 @@ def list_conversions(user, filters):
     if partner_id:
         where.append("c.partner_id = ?")
         params.append(partner_id)
+    if review:
+        # Pending orders with reasons of their own, or whose renewal waits
+        # behind a pending first payment that has reasons.
+        where.append("c.status = 'pending' AND (cardinality(c.flags) > 0"
+                     f" OR {_held_by_first_payment_cond('c')})")
     clause = ("WHERE " + " AND ".join(where)) if where else ""
     conn = get_conn()
     try:
@@ -2594,7 +2923,14 @@ def list_conversions(user, filters):
         rows = conn.execute(
             f"""SELECT c.id, c.order_id, c.source, c.status, c.amount, c.refunded_amount,
                        c.currency, c.occurred_at, c.received_at, c.partner_id,
-                       c.is_renewal,
+                       c.is_renewal, c.flags,
+                       (SELECT h.flags FROM affiliate_conversions h
+                         WHERE c.status = 'pending' AND c.is_renewal
+                           AND c.subscription_id IS NOT NULL
+                           AND h.subscription_id = c.subscription_id
+                           AND NOT h.is_renewal AND h.status = 'pending'
+                           AND cardinality(h.flags) > 0
+                         ORDER BY h.id LIMIT 1) AS flags_inherited,
                        (c.is_renewal AND c.subscription_id IS NOT NULL
                         AND EXISTS (SELECT 1 FROM affiliate_conversions init
                                      WHERE init.subscription_id = c.subscription_id
@@ -2647,6 +2983,8 @@ def list_conversions(user, filters):
             "commission": None if commission is None else f"{money(commission):.2f}",
             "commission_paid": bool(row["commission_paid_at"]),
             "is_renewal": bool(row["is_renewal"]),
+            "flags": list(row["flags"] or []),
+            "flags_inherited": list(row["flags_inherited"] or []),
             "initial_order_cancelled": bool(row["initial_order_cancelled"]),
             "partner_active": bool(row["partner_active"]),
             "partner_state": partner_state,
@@ -3126,7 +3464,7 @@ def _route_conversions(user, groups, qs, body):
 
 
 def _route_approve(user, groups, qs, body):
-    return 200, {"results": approve(user, body.get("ids"))}
+    return 200, {"results": approve(user, body.get("ids"), body.get("confirm_flagged", False))}
 
 
 def _route_reject(user, groups, qs, body):

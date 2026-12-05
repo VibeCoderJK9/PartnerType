@@ -92,9 +92,10 @@ PartnerType-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>." + raw
 | `coupon` | optional; the discount code exactly as the buyer entered it (letters, digits, `-`, `_`, up to 64 characters; letter case and surrounding spaces do not matter). A code you assigned to an active partner gives that partner the order, also when the visitor never clicked a link and also when `ref` belongs to another partner. Text that matches no live code is kept for you to see, and `ref` decides the order as before. Send one code as a JSON string. Text with other characters, and a value that is not a string (a number, list, object, `true`/`false` or `null`), is ignored: the order is recorded as if no `coupon` was sent, `ref` decides it, nothing of the value is stored and the answer is `200`. The same holds for `order.refunded` |
 | `subscription_id` | optional, up to 128 printable ASCII characters; links recurring `order.paid` events to the partner from the first payment so renewals need no `ref`. An initial `"0.00"` order with `subscription_id` and a `ref` or `coupon` that gives it a partner remembers a free-trial subscription without creating a zero order. An unknown `subscription_id` with a positive amount that neither `ref` nor `coupon` gives to a partner is recorded as `unattributed` while remembering `subscription_id`, so assigning it to a partner also records the subscription for future renewals |
 | `occurred_at` | optional ISO 8601 time of the order; defaults to now |
+| `buyer_email_sha256` | optional; a value is accepted on `order.paid` only: the lower-case hex SHA-256 of the buyer's e-mail after trimming surrounding spaces and lower-casing it (UTF-8). Upper-case hex is accepted. PartnerType compares it once with the partner's login e-mail for the self-referral check (see Orders to review) and keeps it nowhere. A value that is not 64 hexadecimal characters on `order.paid`, or any value on `order.refunded` or `ping`, answers `400`. `null` or an empty string counts as not sent on every event, `order.refunded` and `ping` included |
 
-Any other field is refused. Do **not** send the buyer's name, e-mail or address: PartnerType has
-no use for them and does not accept them.
+Any other field is refused. The buyer's e-mail reaches PartnerType only as `buyer_email_sha256`;
+buyer names and addresses stay in the shop.
 
 | Response | Meaning |
 |---|---|
@@ -194,7 +195,10 @@ only the session or invoice id, the subscription id, the amount without tax (`am
 `total_details.amount_tax` on Checkout sessions, or `total_excluding_tax` / `total_taxes` /
 `total_tax_amounts` / `tax` on invoices), the currency, payment references, the referral, the
 promotion code ids of the session (`discounts[].promotion_code`) and `metadata.pt_coupon`, and
-ignores every other event. PartnerType never calls the Stripe API; the mapping from a promotion
+ignores every other event. For the self-referral check (see Orders to review) it also reads
+`customer_details.email` and `customer_email` of a Checkout session and `customer_email` of an
+invoice, hashes them in memory for one comparison and keeps them nowhere. The `created` time of
+the event is the payment time of a Checkout order. PartnerType never calls the Stripe API; the mapping from a promotion
 code id to a partner is the one you pasted. A session that is not paid yet (delayed payment methods) is recorded
 when `async_payment_succeeded` arrives. A refund is matched through the payment intent, charge or
 invoice reference when present; a partial refund is converted to the net amount in proportion.
@@ -254,7 +258,7 @@ remembers the subscription and handles subsequent paid renewals from `invoice.pa
 
 ## Discount codes
 
-A discount code lets a partner earn from sales that never touched his link: a code in a newsletter,
+A discount code lets a partner earn from sales that never touched their link: a code in a newsletter,
 a video or a podcast. You create the discount itself in your shop or in Stripe. PartnerType only
 knows which partner a code belongs to.
 
@@ -266,7 +270,7 @@ revokes; managers see the list. Codes can be prepared while the programme is sti
 **Rules for each order:**
 
 - A live code of an active partner decides the order and wins over a link. That partner gets the
-  order, also when the visitor never clicked his link.
+  order, also when the visitor never clicked their link.
 - When the code and the link belong to the same partner, the click stays recorded. When the link
   belongs to another partner, the order goes to the code's partner and the sales list names the
   partner whose link it was, so you can see what happened.
@@ -285,8 +289,8 @@ revokes; managers see the list. Codes can be prepared while the programme is sti
 - An order that a discount makes free (`"0.00"` and no `subscription_id` on the generic webhook) is
   stored as a 0.00 order and waits for approval like any other.
 
-**What the partner sees.** His live codes with a copy button on his **Affiliate** page, and a
-**Link** or **Code** badge on each of his recent orders. In **Sales from referrals** you see the
+**What the partner sees.** The live codes of the partner with a copy button on the **Affiliate** page, and a
+**Link** or **Code** badge on each of the partner's recent orders. In **Sales from referrals** you see the
 same badge, the code that matched and the partner whose link the code overrode. When no code
 matched, you see the text the shop sent instead (on Stripe: `metadata.pt_coupon`, or else the first
 promotion code id of the session).
@@ -386,6 +390,61 @@ and a sandboxed `Content-Security-Policy`.
 | `POST /api/affiliate/links/<id>/revoke` | administrator | `200`; `404 not_found`; `409 already_revoked`; `409 default_link` for the Main link; switched-off links stay in the list with their history |
 | `GET /api/affiliate/links/<id>/qr` | staff or link's partner | query `format` (`svg` default, or `png`); `200` SVG or PNG attachment for an active link (staff also while the programme is off); `400` for another format; `404 affiliate_disabled` for a partner while the programme is off; `404` for a missing, switched-off or another partner's link |
 
+## Orders to review
+
+An order can carry one or more **review reasons**. The order stays pending and a person decides
+it. Reasons are decided once, when the order arrives, from
+the settings below, and each one is a stable code.
+
+| Code | What staff read | Rule | Settings |
+|---|---|---|---|
+| `self_referral` | Buyer's e-mail matches the partner's e-mail | The buyer e-mail hash of a link or discount-code order equals the hash of the partner's full login e-mail. The shop sends `buyer_email_sha256`; for Stripe, PartnerType hashes the e-mail fields it reads in memory. | `flag_self_referral` (on) |
+| `click_orders` | Several orders from one click | A link order that is the third or later one-time or first-payment order from one click id (orders of any status count). | `flag_click_orders` (on), `click_orders_limit` (3, range 2 to 50) |
+| `refund_share` | Many of this partner's recent orders were refunded | Among the partner's last N orders (first payments and one-time orders; N is `refund_share_window`), the share of fully refunded orders reaches the percentage, and at least the minimum number of orders exists. Fully refunded means status Refunded or Commission reversed, or an approved order refunded in full. | `flag_refund_share` (on), `refund_share_percent` (30, range 1 to 100), `refund_share_window` (20, range 5 to 100), `refund_share_min_orders` (5, range 1 to the value of `refund_share_window`) |
+| `fast_purchase` | Paid within seconds of the click | A link order with a click id is paid at the moment of the click or fewer than the configured seconds after it. A payment time earlier than the click gives no signal. | `flag_fast_purchase` (on), `fast_purchase_seconds` (10, range 1 to 120) |
+
+All four switches are on by default. Set them in **Affiliate › Settings** under **Orders to
+review**; the administrator changes them, and a change applies to orders that arrive afterwards.
+Orders that existed before the upgrade, and orders an administrator assigns by hand, start without
+reasons.
+
+**Payment time.** The generic webhook uses `occurred_at` (or the arrival time when it is left
+out). A Stripe Checkout order uses the `created` time of the event, and a Stripe invoice uses its
+paid time. Keep `occurred_at` accurate to the second, because the `fast_purchase` check compares
+it with the time of the click; a time earlier than the click (for example a bare date, which reads
+as midnight) gives that check no signal.
+
+**Renewals.** A renewal takes the reasons of the first payment of its subscription. While that
+first payment is pending with reasons, the renewal waits behind it and shows that it waits for the
+decision on the first payment; it can be rejected, and approval waits for that decision. When the
+first payment is approved, the renewal follows the usual rules. When it is rejected, the renewal
+earns nothing.
+
+**Who sees the reasons.** Administrators and managers read them in **Affiliate › Sales from
+referrals**, where the **To review** filter lists the pending orders with reasons. Every administrator
+gets a bell notice with a link to that filter, and the audit log records the entry `affiliate.flag`
+with the order id and the codes. The AI assistant also gives the reasons to an administrator or
+manager who asks about orders. Partners see the order as waiting for approval, and every route keeps
+the reasons to staff: the panel and the AI assistant show them to administrators and managers only,
+and the MCP gateway, `/api/v1`, the GDPR export and outgoing webhook events carry the same order
+fields for every role, reasons left out.
+
+**How approval works.** An order to review is approved on its own with its **Approve** button,
+after a confirmation that names the reasons. Bulk approval, and the daily automatic approval, leave
+it pending (see Approving and paying).
+
+**The buyer hash.** To send `buyer_email_sha256`, trim the buyer's e-mail, lower-case it and take
+the SHA-256 of its UTF-8 bytes as lower-case hex.
+
+The SHA-256 of `anna@example.com` is `f7d54c22dda5b1780276601cd005909b70543fc4a6ba72d735b4cb9bbb611f01`.
+
+Python: `hashlib.sha256(email.strip().lower().encode("utf-8")).hexdigest()`
+
+Node: `crypto.createHash("sha256").update(email.trim().toLowerCase()).digest("hex")`
+
+PartnerType reads the hash in memory for one comparison with the partner's login e-mail and keeps
+it nowhere.
+
 ## Approving and paying
 
 **Affiliate › Sales from referrals** lists the orders, marking subscription renewals with a
@@ -400,6 +459,14 @@ administrator decides.
   (`source = affiliate`, the order id instead of client details), with the commission computed by
   the partner's own tier and bonuses, first in the queue. The approval also confirms the win, so the
   commission is payable in **Payouts** like any other.
+- **Approve** on an order to review: approved on its own, one order at a time, after a
+  confirmation that names the reasons (API: `POST /api/affiliate/conversions/approve` with one id
+  and `"confirm_flagged": true`). Bulk approval answers `flagged` for such an order and leaves it
+  pending.
+- **Approve** on a renewal whose first payment waits for review: the renewal stays pending and the
+  list asks you to decide the first payment first. Single, bulk and automatic approval all answer
+  `held_by_first_payment` for it, with or without `"confirm_flagged": true`, until the first payment
+  is approved or rejected. **Reject** works on it as on any pending order.
 - **Reject**: the order earns nothing.
 - An order of a partner who has since been **deactivated, deleted or erased** cannot be approved,
   by hand or automatically. It stays pending and the list says why. A deactivated partner can be
@@ -415,7 +482,8 @@ administrator decides.
   already owned by another or erased partner).
 - **Approve automatically after N days** (off by default; 14 days suggested, your refund window):
   the daily maintenance (`python3 -m tools.instance --env <env> --id <instance> maintenance`)
-  approves pending orders older than that, except those with any refund, renewals while recurring
+  approves pending orders older than that, except those with any refund, orders to review, renewals
+  waiting behind a first payment to review, renewals while recurring
   commissions are set to `0`, and Stripe subscription orders and renewals (see Stripe above;
   generic webhook renewals auto-approve normally when renewals are enabled). The days count from
   the order time or from when the order reached PartnerType, whichever is later, so an order
@@ -438,8 +506,11 @@ your own systems as signed events; see [docs/WEBHOOKS.md](WEBHOOKS.md).
 
 Only the order id, optional subscription id, net amount, currency, order time, the partner code or
 click id, whether a link or a discount code brought the order, the discount code it matched, the
-code text the shop sent and the partner of a link that a code overrode, and a SHA-256 of the
-webhook body. No buyer e-mail, name or IP address, and no webhook body. A subscription record
+code text the shop sent and the partner of a link that a code overrode, and a keyed digest of the
+webhook body (HMAC-SHA256 under a key derived from the instance session secret, so nobody can test
+a guessed buyer e-mail against it). An order may also carry review reason codes. The buyer's e-mail (as
+`buyer_email_sha256` or from Stripe) is read in memory for one comparison and kept nowhere; buyer
+names and IP addresses are never read, and webhook bodies are kept nowhere. A subscription record
 stores only the source, subscription id, partner/link/click reference and start time. A referral
 link stores its code, partner, name, page in the shop, who created it and when it was created or
 switched off; link names and pages in the shop are included in a partner's data export and erased
@@ -473,5 +544,5 @@ A refund that arrives before its order keeps only the order id (or Stripe paymen
 - The AI assistant and the MCP gateway can only read orders and links; approving is always a
   person's click.
 
-Out of scope in this version: shop plugins, more than one currency, and fraud detection beyond the
-limits above.
+Out of scope in this version: shop plugins, more than one currency, and review signals from
+devices, IP addresses or company domains.

@@ -7,7 +7,7 @@ from api.postgres import Connection, system_context
 from api.i18n import t
 
 REJECTED_RETENTION_DAYS = 7
-SCHEMA_VERSION = '0025_affiliate_campaigns'
+SCHEMA_VERSION = '0026_affiliate_fraud_flags'
 
 
 def get_conn():
