@@ -567,7 +567,7 @@
 
       <!-- TAB: INTEGRATIONS — drawn by js/admin-integrations.js, admin only -->
       <div id="tab-integrations" class="tab-pane" hidden>
-        <div class="form-hint" style="margin:0 0 16px" data-i18n="st_integrations_intro">Decide here whether Claude and other programs may read data from PartnerType. Each person sees through them only what they see when signed in.</div>
+        <div class="form-hint" style="margin:0 0 16px" data-i18n="st_integrations_intro">Decide here whether Claude and other programs may read data from PartnerType, and configure outgoing webhooks. Through read access, each person sees only what they see when signed in.</div>
         <div style="display:flex;flex-direction:column;gap:20px">
           <div id="int-switches"></div>
           <div id="int-connect"></div>
@@ -575,6 +575,7 @@
           <div id="int-keys"></div>
           <div id="int-fields"></div>
           <div id="int-log"></div>
+          <div id="int-webhooks"></div>
         </div>
       </div>
 
@@ -709,6 +710,7 @@
 <script src="../../js/admin-products.js"></script>
 <script src="../../js/admin-blocks.js"></script>
 <script src="../../js/admin-integrations.js"></script>
+<script src="../../js/admin-webhooks.js"></script>
 <script src="../../js/charts.js"></script>
 <script src="../../js/notifications.js"></script>
 <script src="../../js/settings.js"></script>

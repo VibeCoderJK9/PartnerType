@@ -106,8 +106,12 @@ Instructions for owners and users: [../MCP.md](../MCP.md). This section covers o
   container).
 - **Traffic from Anthropic** comes from `160.79.104.0/21`. Do not restrict the firewall to this
   range: Claude Code and scripts connect from users' addresses.
-- **Maintenance.** The daily `maintenance` removes call log rows older than 90 days and expired OAuth
-  consent requests, codes and tokens. The log holds no request content.
+- **Maintenance.** The daily `maintenance` removes call log rows older than 90 days, expired OAuth
+  consent requests, codes and tokens, and webhook events with their deliveries older than 30 days.
+  The log holds no request content.
+- **Outgoing webhooks.** Receivers are reached over outbound HTTPS from the app container. An
+  egress firewall that allows only the receivers' addresses is optional extra protection; the app
+  itself refuses internal addresses.
 - **Quick test after deployment:** `PARTNERTYPE_KEY=ptk_… scripts/mcp-smoke.sh https://<address>`
   (key only in the variable; the script only reads). Use a 30-day test key and revoke it after the
   test.
@@ -149,6 +153,9 @@ with no extra step. An invalid value in the environment stops uploads instead of
 Rolling the database back past migration `0019_knowledge_base` drops the `knowledge_documents`
 table, and with it every document the producer has uploaded. Take a backup first; upgrading again
 does not bring the files back, only restoring that backup does.
+
+Rolling the database back past migration `0024_webhooks` drops the webhook addresses, their
+secrets and the delivery history. Take a backup first; only restoring that backup brings them back.
 
 Deleting data is separate and requires repeating the identifier:
 

@@ -15,6 +15,7 @@ export default defineConfig({
         "js/admin-affiliate.js",
         "js/admin-dashboard.js",
         "js/admin-integrations.js",
+        "js/admin-webhooks.js",
         "js/admin-leads.js",
         "js/admin-partners.js",
         "js/admin-shell.js",

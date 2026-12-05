@@ -7,7 +7,7 @@ from api.postgres import Connection, system_context
 from api.i18n import t
 
 REJECTED_RETENTION_DAYS = 7
-SCHEMA_VERSION = '0023_affiliate_coupons'
+SCHEMA_VERSION = '0024_webhooks'
 
 
 def get_conn():
@@ -184,6 +184,9 @@ def lead_workflow_transaction(conn, lead_id, actor_id, expected_revision,
                 "UPDATE leads SET revision = revision + 1 WHERE id = ? AND revision = ?",
                 (lead_id, current),
             )
+            # Stage events join the write's transaction; replays never reach this block.
+            from api import webhooks
+            webhooks.on_lead_stage(conn, lead_id, ctx.row["status"])
             # Build the exact HTTP outcome while failure can still roll back.
             # Its revision is already the committed revision, not the snapshot.
             if ctx.result_builder is not None:
@@ -312,6 +315,8 @@ def run_maintenance():
     with get_conn() as conn:
         removed['old_affiliate_clicks'] = affiliate.sweep_clicks(conn)
         removed['old_affiliate_early_refunds'] = affiliate.sweep_early_refunds(conn)
+        from api import webhooks
+        removed['old_webhook_events'] = webhooks.sweep(conn)
     try:
         removed['affiliate_auto_approved'] = affiliate.auto_approve()
     except Exception as exc:

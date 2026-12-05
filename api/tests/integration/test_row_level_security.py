@@ -49,9 +49,14 @@ MUTABLE = {
     "affiliate_coupons": ("id", "code"),
 }
 
-# Tables every signed-in account reads but only staff write. Nothing in them
-# belongs to one partner, so they stay out of the per-partner sweeps above.
-SHARED_TABLES = ("knowledge_documents",)
+# Tables that belong to no single partner (shared documents and the instance's
+# webhook configuration and outbox), so they stay out of the per-partner sweeps above.
+SHARED_TABLES = (
+    "knowledge_documents",
+    "webhook_endpoints",
+    "webhook_events",
+    "webhook_deliveries",
+)
 
 
 def _one(conn, sql, params=()):
@@ -754,3 +759,131 @@ def test_only_the_instance_itself_prunes_the_audit_log(two_partners):
         assert conn.execute("UPDATE audit_log SET detail = 'rewritten' WHERE id = ?",
                             (entry,)).rowcount == 0
         assert conn.execute("DELETE FROM audit_log WHERE id = ?", (entry,)).rowcount == 1
+
+
+# ─── outgoing webhooks (migration 0024) ────────────────────────────────────
+
+def test_webhook_events_are_append_only_for_every_role(
+        two_partners, admin_user, manager_user, observer_user):
+    partner_a, *_ = two_partners
+    actors = [
+        (partner_a, "evt_" + "1" * 32),
+        (manager_user, "evt_" + "2" * 32),
+        (observer_user, "evt_" + "3" * 32),
+        (admin_user, "evt_" + "4" * 32),
+    ]
+    for actor, event_id in actors:
+        with user_context(actor), get_conn() as conn:
+            conn.execute(
+                "INSERT INTO webhook_events (id, type, body) VALUES (?, 'lead.created', '{}')",
+                (event_id,),
+            )
+
+    for actor in (partner_a, manager_user, observer_user):
+        with user_context(actor), get_conn() as conn:
+            assert _one(conn, "SELECT count(*) FROM webhook_events") == 0
+
+    with no_context(), get_conn() as conn:
+        assert _one(conn, "SELECT count(*) FROM webhook_events") == 0
+
+    with user_context(admin_user), get_conn() as conn:
+        assert _one(conn, "SELECT count(*) FROM webhook_events") == 4
+
+    for actor in (admin_user, partner_a):
+        with user_context(actor), get_conn() as conn:
+            assert conn.execute(
+                "UPDATE webhook_events SET fanned_out_at = now()"
+            ).rowcount == 0
+            assert conn.execute("DELETE FROM webhook_events").rowcount == 0
+
+    with system_context("webhook delivery"), get_conn() as conn:
+        assert conn.execute(
+            "UPDATE webhook_events SET fanned_out_at = now()"
+        ).rowcount == 4
+        assert conn.execute(
+            "DELETE FROM webhook_events WHERE id = ?", ("evt_" + "1" * 32,)
+        ).rowcount == 1
+
+
+def test_only_the_administrator_reads_or_writes_webhook_endpoints_and_deliveries(
+        two_partners, admin_user, manager_user, observer_user):
+    from api.tests.integration.webhook_helpers import endpoint_for
+
+    partner_a, *_ = two_partners
+    ep = endpoint_for()
+    event_id = "evt_" + "a" * 32
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT INTO webhook_events (id, type, body) VALUES (?, 'lead.created', '{}')",
+            (event_id,),
+        )
+        delivery_id = conn.execute(
+            """INSERT INTO webhook_deliveries (event_id, endpoint_id, next_attempt_at)
+               VALUES (?, ?, now()) RETURNING id""",
+            (event_id, ep["id"]),
+        ).fetchone()["id"]
+
+    for user in (partner_a, manager_user, observer_user):
+        with user_context(user), get_conn() as conn:
+            assert _one(conn, "SELECT count(*) FROM webhook_endpoints") == 0
+            assert _one(conn, "SELECT count(*) FROM webhook_deliveries") == 0
+            assert conn.execute(
+                "UPDATE webhook_endpoints SET enabled = FALSE"
+            ).rowcount == 0
+            assert conn.execute(
+                "UPDATE webhook_deliveries SET status = 'failed'"
+            ).rowcount == 0
+        with user_context(user), get_conn() as conn, pytest.raises(errors.InsufficientPrivilege):
+            conn.execute(
+                """INSERT INTO webhook_endpoints
+                       (url, events, secret_ciphertext, secret_fingerprint)
+                   VALUES ('https://hooks.example.test/x', ARRAY['lead.created'], 'c', 'ptwh_1234567')"""
+            )
+        with user_context(user), get_conn() as conn, pytest.raises(errors.InsufficientPrivilege):
+            conn.execute(
+                """INSERT INTO webhook_deliveries (event_id, endpoint_id, next_attempt_at)
+                   VALUES (?, ?, now())""",
+                (event_id, ep["id"]),
+            )
+
+    with no_context(), get_conn() as conn:
+        assert _one(conn, "SELECT count(*) FROM webhook_endpoints") == 0
+        assert _one(conn, "SELECT count(*) FROM webhook_deliveries") == 0
+
+    with user_context(admin_user), get_conn() as conn:
+        assert _one(conn, "SELECT count(*) FROM webhook_endpoints") == 1
+        assert _one(conn, "SELECT count(*) FROM webhook_deliveries") == 1
+        new_ep_id = conn.execute(
+            """INSERT INTO webhook_endpoints
+                   (url, events, secret_ciphertext, secret_fingerprint)
+               VALUES ('https://hooks.example.test/admin', ARRAY['lead.created'], 'c', 'ptwh_1234567')
+               RETURNING id"""
+        ).fetchone()["id"]
+        assert conn.execute(
+            "UPDATE webhook_endpoints SET description = 'Main' WHERE id = ?",
+            (new_ep_id,),
+        ).rowcount == 1
+        assert conn.execute(
+            "UPDATE webhook_deliveries SET status = 'failed', last_error = 'endpoint_disabled' WHERE id = ?",
+            (delivery_id,),
+        ).rowcount == 1
+
+
+def test_webhooks_wanted_answers_any_role_and_nobody_without_a_context(two_partners):
+    from api.tests.integration.webhook_helpers import endpoint_for
+
+    partner_a, *_ = two_partners
+    ep = endpoint_for(events=("lead.created",), enabled=True)
+
+    with user_context(partner_a), get_conn() as conn:
+        assert _one(conn, "SELECT webhooks_wanted('lead.created')") is True
+        assert _one(conn, "SELECT webhooks_wanted('payout.paid')") is False
+
+    with no_context(), get_conn() as conn:
+        assert _one(conn, "SELECT webhooks_wanted('lead.created')") is False
+
+    with get_conn() as conn:
+        conn.execute("UPDATE webhook_endpoints SET enabled = FALSE WHERE id = ?", (ep["id"],))
+
+    with user_context(partner_a), get_conn() as conn:
+        assert _one(conn, "SELECT webhooks_wanted('lead.created')") is False
