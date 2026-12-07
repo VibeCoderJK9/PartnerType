@@ -210,15 +210,18 @@
       : { ...params };
     // Amounts are stored pre-formatted the English way ("2,520"), which read
     // as "Prowizja: 2,520 PLN" in the Polish panel. Re-format them in the reader's language; older rows included.
+    // A trailing currency code ("14.00 EUR") is kept after the re-formatted number.
     for (const name of ['amount', 'value']) {
       const raw = substituted[name];
-      if (typeof raw === 'string' && /^-?[\d,]+(\.\d+)?$/.test(raw)) {
-        const number = Number(raw.replace(/,/g, ''));
+      const match = typeof raw === 'string' && /^(-?[\d,]+(?:\.\d+)?)(?: ([A-Z]{3}))?$/.exec(raw);
+      if (match) {
+        const number = Number(match[1].replace(/,/g, ''));
         if (Number.isFinite(number)) {
-          substituted[name] = typeof formatAmount === 'function'
+          const formatted = typeof formatAmount === 'function'
             ? formatAmount(number)
             : new Intl.NumberFormat(App.lang === 'en' ? 'en-GB' : 'pl-PL',
               { maximumFractionDigits: 0 }).format(number);
+          substituted[name] = match[2] ? `${formatted} ${match[2]}` : formatted;
         }
       }
     }

@@ -173,3 +173,46 @@ describe("amounts in notifications — the reader's own number format", () => {
     expect(window.document.querySelector("#notif-list").textContent).toContain("16,800 PLN");
   });
 });
+
+describe("the affiliate approval notice — commission with its currency code", () => {
+  const approvedNotification = (amount) => ({
+    id: 4, type: "success", is_read: 0, created_at: "2026-09-01T00:00:00Z",
+    title: "Zakup zatwierdzony: zamówienie A-1001", body: `Twoja prowizja: ${amount}`,
+    title_key: "ntf_affiliate_approved_title", body_key: "ntf_affiliate_approved_body",
+    link: "affiliate.html",
+    params: { order: "A-1001", amount },
+  });
+  const render = (lang, amount) => {
+    const window = notificationsWindow(lang);
+    window.Notifications.renderNotifications([approvedNotification(amount)]);
+    return window.document.querySelector("#notif-list").textContent;
+  };
+
+  it("shows the Polish number format before the code for a Polish reader", () => {
+    const text = render("pl", "16800.00 PLN");
+
+    expect(text).toContain("Twoja prowizja: 16\u00a0800 PLN");
+    expect(text).not.toContain("16800.00");
+  });
+
+  it("shows the English number format before the code for an English reader", () => {
+    expect(render("en", "16800.00 PLN")).toContain("Your commission: 16,800 PLN");
+  });
+
+  it("keeps a code other than PLN", () => {
+    expect(render("en", "14.00 EUR")).toContain("Your commission: 14 EUR");
+  });
+
+  it("renders a stored number without a code as before", () => {
+    const text = render("pl", "16800.00");
+
+    expect(text).toContain("Twoja prowizja: 16\u00a0800");
+    expect(text).not.toContain("{currency}");
+    expect(text).not.toMatch(/[A-Z]{3}/);
+  });
+
+  it.each(["16800.00 pln", "16800.00 PLN extra", "16800.00  PLN", "16800.00 PLNX"])(
+    "substitutes %j literally", (amount) => {
+      expect(render("pl", amount)).toContain(`Twoja prowizja: ${amount}`);
+    });
+});

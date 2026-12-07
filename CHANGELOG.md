@@ -57,7 +57,7 @@ migrations `0023_affiliate_coupons`, `0024_webhooks`, `0025_affiliate_campaigns`
   See `docs/WEBHOOKS.md`.
 - Affiliate discount codes: the administrator assigns a discount code from the shop or from Stripe
   to a partner and can revoke it. An order that carries the code goes to that partner, also without
-  a click on his link, and the code wins over another partner's link; both are recorded so the
+  a click on the partner's link, and the code wins over another partner's link; both are recorded so the
   administrator sees what happened. The generic webhook accepts an optional `coupon` field. For
   Stripe, the promotion code id of a Checkout session (webhook API `2025-01-27.acacia` or newer)
   or `metadata[pt_coupon]` selects the code. A subscription started with a code keeps its partner
@@ -65,6 +65,11 @@ migrations `0023_affiliate_coupons`, `0024_webhooks`, `0025_affiliate_campaigns`
   button, and every order says whether a link or a code brought it. Codes live in
   `affiliate_coupons` under row-level security, are part of the GDPR export and erasure, and
   assigning and revoking are audited. See `docs/AFFILIATE.md`.
+
+### Fixed
+
+- The bell notice a partner gets when an affiliate order is approved shows the commission with the
+  order's currency code, for example `14 PLN`, in the reader's own number format.
 
 ## [0.2.0] - 2026-12-01
 
@@ -153,7 +158,7 @@ First public release.
   `0017_staff_directory`); password hashes, second-factor data and other private fields of staff
   are out of reach of a partner context, even with raw SQL.
 - Affiliate tables (migration `0018_affiliate`) are under row-level security: a partner sees only
-  his own referral link, clicks and orders; the shop's signing secrets are readable by the instance
+  their own referral link, clicks and orders; the shop's signing secrets are readable by the instance
   and the administrator only, and are stored encrypted.
 - A partner who opens another partner's lead by its number now gets 404 (not found) instead of
   403, so the response does not reveal that the lead exists.

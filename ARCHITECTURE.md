@@ -61,8 +61,9 @@ context in `api/postgres.py`; with no context, protected tables return nothing (
 - Worker threads start empty: carry the context (`contextvars.copy_context`).
 - A new partner-owned table needs policies in a new migration and a case in
   `api/tests/integration/test_row_level_security.py`.
-- A partner reads only his own `users` row (migration 0017). Staff are visible to him through
-  `staff_directory` (id, name, e-mail, role) and, for notifications, `active_staff()` (id, role).
+- A partner reads only their own `users` row (migration 0017). Staff are visible to the partner
+  through `staff_directory` (id, name, e-mail, role) and, for notifications, `active_staff()`
+  (id, role).
   Code a partner can reach never joins `users` for staff; read-only by design, never grant writes
   on a view (it runs with its owner's rights).
 

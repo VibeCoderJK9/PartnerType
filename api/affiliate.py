@@ -2335,7 +2335,8 @@ def _approve(conn, ids, actor_id, automatic=False, confirm_flagged=False):
         )
         webhooks.on_conversion_approved(conn, conversion_id, automatic)
         results.append({"id": conversion_id, "result": "approved", "lead_id": lead_id,
-                        "commission": commission, "partner_id": row["partner_id"],
+                        "commission": commission, "currency": row["currency"],
+                        "partner_id": row["partner_id"],
                         "order_id": row["order_id"], "flags": reasons})
     return results
 
@@ -2347,15 +2348,16 @@ def _after_approval(results, user, actor_id):
     for item in results:
         if item["result"] != "approved":
             continue
+        shown = f"{item['commission']:.2f} {item['currency']}"
         for effect in (
             lambda: notif.create_notification(
                 item["partner_id"], "success",
                 t("Purchase approved: order {order}", order=item["order_id"]),
-                t("Your commission: {amount}", amount=f"{item['commission']:.2f}"),
+                t("Your commission: {amount}", amount=shown),
                 "affiliate.html",
                 title_key="ntf_affiliate_approved_title",
                 body_key="ntf_affiliate_approved_body",
-                params={"order": item["order_id"], "amount": f"{item['commission']:.2f}"}),
+                params={"order": item["order_id"], "amount": shown}),
             lambda: audit.log(user, "affiliate.approve", "lead", item["lead_id"],
                               f"{item['order_id']} | {item['commission']:.2f}"
                               + (f" | {','.join(item['flags'])}" if item.get("flags") else "")),

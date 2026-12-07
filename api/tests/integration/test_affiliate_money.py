@@ -5,6 +5,7 @@ of the same partner and value earns, because it is computed by the same code;
 payouts must then see it without knowing where it came from.
 """
 import contextvars
+import json
 import threading
 from datetime import datetime, timedelta, timezone
 
@@ -86,6 +87,36 @@ def test_an_approved_order_becomes_a_won_lead_of_its_partner(order, admin_user, 
     row = _conversion(conversion_id)
     assert (row["status"], row["lead_id"], row["decided_by"]) == (
         "approved", result["lead_id"], admin_user["id"])
+
+
+@pytest.mark.parametrize("currency", ["PLN", "EUR"])
+def test_the_partner_bell_names_the_commission_with_its_currency(
+        secret, partner_user, admin_user, mocker, currency):
+    if currency != "PLN":
+        with get_conn() as conn:
+            conn.execute("INSERT INTO settings (key, value) VALUES ('currency', ?) "
+                         "ON CONFLICT (key) DO UPDATE SET value = ?", (currency, currency))
+    response = post_webhook(secret, {**ORDER, "currency": currency,
+                                     "ref": link_for(partner_user)["code"]})
+    assert response.status_code == 200, response.get_json()
+    conversion_id = response.get_json()["conversion_id"]
+    mocker.stopall()
+
+    [result] = affiliate.approve(admin_user, [conversion_id])
+
+    assert result["result"] == "approved"
+    assert result["currency"] == currency
+    shown = f"{result['commission']:.2f} {currency}"
+    with get_conn() as conn:
+        [notice] = conn.execute(
+            "SELECT body, params FROM notifications WHERE user_id = ? AND body_key = ?",
+            (partner_user["id"], "ntf_affiliate_approved_body")).fetchall()
+        audit_row = conn.execute(
+            "SELECT detail FROM audit_log WHERE action = 'affiliate.approve' AND entity_id = ?",
+            (str(result["lead_id"]),)).fetchone()
+    assert json.loads(notice["params"]) == {"order": ORDER["order_id"], "amount": shown}
+    assert notice["body"].endswith(shown)
+    assert audit_row["detail"] == f"{ORDER['order_id']} | {result['commission']:.2f}"
 
 
 def test_commission_equals_a_normal_won_lead_of_the_same_partner_and_value(
