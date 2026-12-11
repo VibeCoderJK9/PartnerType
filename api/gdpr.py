@@ -9,6 +9,7 @@ accounting record, and a producer who deletes it stops being able to explain
 what he paid his partner. So money keeps its rows and the person loses their
 identity inside them.
 """
+import re
 from datetime import datetime
 
 from api import audit
@@ -23,6 +24,36 @@ LEAD_PERSONAL_COLUMNS = (
 )
 _ANONYMISED = N_("[erased on request]")
 
+# Shown in every export, in both languages, whoever reads it: the text says
+# what the export withholds, why, and where to turn. Neither text names a
+# review reason.
+NOTICE_EN = (
+    "Withheld from this export: the review signals that the fraud checks of "
+    "PartnerType attach to affiliate orders (the reasons an order waits for "
+    "review). Article 15(4) GDPR protects the rights and freedoms of others, "
+    "and showing which checks fired would weaken fraud detection for every "
+    "participant. You can address your request to the controller first: the "
+    "company that runs this PartnerType installation. You can also lodge a "
+    "complaint with the supervisory authority in your country (in Poland: the "
+    "President of the Personal Data Protection Office, Prezes UODO) and seek "
+    "a judicial remedy. On request, the controller shows the withheld signals "
+    "to that authority or court, which weighs the interests involved."
+)
+NOTICE_PL = (
+    "Wyłączone z tego eksportu: sygnały kontroli, które mechanizmy PartnerType "
+    "przeciwdziałające nadużyciom dopisują do zamówień afiliacyjnych (powody, "
+    "dla których zamówienie czeka na sprawdzenie). Art. 15 ust. 4 RODO chroni "
+    "prawa i wolności innych osób, a pokazanie, które kontrole zadziałały, "
+    "osłabiłoby wykrywanie nadużyć dla wszystkich uczestników programu. Z "
+    "wnioskiem możesz zwrócić się najpierw do administratora danych, czyli "
+    "firmy, która prowadzi tę instalację PartnerType. Możesz też wnieść skargę "
+    "do organu nadzorczego w swoim kraju (w Polsce: Prezes Urzędu Ochrony "
+    "Danych Osobowych, Prezes UODO) i skorzystać z prawa do skutecznego środka "
+    "ochrony prawnej przed sądem. Na żądanie tego organu albo sądu "
+    "administrator danych pokazuje mu wyłączone sygnały, aby mógł wyważyć "
+    "interesy stron."
+)
+
 
 def _blank_email_like(value):
     """Shop-supplied identifiers may hold a buyer's e-mail address, so the
@@ -30,6 +61,24 @@ def _blank_email_like(value):
     if isinstance(value, str) and "@" in value:
         return None
     return value
+
+
+def _without_reason_codes(entries):
+    """Remove the review reasons a staff approval wrote after the commission.
+
+    The approval entry reads "order id | commission" and, for an order that
+    waited for review, ends with " | code,code". The audit table is
+    append-only, so the codes are cut when the export is read. The pattern is
+    anchored at the end and built from the live code list; the detail text is
+    never split on " | ", because an order id may contain it.
+    """
+    from api.affiliate import FLAG_CODES
+    code = "|".join(re.escape(name) for name in FLAG_CODES)
+    trailing = re.compile(rf" \| (?:{code})(?:,(?:{code}))*\Z")
+    for entry in entries:
+        if entry["action"] == "affiliate.approve" and isinstance(entry["detail"], str):
+            entry["detail"] = trailing.sub("", entry["detail"])
+    return entries
 
 
 def anonymise_settled_leads(conn, lead_ids, client_name=None):
@@ -98,6 +147,7 @@ def export_person(email: str, actor=None):
         document = {
             "generated_at": datetime.utcnow().isoformat(),
             "subject": email,
+            "notice": {"pl": NOTICE_PL, "en": NOTICE_EN},
             "account": dict(account) if account else None,
             "leads": [dict(row) for row in leads],
             "lead_comments": [],
@@ -171,13 +221,17 @@ def export_person(email: str, actor=None):
             document["affiliate_orders"] = orders
         # Entries written by the account, and entries that name the address
         # (refused sign-ins, deletions, earlier data requests), whoever wrote
-        # them. strpos rather than LIKE: an address may contain "_".
-        document["audit_entries"] = [dict(r) for r in conn.execute(
+        # them. strpos rather than LIKE: an address may contain "_". The
+        # entries of the review signals describe an order, never the person,
+        # and stay with staff; an order id that holds the address would pull
+        # them in through the detail text.
+        document["audit_entries"] = _without_reason_codes([dict(r) for r in conn.execute(
             """SELECT id, action, entity, entity_id, detail, created_at
                  FROM audit_log
-                WHERE user_id = ? OR lower(entity_id) = ? OR strpos(lower(detail), ?) > 0
+                WHERE action <> 'affiliate.flag'
+                  AND (user_id = ? OR lower(entity_id) = ? OR strpos(lower(detail), ?) > 0)
                 ORDER BY id""",
-            (account["id"] if account else None, email, email)).fetchall()]
+            (account["id"] if account else None, email, email)).fetchall()])
         document["login_attempts"] = [dict(r) for r in conn.execute(
             "SELECT ip, succeeded, created_at FROM login_attempts WHERE email = ? ORDER BY id",
             (email,)).fetchall()]

@@ -1497,6 +1497,37 @@ def test_the_gdpr_export_of_a_partner_holds_no_reason(secret, partner_user, mock
     assert _reasons_in(document) == []
 
 
+def test_the_gdpr_export_leaves_out_the_reasons_an_e_mail_in_the_order_id_would_pull_in(
+        secret, partner_user, admin_user, mocker):
+    from api import gdpr
+    mocker.stopall()
+    order_id = f"{partner_user['email'].upper()}-7"
+    arrived = _report(secret, order_id, _fast_click(partner_user))
+    assert _flags_of(order_id) == ["fast_purchase"]
+    with get_conn() as conn:
+        [flag_row] = conn.execute(
+            "SELECT detail FROM audit_log WHERE action = 'affiliate.flag'").fetchall()
+    assert partner_user["email"].upper() in flag_row["detail"]
+    [approved] = affiliate.approve(admin_user, [arrived["conversion_id"]], confirm_flagged=True)
+    assert approved["result"] == "approved"
+    with get_conn() as conn:
+        [raw] = conn.execute(
+            "SELECT detail FROM audit_log WHERE action = 'affiliate.approve'").fetchall()
+    assert raw["detail"].endswith(" | fast_purchase")
+
+    document = gdpr.export_person(partner_user["email"])
+
+    assert "affiliate.flag" not in [entry["action"] for entry in document["audit_entries"]]
+    [approval] = [entry for entry in document["audit_entries"]
+                  if entry["action"] == "affiliate.approve"]
+    assert approval["detail"].endswith(f" | {approved['commission']:.2f}")
+    assert _reasons_in(document) == []
+    assert document["notice"]["pl"] and document["notice"]["en"]
+    [row] = document["affiliate_orders"]
+    assert row["id"] == arrived["conversion_id"]
+    assert row["order_id"] is None
+
+
 def test_outgoing_events_of_a_flagged_order_carry_no_reason(
         secret, partner_user, admin_user):
     from api.tests.integration.test_webhooks_events import EXPECTED_KEYS

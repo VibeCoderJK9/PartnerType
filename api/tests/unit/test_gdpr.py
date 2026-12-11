@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from api import gdpr
+from api import affiliate, gdpr
 from api.db import get_conn
 
 
@@ -56,6 +56,87 @@ class TestExport:
 
         assert document["account"] is None
         assert document["leads"] == []
+
+
+def _audit_row(action, detail, entity="lead", entity_id="7"):
+    conn = get_conn()
+    try:
+        conn.execute(
+            "INSERT INTO audit_log (user_id, user_name, user_role, action, entity, "
+            "entity_id, detail, ip, created_at) VALUES (NULL, 'System', '', ?, ?, ?, ?, "
+            "'1.2.3.4', '2026-01-01T00:00:00')", (action, entity, entity_id, detail))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _details(document, action):
+    return [e["detail"] for e in document["audit_entries"] if e["action"] == action]
+
+
+class TestWithheldReviewReasons:
+    def test_every_export_carries_the_notice_in_both_languages_after_the_subject(self):
+        document = gdpr.export_person("nieznany@example.test")
+
+        assert document["notice"] == {"pl": gdpr.NOTICE_PL, "en": gdpr.NOTICE_EN}
+        assert list(document)[:3] == ["generated_at", "subject", "notice"]
+
+    def test_the_english_text_names_what_is_withheld_why_and_where_to_turn(self):
+        for part in ("Article 15(4)", "controller", "supervisory authority", "UODO",
+                     "judicial remedy"):
+            assert part in gdpr.NOTICE_EN
+
+    def test_the_polish_text_names_what_is_withheld_why_and_where_to_turn(self):
+        for part in ("Art. 15 ust. 4 RODO", "administratora danych", "organu nadzorczego",
+                     "UODO", "przed sądem"):
+            assert part in gdpr.NOTICE_PL
+
+    def test_neither_text_carries_a_reason_code(self):
+        for code in affiliate.FLAG_CODES:
+            assert code not in gdpr.NOTICE_EN
+            assert code not in gdpr.NOTICE_PL
+
+    def test_a_flag_entry_naming_the_address_stays_with_staff(self, partner_user):
+        _audit_row("affiliate.flag", f"{partner_user['email'].upper()}-1 | fast_purchase",
+                   "affiliate_conversion", "3")
+        _audit_row("user.login_failed", f"{partner_user['email']} (partner)", "user", "")
+
+        document = gdpr.export_person(partner_user["email"])
+
+        assert [e["action"] for e in document["audit_entries"]] == ["user.login_failed"]
+
+    @pytest.mark.parametrize("code", affiliate.FLAG_CODES)
+    def test_an_approval_loses_a_single_trailing_reason(self, partner_user, code):
+        _audit_row("affiliate.approve", f"{partner_user['email']}-1 | 12.50 | {code}")
+
+        document = gdpr.export_person(partner_user["email"])
+
+        assert _details(document, "affiliate.approve") == [f"{partner_user['email']}-1 | 12.50"]
+
+    def test_an_approval_loses_all_four_reasons_together(self, partner_user):
+        _audit_row("affiliate.approve",
+                   f"{partner_user['email']}-1 | 12.50 | {','.join(affiliate.FLAG_CODES)}")
+
+        document = gdpr.export_person(partner_user["email"])
+
+        assert _details(document, "affiliate.approve") == [f"{partner_user['email']}-1 | 12.50"]
+
+    def test_an_order_id_with_a_bar_keeps_its_own_text(self, partner_user):
+        _audit_row("affiliate.approve", f"{partner_user['email']}|2 | 12.50 | refund_share")
+
+        document = gdpr.export_person(partner_user["email"])
+
+        assert _details(document, "affiliate.approve") == [f"{partner_user['email']}|2 | 12.50"]
+
+    def test_an_approval_without_reasons_and_other_actions_stay_as_written(self, partner_user):
+        plain = f"{partner_user['email']}-2 | 7.00"
+        _audit_row("affiliate.approve", plain)
+        _audit_row("lead.updated", f"{partner_user['email']} | fast_purchase")
+
+        document = gdpr.export_person(partner_user["email"])
+
+        assert _details(document, "affiliate.approve") == [plain]
+        assert _details(document, "lead.updated") == [f"{partner_user['email']} | fast_purchase"]
 
 
 class TestPreview:
