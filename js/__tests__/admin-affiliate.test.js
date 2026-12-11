@@ -597,11 +597,77 @@ describe("affiliate sales", () => {
       expect(badgesOf(orderCellOf(host, 2))).toEqual([pl.aff_attr_link]);
     });
 
-    it("leaves an order without attribution as plain text", async () => {
-      const host = await mount([order()]);
+    it("leaves an unattributed order as plain text", async () => {
+      const host = await mount([order({ status: "unattributed", partner_id: null,
+        partner_name: null })]);
       const cell = orderCellOf(host, 1);
       expect(cell.textContent).toBe("A-1001");
       expect(cell.children).toHaveLength(0);
+    });
+
+    it("names the main link of the partner", async () => {
+      const host = await mount([order({ attribution: "link", link_id: 3, link_name: null,
+        link_revoked: false })]);
+      expect(linesOf(orderCellOf(host, 1))).toEqual([pl.aff_default_link_name]);
+    });
+
+    it("marks a link switched off since the order", async () => {
+      const host = await mount([
+        order({ attribution: "link", link_id: 7, link_name: "Newsletter", link_revoked: true }),
+        order({ id: 2, order_id: "A-1002", attribution: "link", link_id: 3, link_name: null,
+          link_revoked: true }),
+      ]);
+      expect(linesOf(orderCellOf(host, 1))).toEqual([
+        App.t("aff_order_link_off", { name: "Newsletter" })]);
+      expect(linesOf(orderCellOf(host, 1))).toEqual(["Link: Newsletter (wyłączony)"]);
+      expect(linesOf(orderCellOf(host, 2))).toEqual([pl.aff_order_main_link_off]);
+    });
+
+    it("says an order was assigned by hand", async () => {
+      const host = await mount([order({ attribution: null, link_id: null, link_name: null,
+        link_revoked: false })]);
+      const cell = orderCellOf(host, 1);
+      expect(badgesOf(cell)).toEqual([]);
+      expect(linesOf(cell)).toEqual([pl.aff_order_by_hand]);
+    });
+
+    it("says a renewal of a hand-assigned subscription was assigned by hand", async () => {
+      const host = await mount([order({ is_renewal: true, attribution: null, link_id: 3,
+        link_name: null, link_revoked: false })]);
+      const cell = orderCellOf(host, 1);
+      expect(badgesOf(cell)).toEqual([pl.aff_renewal_badge]);
+      expect(linesOf(cell)).toEqual([pl.aff_order_by_hand]);
+    });
+
+    it("shows the partner's link next to the code that decided the order", async () => {
+      const host = await mount([order({ attribution: "code", coupon_code: "SUMMER10",
+        link_id: 7, link_name: "Newsletter", link_revoked: false })]);
+      const cell = orderCellOf(host, 1);
+      expect(badgesOf(cell)).toEqual([pl.aff_attr_code]);
+      expect(linesOf(cell)).toEqual([
+        App.t("aff_order_link", { name: "Newsletter" }),
+        App.t("aff_code_used", { code: "SUMMER10" }),
+      ]);
+    });
+
+    it("shows no link line for a code order or a link order without a link row", async () => {
+      const host = await mount([
+        order({ attribution: "code", coupon_code: "SUMMER10", link_id: null, link_name: null }),
+        order({ id: 2, order_id: "A-1002", attribution: "link", link_id: null, link_name: null }),
+      ]);
+      expect(linesOf(orderCellOf(host, 1))).toEqual([App.t("aff_code_used", { code: "SUMMER10" })]);
+      expect(linesOf(orderCellOf(host, 2))).toEqual([]);
+    });
+
+    it("keeps hostile and non-ASCII link names as text", async () => {
+      const host = await mount([
+        order({ attribution: "link", link_id: 7, link_name: "<img src=x onerror=alert(1)>" }),
+        order({ id: 2, order_id: "A-1002", attribution: "link", link_id: 8,
+          link_name: "Wiosna – promocja ✓" }),
+      ]);
+      expect(host.querySelector("img, script, b")).toBeNull();
+      expect(linesOf(orderCellOf(host, 1))).toEqual(["Link: <img src=x onerror=alert(1)>"]);
+      expect(linesOf(orderCellOf(host, 2))).toEqual(["Link: Wiosna – promocja ✓"]);
     });
 
     it("gives a renewal both its own badge and the attribution badge", async () => {

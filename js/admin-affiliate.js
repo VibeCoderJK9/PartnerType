@@ -251,11 +251,18 @@
 
   /**
    * Where the order came from, read from the server's link fields: the named
-   * link that brought it.
+   * link, the main link, either one switched off since, or a hand assignment.
+   * Attribution is read before the link because renewals of a hand-assigned
+   * subscription carry the subscription's link.
    */
   function sourceLine(item) {
-    if (item.partner_id == null || item.link_id == null || item.link_name == null) return null;
-    return App.t('aff_order_link', { name: item.link_name });
+    if (item.partner_id == null) return null;
+    if (item.attribution == null) return App.t('aff_order_by_hand');
+    if (item.link_id == null) return null;
+    if (item.link_name == null) {
+      return App.t(item.link_revoked ? 'aff_order_main_link_off' : 'aff_default_link_name');
+    }
+    return App.t(item.link_revoked ? 'aff_order_link_off' : 'aff_order_link', { name: item.link_name });
   }
 
   /**
