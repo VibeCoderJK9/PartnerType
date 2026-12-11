@@ -106,13 +106,20 @@ same role matrix. All of them carry `readOnlyHint: true`.
 | `list_partners` | `GET /partners` | the program's partners | ✓ | — | — |
 | `get_partners_count_by_tier` | — (MCP only) | number of partners per tier | ✓ | — | — |
 | `list_reminders` | `GET /reminders` | automatic reminders from blocks | ✓ | — | — |
-| `list_affiliate_orders` | — (MCP only) | shop orders from referral links (commission only with the "Commissions" group) | ✓ | — | ✓ (own only) |
+| `list_affiliate_orders` | — (MCP only) | shop orders from referral links with renewal, attribution and link (commission only with the "Commissions" group) | ✓ | — | ✓ (own only) |
 | `list_affiliate_links` | `GET /affiliate/links` | partners' named referral links with clicks, purchases and renewals per link (commission only with the "Commissions" group) | ✓ | — | ✓ (own only) |
 
 Affiliate link names and landing paths are returned inside `untrusted_data` alongside
-`security_note`, and each partner sees only their own links. `list_affiliate_orders` returns the
-same order fields for every role, and review reasons stay in **Affiliate › Sales from referrals**
-for administrators and managers.
+`security_note`, and each partner sees only their own links.
+
+`list_affiliate_orders` returns the same order row for every role: `id`, `order_id`, `status`,
+`amount`, `currency`, `occurred_at`, `is_renewal`, `attribution`, `link_id` and `link_name`.
+`commission` comes with the Commissions group, and `partner_name` with the Contact group for
+administrators and managers. A `link_id` with an empty `link_name` is the partner's main link. An
+empty `attribution` on an order that has a partner means an administrator assigned it by hand. A
+link that belongs to another partner reads as an empty `link_id` and `link_name`. Link names are
+text written by partners and arrive inside `untrusted_data` next to `security_note`. Review
+reasons stay in **Affiliate › Sales from referrals** for administrators and managers.
 
 Someone else's lead looks exactly like a lead that does not exist (404 / "not found"), and a tool
 the role may not use gives the same error as an unknown tool. The gateway never shows partner

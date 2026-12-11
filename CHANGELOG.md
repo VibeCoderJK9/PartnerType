@@ -68,6 +68,11 @@ migrations `0023_affiliate_coupons`, `0024_webhooks`, `0025_affiliate_campaigns`
   `affiliate_coupons` under row-level security, are part of the GDPR export and erasure, and
   assigning and revoking are audited. See `docs/AFFILIATE.md`.
 
+### Changed
+
+- The MCP tool `list_affiliate_orders` returns `is_renewal`, `attribution`, `link_id` and
+  `link_name` for every order, with the same keys for administrator, manager and partner tokens.
+
 ### Fixed
 
 - The bell notice a partner gets when an affiliate order is approved shows the commission with the
