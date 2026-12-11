@@ -24,6 +24,14 @@ LEAD_PERSONAL_COLUMNS = (
 _ANONYMISED = N_("[erased on request]")
 
 
+def _blank_email_like(value):
+    """Shop-supplied identifiers may hold a buyer's e-mail address, so the
+    export leaves such a value empty and keeps the numeric row id."""
+    if isinstance(value, str) and "@" in value:
+        return None
+    return value
+
+
 def anonymise_settled_leads(conn, lead_ids, client_name=None):
     """Strip the client out of leads that must keep their amounts.
 
@@ -138,15 +146,29 @@ def export_person(email: str, actor=None):
             document["affiliate_clicks"] = [dict(r) for r in conn.execute(
                 "SELECT click_id, link_id, created_at FROM affiliate_clicks "
                 "WHERE partner_id = ? ORDER BY id", (account["id"],)).fetchall()]
-            document["affiliate_subscriptions"] = [dict(r) for r in conn.execute(
-                """SELECT id, source, subscription_id, link_id, started_at, created_at
-                     FROM affiliate_subscriptions WHERE partner_id = ? ORDER BY id""",
+            from api.affiliate import owned_link_join
+            subscriptions = [dict(r) for r in conn.execute(
+                f"""SELECT s.id, s.source, s.subscription_id, al.id AS link_id,
+                           s.started_at, s.created_at, s.attribution, s.coupon_id
+                      FROM affiliate_subscriptions s {owned_link_join("s")}
+                     WHERE s.partner_id = ? ORDER BY s.id""",
                 (account["id"],)).fetchall()]
-            document["affiliate_orders"] = [dict(r) for r in conn.execute(
-                """SELECT id, order_id, status, amount, refunded_amount, currency,
-                          occurred_at, lead_id, is_renewal
-                     FROM affiliate_conversions WHERE partner_id = ? ORDER BY id""",
+            for row in subscriptions:
+                row["subscription_id"] = _blank_email_like(row["subscription_id"])
+            document["affiliate_subscriptions"] = subscriptions
+            orders = [dict(r) for r in conn.execute(
+                f"""SELECT c.id, c.order_id, c.status, c.amount, c.refunded_amount,
+                           c.currency, c.occurred_at, c.lead_id, c.is_renewal,
+                           c.attribution, c.coupon_id, c.coupon_ref,
+                           al.id AS link_id, al.name AS link_name,
+                           c.external_subscription_id
+                      FROM affiliate_conversions c {owned_link_join("c")}
+                     WHERE c.partner_id = ? ORDER BY c.id""",
                 (account["id"],)).fetchall()]
+            for row in orders:
+                for key in ("order_id", "coupon_ref", "external_subscription_id"):
+                    row[key] = _blank_email_like(row[key])
+            document["affiliate_orders"] = orders
         # Entries written by the account, and entries that name the address
         # (refused sign-ins, deletions, earlier data requests), whoever wrote
         # them. strpos rather than LIKE: an address may contain "_".

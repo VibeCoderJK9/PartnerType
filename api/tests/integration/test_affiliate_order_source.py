@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from api import affiliate
+from api import affiliate, gdpr
 from api.db import get_conn
 from api.tests.integration.affiliate_helpers import (
     ORDER, campaign_for, conversions, coupon_for, enable, link_for, login, post_webhook,
@@ -11,6 +11,16 @@ from api.tests.integration.affiliate_helpers import (
 )
 
 CONVERSIONS = "/api/affiliate/conversions"
+
+ORDER_EXPORT_KEYS = {
+    "id", "order_id", "status", "amount", "refunded_amount", "currency", "occurred_at",
+    "lead_id", "is_renewal", "attribution", "coupon_id", "coupon_ref", "link_id",
+    "link_name", "external_subscription_id",
+}
+SUBSCRIPTION_EXPORT_KEYS = {
+    "id", "source", "subscription_id", "link_id", "started_at", "created_at",
+    "attribution", "coupon_id",
+}
 
 
 @pytest.fixture
@@ -136,3 +146,107 @@ def test_the_list_keeps_the_newest_received_order_first(
     status, body = call_api("GET", CONVERSIONS, token=login(call_api, admin_user))
     assert status == 200, body
     assert [item["id"] for item in body["items"]] == ids[::-1]
+
+
+def _exported_order(document, order_id):
+    return next(row for row in document["affiliate_orders"] if row["id"] == order_id)
+
+
+def test_a_partners_export_shows_where_each_order_came_from(
+        secret, admin_user, partner_user, partner_user_bronze, call_api):
+    set_affiliate_settings(recurring_months="12")
+    main = link_for(partner_user)
+    newsletter = campaign_for(partner_user, "Newsletter")
+    coupon = coupon_for(partner_user)
+    bronze_campaign = campaign_for(partner_user_bronze, "Bronze Promo")
+
+    newsletter_id = _order(secret, "N-1", ref=newsletter["code"], subscription_id="sub-nl-1")
+    code_id = _order(secret, "C-1", coupon="SUMMER10")
+    email_id = _order(secret, "buyer@example.com", ref=newsletter["code"])
+    main_id = _order(secret, "S-1", ref=main["code"], subscription_id="sub@example.com")
+    hand_id = _order(secret, "H-1", ref="unknown-ref")
+    status, body = call_api("POST", f"{CONVERSIONS}/{hand_id}/assign",
+                            body={"partner_id": partner_user["id"]},
+                            token=login(call_api, admin_user))
+    assert status == 200, body
+    foreign_id = _order(secret, "F-1", ref=main["code"])
+    bronze_order_id = _order(secret, "B-1", ref=bronze_campaign["code"])
+    with get_conn() as conn:
+        conn.execute("UPDATE affiliate_conversions SET link_id = ? WHERE id = ?",
+                     (bronze_campaign["id"], foreign_id))
+        conn.execute("UPDATE affiliate_subscriptions SET link_id = ? WHERE subscription_id = ?",
+                     (bronze_campaign["id"], "sub-nl-1"))
+
+    document = gdpr.export_person(partner_user["email"], admin_user)
+
+    assert document["affiliate_orders"], "the partner has orders"
+    for row in document["affiliate_orders"]:
+        assert set(row) == ORDER_EXPORT_KEYS
+    assert document["affiliate_subscriptions"], "the partner has subscriptions"
+    for row in document["affiliate_subscriptions"]:
+        assert set(row) == SUBSCRIPTION_EXPORT_KEYS
+
+    via_link = _exported_order(document, newsletter_id)
+    assert via_link["attribution"] == "link"
+    assert via_link["link_id"] == newsletter["id"]
+    assert via_link["link_name"] == "Newsletter"
+    assert via_link["external_subscription_id"] == "sub-nl-1"
+    via_code = _exported_order(document, code_id)
+    assert via_code["attribution"] == "code"
+    assert via_code["coupon_id"] == coupon["id"]
+    assert via_code["coupon_ref"] == "SUMMER10"
+
+    assert _exported_order(document, email_id)["order_id"] is None
+    assert _exported_order(document, email_id)["id"] == email_id
+    via_main = _exported_order(document, main_id)
+    assert via_main["order_id"] == "S-1"
+    assert via_main["external_subscription_id"] is None
+    assert sorted(row["subscription_id"] or "" for row in document["affiliate_subscriptions"]) \
+        == ["", "sub-nl-1"]
+    assert "sub@example.com" not in json.dumps(document, default=str)
+
+    by_hand = _exported_order(document, hand_id)
+    for key in ("attribution", "link_id", "coupon_id", "coupon_ref"):
+        assert by_hand[key] is None
+
+    foreign = _exported_order(document, foreign_id)
+    assert foreign["link_id"] is None
+    assert foreign["link_name"] is None
+    for subscription in document["affiliate_subscriptions"]:
+        assert subscription["link_id"] != bronze_campaign["id"]
+        assert subscription["link_id"] in (None, main["id"], newsletter["id"])
+    for row in document["affiliate_orders"] + document["affiliate_subscriptions"]:
+        assert not [key for key in row if key.startswith("link_partner")]
+    text = json.dumps(document, default=str)
+    for other in (partner_user_bronze["name"], partner_user_bronze["email"], "Bronze Promo"):
+        assert other not in text
+
+    order_ids = [row["id"] for row in document["affiliate_orders"]]
+    assert order_ids == sorted(order_ids)
+    assert bronze_order_id not in order_ids
+    subscription_ids = [row["id"] for row in document["affiliate_subscriptions"]]
+    assert subscription_ids == sorted(subscription_ids)
+
+
+def test_the_export_of_another_partner_holds_only_his_own_orders(
+        secret, partner_user, partner_user_bronze):
+    bronze_campaign = campaign_for(partner_user_bronze, "Bronze Promo")
+    campaign = campaign_for(partner_user, "Newsletter")
+    own_id = _order(secret, "B-1", ref=bronze_campaign["code"])
+    _order(secret, "N-1", ref=campaign["code"])
+
+    document = gdpr.export_person(partner_user_bronze["email"])
+
+    assert [row["id"] for row in document["affiliate_orders"]] == [own_id]
+    only = document["affiliate_orders"][0]
+    assert only["link_name"] == "Bronze Promo"
+    text = json.dumps(document, default=str)
+    assert partner_user["name"] not in text
+    assert partner_user["email"] not in text
+    assert "Newsletter" not in text
+
+
+def test_a_partner_without_orders_gets_empty_order_and_subscription_lists(partner_user):
+    document = gdpr.export_person(partner_user["email"])
+    assert document["affiliate_orders"] == []
+    assert document["affiliate_subscriptions"] == []
