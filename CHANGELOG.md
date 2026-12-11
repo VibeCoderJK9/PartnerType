@@ -67,6 +67,9 @@ migrations `0023_affiliate_coupons`, `0024_webhooks`, `0025_affiliate_campaigns`
   button, and every order says whether a link or a code brought it. Codes live in
   `affiliate_coupons` under row-level security, are part of the GDPR export and erasure, and
   assigning and revoking are audited. See `docs/AFFILIATE.md`.
+- A partner's data export lists the source of each affiliate order and subscription (attribution,
+  discount code, named link, external subscription id) and carries a notice in Polish and English
+  about the withheld review signals and where to complain. See `docs/AFFILIATE.md`.
 
 ### Changed
 
@@ -77,6 +80,8 @@ migrations `0023_affiliate_coupons`, `0024_webhooks`, `0025_affiliate_campaigns`
 
 - The bell notice a partner gets when an affiliate order is approved shows the commission with the
   order's currency code, for example `14 PLN`, in the reader's own number format.
+- A partner's data export keeps review reasons with staff in audit entries as well, also when an
+  order id holds the partner's e-mail address, and leaves shop values that hold an `@` empty.
 
 ## [0.2.0] - 2026-12-01
 

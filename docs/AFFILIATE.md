@@ -434,8 +434,30 @@ gets a bell notice with a link to that filter, and the audit log records the ent
 with the order id and the codes. The AI assistant also gives the reasons to an administrator or
 manager who asks about orders. Partners see the order as waiting for approval, and every route keeps
 the reasons to staff: the panel and the AI assistant show them to administrators and managers only,
-and the MCP gateway, `/api/v1`, the GDPR export and outgoing webhook events carry the same order
-fields for every role, reasons left out.
+and the MCP gateway, `/api/v1` and outgoing webhook events carry the same order fields for every
+role, with the reasons kept to staff.
+
+**The data export.** A partner's data export lists each affiliate order with its source: the
+attribution (link or discount code), the discount code id and the code text the shop sent, the
+named link's id and name, and the external subscription id. Each subscription appears with its
+attribution and discount code id. Shop values that hold an `@` are exported empty, because a shop
+may put a buyer's e-mail address into an id, and an order or subscription whose link belongs to
+another partner shows no link. An empty attribution on an order with a partner means an
+administrator assigned it by hand. The review reasons stay with staff: `affiliate.flag` entries
+stay out of the export, and `affiliate.approve` entries keep the order id and the commission. The
+export carries a notice in Polish and English that names the withheld category, the reason
+(Article 15(4) GDPR protects the rights and freedoms of others, here the working of fraud
+detection), the option to address the request to the controller first, a complaint to the
+supervisory authority in the person's country (in Poland: Prezes UODO) and a judicial remedy. The
+company that deploys PartnerType is the controller of the data in its installation and answers
+data requests; PartnerType is the software it runs. CJEU C-203/22 (judgment of 27
+February 2025, point 2 of the ruling and paragraphs 73 to 76) holds that a controller who takes the
+view that information owed to the data subject contains data of third parties or trade secrets
+gives that information to the competent supervisory authority or court, which balances the interests
+involved. PartnerType follows that approach for the withheld review signals: when the supervisory
+authority or a court asks, the controller shows them the signals, which administrators read in
+**Sales from referrals**. A person
+decides every order that carries a review reason.
 
 **How approval works.** An order to review is approved on its own with its **Approve** button,
 after a confirmation that names the reasons. Bulk approval, and the daily automatic approval, leave
@@ -522,7 +544,8 @@ names and IP addresses are never read, and webhook bodies are kept nowhere. A su
 stores only the source, subscription id, partner/link/click reference and start time. A referral
 link stores its code, partner, name, page in the shop, who created it and when it was created or
 switched off; link names and pages in the shop are included in a partner's data export and erased
-when the partner is erased. A discount code stores its text, partner, optional Stripe promotion
+when the partner is erased. The export also lists the source of each of the partner's orders and
+subscriptions (see Orders to review). A discount code stores its text, partner, optional Stripe promotion
 code id, and who created and revoked it and when. A click stores a random click id, the link and
 the time: no IP address, browser or referrer. The browser's `User-Agent` header is read in memory
 for one decision (bot or visitor) and kept nowhere. Rate limits use a keyed hash of the visitor's

@@ -123,6 +123,18 @@ def test_orders_to_review_section_names_every_reason_and_setting():
     )
 
 
+def test_the_guide_explains_what_the_data_export_withholds_and_who_answers():
+    section = _guide_section("Orders to review")
+    paragraph = re.search(r"\*\*The data export\.\*\*(.*?)(?=\n\n\*\*|\Z)", section, flags=re.DOTALL)
+    assert paragraph is not None, "Missing the '**The data export.**' paragraph in '## Orders to review'"
+    missing = [
+        part for part in ("controller", "Article 15(4)", "supervisory authority", "UODO",
+                          "judicial remedy", "C-203/22", "Polish and English")
+        if part not in paragraph.group(1)
+    ]
+    assert not missing, f"Missing in the data export paragraph of docs/AFFILIATE.md: {missing}"
+
+
 def test_the_documented_hash_example_is_correct():
     section = _guide_section("Orders to review")
     match = re.search(r"SHA-256 of `([^`]+)` is `([0-9a-f]{64})`", section)
