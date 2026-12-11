@@ -3361,7 +3361,7 @@ def _route_me(user, groups, qs, body):
     return 200, my_summary(user)
 
 
-def _read_orders(user, status=None, limit=20, forecast=None):
+def _read_orders(user, status=None, limit=20, forecast=None, with_link=False):
     from api import leads
     role = (user or {}).get("role")
     if role not in ("admin", "manager", "partner"):
@@ -3378,9 +3378,11 @@ def _read_orders(user, status=None, limit=20, forecast=None):
     try:
         rows = conn.execute(
             f"""SELECT c.id, c.order_id, c.status, c.amount, c.refunded_amount, c.currency,
-                       c.occurred_at, c.is_renewal, c.attribution, l.commission
+                       c.occurred_at, c.is_renewal, c.attribution, l.commission,
+                       al.id AS link_id, al.name AS link_name
                   FROM affiliate_conversions c
                   LEFT JOIN leads l ON l.id = c.lead_id
+                  {owned_link_join("c")}
                   {where}
                  ORDER BY c.received_at DESC, c.id DESC LIMIT ?""",
             params + [limit]).fetchall()
@@ -3393,21 +3395,26 @@ def _read_orders(user, status=None, limit=20, forecast=None):
         net = money(row["amount"]) - money(row["refunded_amount"] or 0)
         commission = (forecast(user["id"], net)
                       if row["status"] == "pending" else row["commission"])
-        items.append({
+        item = {
             "id": row["id"], "order_id": row["order_id"], "status": row["status"],
             "amount": f"{money(row['amount']):.2f}", "currency": row["currency"],
             "occurred_at": _iso(row["occurred_at"]),
             "commission": None if commission is None else f"{money(commission):.2f}",
             "is_renewal": bool(row["is_renewal"]),
             "attribution": row["attribution"],
-        })
+        }
+        if with_link:
+            item["link_id"] = row["link_id"]
+            item["link_name"] = row["link_name"]
+        items.append(item)
     return items
 
 
 def read_orders(user, status=None, limit=20):
     """Orders the user may see, newest first, for the AI assistant and the
-    gateway. Reading only: no decision is ever made through here."""
-    return _read_orders(user, status=status, limit=limit)
+    gateway. Each order carries its link id and name. Reading only: no
+    decision is ever made through here."""
+    return _read_orders(user, status=status, limit=limit, with_link=True)
 
 
 def read_links(user, status=None, partner_id=None, limit=20):

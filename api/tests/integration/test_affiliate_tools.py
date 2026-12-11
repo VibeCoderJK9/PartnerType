@@ -76,9 +76,52 @@ def test_the_gateway_scopes_a_partner_and_hides_money_by_default(orders, partner
     assert "commission" not in item
 
 
-GATEWAY_ORDER_KEYS = {
-    "id", "order_id", "status", "amount", "currency", "occurred_at", "commission",
-    "partner_name"}
+ORDER_ROW_KEYS = {
+    "id", "order_id", "status", "amount", "currency", "occurred_at",
+    "is_renewal", "attribution", "link_id", "link_name"}
+GATEWAY_ORDER_KEYS = ORDER_ROW_KEYS | {"commission", "partner_name"}
+
+
+@pytest.fixture
+def sourced(orders, admin_user, partner_user):
+    """The gold partner's main-link order (T-0) plus one order through his
+    named link "Newsletter" (N-1)."""
+    from api.db import get_conn
+    with get_conn() as conn:
+        main = dict(conn.execute(
+            "SELECT id, code FROM affiliate_links WHERE partner_id = ? AND name IS NULL",
+            (partner_user["id"],)).fetchone())
+    secret = enable(admin_user)
+    newsletter = campaign_for(partner_user, "Newsletter", "/pricing")
+    conversion_id = post_webhook(
+        secret, {**ORDER, "order_id": "N-1", "ref": newsletter["code"]}).get_json()["conversion_id"]
+    return {"main": main, "newsletter": newsletter, "conversion_id": conversion_id,
+            "secret": secret}
+
+
+def test_the_gateway_gives_every_order_its_source(sourced, admin_user, partner_user):
+    gh.set_integration_settings(enabled=True, partners=True)
+
+    items = {item["order_id"]: item for item in _gateway(partner_user)["untrusted_data"]}
+    assert set(items) == {"T-0", "N-1"}
+    for item in items.values():
+        assert set(item) == ORDER_ROW_KEYS
+    assert items["N-1"]["link_name"] == "Newsletter"
+    assert items["N-1"]["link_id"] == sourced["newsletter"]["id"]
+    assert items["N-1"]["attribution"] == "link"
+    assert items["N-1"]["is_renewal"] is False
+    assert items["T-0"]["link_name"] is None
+    assert items["T-0"]["link_id"] == sourced["main"]["id"]
+
+    staff = {item["order_id"]: item for item in _gateway(admin_user)["untrusted_data"]}
+    assert set(staff["N-1"]) == ORDER_ROW_KEYS
+    assert staff["N-1"]["link_name"] == "Newsletter"
+
+
+def test_the_assistant_read_gives_a_partner_the_link_of_each_order(sourced, partner_user):
+    items = {item["order_id"]: item for item in affiliate.read_orders(partner_user)}
+    assert items["N-1"]["link_name"] == "Newsletter"
+    assert items["T-0"]["link_name"] is None and items["T-0"]["link_id"] == sourced["main"]["id"]
 
 
 @pytest.fixture

@@ -1432,6 +1432,7 @@ def test_a_failing_audit_write_never_fails_the_order(secret, partner_user, bell)
 PARTNER_ORDER_KEYS = {
     "id", "order_id", "status", "amount", "currency", "occurred_at", "commission",
     "is_renewal", "attribution"}
+PARTNER_READ_KEYS = PARTNER_ORDER_KEYS | {"link_id", "link_name"}
 
 
 def _reasons_in(value):
@@ -1474,7 +1475,7 @@ def test_read_orders_gives_a_partner_the_same_plain_items(flagged_and_clean, par
     assert {item["order_id"]: item["status"] for item in items} == {
         "SAFE-1": "approved", "SAFE-2": "pending"}
     for item in items:
-        assert set(item) == PARTNER_ORDER_KEYS
+        assert set(item) == PARTNER_READ_KEYS
     assert _reasons_in(items) == []
 
 
