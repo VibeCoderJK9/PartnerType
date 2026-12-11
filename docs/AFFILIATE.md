@@ -372,6 +372,14 @@ manually appear in the partner's overall totals and stay outside individual link
 assistant and the read-only gateway expose the same per-link numbers through `list_affiliate_links`
 and `GET /api/v1/affiliate/links` within the caller's role; see [docs/MCP.md](MCP.md).
 
+**Which link brought an order.** In **Sales from referrals** each order shows under its id the link
+that brought it: `Link: <name>` for a named link, **Main link** for the partner's main link, and the
+name followed by "(switched off)" once that link is switched off. An order an administrator
+assigned by hand, and the renewals of its subscription, show **Assigned by hand**. An order decided
+by a discount code also shows the partner's link when the visitor came through a link of the same
+partner. The line is derived when the list is shown, so an assignment writes nothing extra to the
+order.
+
 **QR codes.** Every active link offers downloadable **SVG** and **PNG** QR codes generated on the
 server with `segno`, encoding only the short `/r/<code>` address. Partners download QR codes for
 their own active links; administrators and managers download QR codes for any active link. Responses

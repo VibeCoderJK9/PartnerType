@@ -11,6 +11,8 @@ migrations `0023_affiliate_coupons`, `0024_webhooks`, `0025_affiliate_campaigns`
 
 ### Added
 
+- Sales from referrals shows under each order id the link that brought it: the named link, the
+  main link, a link switched off since, or "assigned by hand", in English and Polish.
 - Affiliate orders to review: an order can arrive with a review reason and wait for a person. Four
   reasons exist: the buyer's e-mail matches the partner's own e-mail (the shop sends the new
   `buyer_email_sha256` field, or PartnerType reads Stripe's e-mail fields; the e-mail is compared in
