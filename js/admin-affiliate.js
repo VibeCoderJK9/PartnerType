@@ -250,6 +250,15 @@
   }
 
   /**
+   * Where the order came from, read from the server's link fields: the named
+   * link that brought it.
+   */
+  function sourceLine(item) {
+    if (item.partner_id == null || item.link_id == null || item.link_name == null) return null;
+    return App.t('aff_order_link', { name: item.link_name });
+  }
+
+  /**
    * The order id with how the order came to the partner: a Link or Code badge,
    * the code that decided it, a presented code that did not count and, when a
    * code won, the partner whose link lost.
@@ -263,6 +272,8 @@
       badges.push(el('span', 'badge badge-neutral', App.t('aff_attr_code')));
     }
     const lines = [];
+    const source = sourceLine(item);
+    if (source) lines.push(source);
     const codeDecided = item.attribution === 'code' && Boolean(item.coupon_code);
     if (codeDecided) lines.push(App.t('aff_code_used', { code: item.coupon_code }));
     else if (item.coupon_ref) lines.push(App.t('aff_code_given', { code: item.coupon_ref }));

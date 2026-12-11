@@ -1284,6 +1284,15 @@ def _held_by_first_payment_cond(alias):
             " AND cardinality(h.flags) > 0))")
 
 
+def owned_link_join(alias):
+    """SQL join: the link row of an order or subscription, joined only when
+    that link belongs to the same partner, so no reader shows another
+    partner's link. `alias` is the outer table alias, always a literal from
+    code."""
+    return (f"LEFT JOIN affiliate_links al ON al.id = {alias}.link_id"
+            f" AND al.partner_id = {alias}.partner_id")
+
+
 def _first_payment_flags(conn, subscription_id):
     """The review reasons of the subscription's pending first payment, or an
     empty list when that payment is decided or has none."""
@@ -2944,10 +2953,13 @@ def list_conversions(user, filters):
                        c.lead_id, c.decided_at,
                        c.attribution, c.coupon_id, c.coupon_ref,
                        k.code AS coupon_code, lp.name AS link_partner_name,
+                       al.id AS link_id, al.name AS link_name,
+                       (al.revoked_at IS NOT NULL) AS link_revoked,
                        l.commission, l.commission_paid_at
                   FROM affiliate_conversions c
                   LEFT JOIN users u ON u.id = c.partner_id
                   LEFT JOIN affiliate_coupons k ON k.id = c.coupon_id
+                  {owned_link_join("c")}
                   LEFT JOIN users lp ON lp.id = c.link_partner_id
                   LEFT JOIN leads l ON l.id = c.lead_id
                   {clause}
@@ -2985,6 +2997,7 @@ def list_conversions(user, filters):
             "commission": None if commission is None else f"{money(commission):.2f}",
             "commission_paid": bool(row["commission_paid_at"]),
             "is_renewal": bool(row["is_renewal"]),
+            "link_revoked": bool(row["link_revoked"]),
             "flags": list(row["flags"] or []),
             "flags_inherited": list(row["flags_inherited"] or []),
             "initial_order_cancelled": bool(row["initial_order_cancelled"]),

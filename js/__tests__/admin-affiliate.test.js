@@ -544,6 +544,29 @@ describe("affiliate sales", () => {
       expect(linesOf(cell)).toEqual([]);
     });
 
+    it("names the link that brought the order", async () => {
+      const host = await mount([order({ attribution: "link", link_id: 7, link_name: "Newsletter",
+        link_revoked: false })]);
+      const cell = orderCellOf(host, 1);
+      expect(badgesOf(cell)).toEqual([pl.aff_attr_link]);
+      expect(linesOf(cell)).toEqual([App.t("aff_order_link", { name: "Newsletter" })]);
+      expect(linesOf(cell)).toEqual(["Link: Newsletter"]);
+    });
+
+    it("words the source lines as decided in both languages", () => {
+      const en = dictionary("en");
+      expect(en.aff_order_link).toBe("Link: {name}");
+      expect(en.aff_order_link_off).toBe("Link: {name} (switched off)");
+      expect(en.aff_order_main_link_off).toBe("Main link (switched off)");
+      expect(en.aff_order_by_hand).toBe("Assigned by hand");
+      expect(en.aff_default_link_name).toBe("Main link");
+      expect(pl.aff_order_link).toBe("Link: {name}");
+      expect(pl.aff_order_link_off).toBe("Link: {name} (wyłączony)");
+      expect(pl.aff_order_main_link_off).toBe("Link główny (wyłączony)");
+      expect(pl.aff_order_by_hand).toBe("Przypisane ręcznie");
+      expect(pl.aff_default_link_name).toBe("Link główny");
+    });
+
     it("marks a code order with a Code badge and names the code", async () => {
       const host = await mount([order({ attribution: "code", coupon_code: "SUMMER10",
         coupon_ref: "summer10" })]);
