@@ -167,6 +167,11 @@ describe("admin webhooks panel — list, create and secret once", () => {
     }
   });
 
+  it("names the review event with the same words as the order filter in the panel", () => {
+    expect(pl.wh_event_affiliate_conversion_flagged).toBe("Zamówienie afiliacyjne do sprawdzenia");
+    expect(pl.wh_event_affiliate_conversion_flagged.toLowerCase()).toContain(pl.aff_status_review.toLowerCase());
+  });
+
   it("falls back to all twelve events when the server sends no event list", async () => {
     document.body.innerHTML = '<div id="int-webhooks"></div>';
     ApiClient.get.mockReset().mockResolvedValue(listPayload([], { events: [] }));

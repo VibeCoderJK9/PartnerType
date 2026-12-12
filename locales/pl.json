@@ -2086,7 +2086,7 @@
     "wh_event_affiliate_conversion_reversed": "Cofnięto prowizję afiliacyjną",
     "wh_event_affiliate_conversion_rejected": "Odrzucono zamówienie afiliacyjne",
     "wh_event_affiliate_conversion_refunded": "Zarejestrowano zwrot zamówienia afiliacyjnego",
-    "wh_event_affiliate_conversion_flagged": "Zamówienie afiliacyjne czeka na sprawdzenie",
+    "wh_event_affiliate_conversion_flagged": "Zamówienie afiliacyjne do sprawdzenia",
     "wh_event_payout_paid": "Wypłacono prowizję",
     "wh_event_partner_activated": "Aktywowano partnera",
     "wh_save": "Zapisz",
