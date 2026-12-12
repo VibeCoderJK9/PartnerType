@@ -42,7 +42,7 @@ Event details:
 - **Partner activation (`partner.activated`):** Fires when an administrator or manager approves a pending partner or restores a suspended partner in Users, when a pending partner accepts an invitation, or when an administrator creates an active partner account directly.
 - **Rejected orders (`affiliate.conversion_rejected`):** `status` is `rejected` and `previous_status` is `pending` or `unattributed`. An administrator rejecting several orders at once sends one event for each order that changed.
 - **Refunds (`affiliate.conversion_refunded`):** `refunded_amount` is the total refunded so far, and it already includes the latest refund. `status` is the order status after the refund (`pending`, `unattributed`, `refunded` or `refund_after_approval`). `partner_id` is `null` for an order without a partner. A refund that adds nothing to the total sends no event.
-- **Orders to review (`affiliate.conversion_flagged`):** The payload has the same fields as `affiliate.conversion_created`. Administrators and managers read the reasons in **Affiliate › Sales from referrals**.
+- **Orders to review (`affiliate.conversion_flagged`):** The payload has the same fields as `affiliate.conversion_created`. Administrators and managers read the reasons in **Affiliate › Sales from referrals**. An order that arrives with a refund kept for it also sends `affiliate.conversion_refunded`; subscribe to both events to see the refunded total.
 
 ## Order lifecycle
 

@@ -158,6 +158,12 @@ def test_the_order_lifecycle_section_names_every_affiliate_order_event_and_the_o
     assert "refund share" not in lowered
 
 
+def test_the_events_section_points_receivers_of_flagged_orders_to_the_refunded_event():
+    section = _section("Events")
+    assert "also sends `affiliate.conversion_refunded`" in section
+    assert "subscribe to both events to see the refunded total" in section
+
+
 def test_the_database_accepts_exactly_the_events_the_server_offers():
     events = _constant(WEBHOOKS_CODE, "EVENTS")
     first = _constant(OLD_MIGRATION, "EVENT_TYPES")
