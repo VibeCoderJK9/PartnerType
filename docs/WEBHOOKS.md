@@ -46,7 +46,7 @@ Event details:
 
 ## Order lifecycle
 
-Each event is stored in the same database transaction as the change it reports, so a saved change sends its events once, in the order shown.
+Each event is stored in the same database transaction as the change it reports, so a saved change queues its events once, in the order shown.
 
 | What happens to the order | Status afterwards | Events, in this order |
 |---|---|---|
@@ -70,9 +70,9 @@ Each event is stored in the same database transaction as the change it reports, 
 
 ### Ordering and duplicates
 
-- PartnerType queues the events of one change in the order shown above. Retries can deliver an older event after a newer one.
-- For each `conversion_id`, act on the `status` of the latest event you processed and keep the highest `refunded_amount`. It is always the total refunded so far, so you can read it as it is.
-- The envelope `created` field has one-second resolution, so the events of one change share the same value. Order them by the sequence in this table.
+- PartnerType queues the events of one change in the order shown above and delivers them concurrently, so any two events of one change can arrive in a different order, on the first attempt as well as after a retry.
+- For each `conversion_id`, keep the highest `refunded_amount` you have seen and ignore an `affiliate.conversion_refunded` event that carries a lower one. `refunded_amount` is the total refunded so far, so you can read it as it is. Take `status` from the event with the highest `refunded_amount`, and keep the later step of the table when an earlier step arrives after it (for example `affiliate.conversion_created` after `affiliate.conversion_approved`).
+- The envelope `created` field has one-second resolution and every event takes its own timestamp, so the events of one change usually, but not always, carry the same value. Rank them by the sequence in the table above.
 - De-duplicate by `PartnerType-Event-Id`, as for every event.
 
 ## What a delivery looks like

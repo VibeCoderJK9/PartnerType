@@ -135,8 +135,24 @@ def test_the_order_lifecycle_section_names_every_affiliate_order_event_and_the_o
     for event in events:
         if event.startswith("affiliate.conversion_"):
             assert f"`{event}`" in section, event
-    for phrase in ("total refunded so far", "PartnerType-Event-Id", "one-second"):
+    for phrase in (
+        "total refunded so far",
+        "PartnerType-Event-Id",
+        "one-second",
+        "delivers them concurrently",
+        "any two events of one change can arrive in a different order",
+        "first attempt as well as after a retry",
+        "keep the highest `refunded_amount`",
+        "Take `status` from the event with the highest `refunded_amount`",
+        "usually, but not always",
+    ):
         assert phrase in section, phrase
+    for stale in (
+        "Retries can deliver an older event",
+        "act on the `status` of the latest event",
+        "share the same value",
+    ):
+        assert stale not in section, stale
     lowered = section.lower()
     assert "refund_share" not in lowered
     assert "refund share" not in lowered
