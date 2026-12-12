@@ -81,9 +81,11 @@ migrations `0023_affiliate_coupons`, `0024_webhooks`, `0025_affiliate_campaigns`
 - The bell notice a partner gets when an affiliate order is approved shows the commission with the
   order's currency code, for example `14 PLN`, in the reader's own number format.
 - A partner's data export keeps review reasons with staff in audit entries as well, also when an
-  order id holds the partner's e-mail address, and leaves shop values that hold an `@` empty. Its
-  affiliate audit entries cover the partner's own orders only, so an order id that holds the
-  partner's address keeps another partner's order, id and commission out of the export.
+  order id holds the partner's e-mail address, and leaves shop values that hold an `@` empty. The
+  export's affiliate audit entries cover the partner's own orders only, so an order id that holds
+  the partner's address keeps another partner's order, id and commission out of the export. In
+  notification texts and in the details of affiliate audit entries, every e-mail address other than
+  the partner's own reads `[e-mail]`.
 
 ## [0.2.0] - 2026-12-01
 

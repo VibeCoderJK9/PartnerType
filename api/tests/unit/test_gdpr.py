@@ -146,6 +146,38 @@ class TestWithheldReviewReasons:
         assert _details(document, "lead.updated") == [f"{partner_user['email']} | fast_purchase"]
 
 
+class TestOtherAddressesInText:
+    SUBJECT = "partner.gold@test.pl"
+
+    @pytest.mark.parametrize("text, shown", [
+        ("Purchase approved: order buyer@example.com", "Purchase approved: order [e-mail]"),
+        ("buyer@example.com-991 | 12.50", "[e-mail]-991 | 12.50"),
+        ("PARTNER.GOLD@TEST.PL-7 | 12.50", "PARTNER.GOLD@TEST.PL-7 | 12.50"),
+        ("xpartner.gold@test.pl", "[e-mail]"),
+        ("partner.gold@test.pl.example.org", "[e-mail]"),
+        ("Jan.Nowak+shop@firma.co.uk.", "[e-mail]."),
+        ("Order A-1001", "Order A-1001"),
+    ])
+    def test_every_address_other_than_the_subjects_reads_as_a_placeholder(self, text, shown):
+        assert gdpr._mask_other_emails(text, self.SUBJECT) == shown
+
+    def test_a_notification_keeps_the_subjects_address_and_hides_others(self, partner_user):
+        conn = get_conn()
+        try:
+            conn.execute(
+                "INSERT INTO notifications (user_id, type, title, body) VALUES (?, ?, ?, ?)",
+                (partner_user["id"], "info", "Order buyer@example.com-3",
+                 f"Sent to {partner_user['email']} and anna@example.org"))
+            conn.commit()
+        finally:
+            conn.close()
+
+        [notice] = gdpr.export_person(partner_user["email"])["notifications"]
+
+        assert notice["title"] == "Order [e-mail]-3"
+        assert notice["body"] == f"Sent to {partner_user['email']} and [e-mail]"
+
+
 class TestOtherPartnersOrders:
     def test_entries_of_another_partners_order_stay_out_when_its_id_holds_the_address(
             self, partner_user, partner_user_bronze):

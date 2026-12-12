@@ -442,7 +442,9 @@ attribution (link or discount code), the discount code id and the code text the 
 named link's id and name, and the external subscription id. Each subscription appears with its
 attribution and discount code id. Shop values that hold an `@` are exported empty, because a shop
 may put a buyer's e-mail address into an id, and an order or subscription whose link belongs to
-another partner shows no link. An empty attribution on an order with a partner means an
+another partner shows no link. Notification titles and texts and the details of affiliate audit
+entries repeat the order id, so every e-mail address in them other than the partner's own reads
+`[e-mail]`. An empty attribution on an order with a partner means an
 administrator assigned it by hand. The review reasons stay with staff: `affiliate.flag` entries
 stay out of the export, and `affiliate.approve` entries keep the order id and the commission. The
 entries `affiliate.assign`, `affiliate.approve` and `affiliate.reverse` come in for the partner's

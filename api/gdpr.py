@@ -63,6 +63,27 @@ def _blank_email_like(value):
     return value
 
 
+# An e-mail address inside free text. The domain ends in a label of letters
+# that no further letter, digit or ".label" continues, so in an order id such
+# as "anna@example.com-17" the address is "anna@example.com".
+_EMAIL_IN_TEXT = re.compile(
+    r"(?<![\w.%+\-])[\w.%+\-]+@"
+    r"(?:[^\W_](?:[\w\-]*[^\W_])?\.)+[^\W\d_]{2,}"
+    r"(?!\w|\.\w)")
+_EMAIL_PLACEHOLDER = "[e-mail]"
+
+
+def _mask_other_emails(text, subject):
+    """Replace every e-mail address in the text, except the subject's own,
+    with a placeholder: notifications and order entries repeat the shop's
+    order id, which may hold a buyer's address."""
+    if not isinstance(text, str) or "@" not in text:
+        return text
+    return _EMAIL_IN_TEXT.sub(
+        lambda found: found.group(0) if found.group(0).lower() == subject
+        else _EMAIL_PLACEHOLDER, text)
+
+
 def _without_reason_codes(entries):
     """Remove the review reasons a staff approval wrote after the commission.
 
@@ -183,9 +204,13 @@ def export_person(email: str, actor=None):
                 """SELECT f.label, v.value FROM registration_field_values v
                    JOIN registration_fields f ON f.id = v.field_id
                    WHERE v.user_id = ?""", (account["id"],)).fetchall()]
-            document["notifications"] = [dict(r) for r in conn.execute(
+            notifications = [dict(r) for r in conn.execute(
                 "SELECT id, title, body, created_at FROM notifications WHERE user_id = ?",
                 (account["id"],)).fetchall()]
+            for row in notifications:
+                row["title"] = _mask_other_emails(row["title"], email)
+                row["body"] = _mask_other_emails(row["body"], email)
+            document["notifications"] = notifications
             document["affiliate_links"] = [dict(r) for r in conn.execute(
                 "SELECT id, code, name, landing_path, created_at, revoked_at FROM affiliate_links "
                 "WHERE partner_id = ? ORDER BY id", (account["id"],)).fetchall()]
@@ -246,6 +271,9 @@ def export_person(email: str, actor=None):
                                           AND c.partner_id = ?)))
                 ORDER BY a.id""",
             (partner_id, email, email, partner_id, partner_id)).fetchall()])
+        for entry in document["audit_entries"]:
+            if entry["action"].startswith("affiliate."):
+                entry["detail"] = _mask_other_emails(entry["detail"], email)
         document["login_attempts"] = [dict(r) for r in conn.execute(
             "SELECT ip, succeeded, created_at FROM login_attempts WHERE email = ? ORDER BY id",
             (email,)).fetchall()]

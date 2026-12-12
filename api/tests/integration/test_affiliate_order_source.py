@@ -280,6 +280,30 @@ def test_a_purchase_through_another_partner_stays_out_of_the_buyers_export(
                                                              "affiliate.approve"]
 
 
+def test_a_buyers_address_in_an_approved_order_id_leaves_the_export_as_a_placeholder(
+        secret, admin_user, partner_user, call_api, mocker):
+    mocker.stopall()
+    campaign = campaign_for(partner_user, "Newsletter")
+    conversion_id = _order(secret, "buyer@example.com-17", ref=campaign["code"])
+    [approved] = affiliate.approve(admin_user, [conversion_id])
+    assert approved["result"] == "approved"
+    with get_conn() as conn:
+        [stored] = conn.execute(
+            "SELECT title FROM notifications WHERE user_id = ?",
+            (partner_user["id"],)).fetchall()
+    assert "buyer@example.com-17" in stored["title"]
+
+    document = gdpr.export_person(partner_user["email"])
+
+    [notice] = document["notifications"]
+    assert "[e-mail]-17" in notice["title"]
+    [approval] = [entry for entry in document["audit_entries"]
+                  if entry["action"] == "affiliate.approve"]
+    assert approval["detail"] == f"[e-mail]-17 | {approved['commission']:.2f}"
+    assert _exported_order(document, conversion_id)["order_id"] is None
+    assert "buyer@example.com" not in json.dumps(document, default=str)
+
+
 def test_a_partner_without_orders_gets_empty_order_and_subscription_lists(partner_user):
     document = gdpr.export_person(partner_user["email"])
     assert document["affiliate_orders"] == []
