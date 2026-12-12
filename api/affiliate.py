@@ -2485,7 +2485,10 @@ def auto_approve():
 
 
 def reject(user, ids):
-    """The administrator rejects pending or unattributed orders."""
+    """The administrator rejects pending or unattributed orders.
+
+    Each order actually rejected is announced to subscribed webhook addresses
+    in the same transaction."""
     _require_decider(user)
     ids = _parse_ids(ids)
     # Pooled connections autocommit, so the row lock only holds inside an
@@ -2502,12 +2505,14 @@ def reject(user, ids):
                 results.append({"id": conversion_id, "result": "skipped",
                                 "status": row["status"] if row else None})
                 continue
-            conn.execute(
+            changed = conn.execute(
                 """UPDATE affiliate_conversions
                       SET status = 'rejected', decided_at = now(), decided_by = ?
                     WHERE id = ? AND status IN ('pending', 'unattributed')""",
                 (user["id"], conversion_id),
-            )
+            ).rowcount
+            if changed == 1:
+                webhooks.on_conversion_rejected(conn, conversion_id, row["status"])
             results.append({"id": conversion_id, "result": "rejected"})
         conn.commit()
     except Exception:

@@ -72,6 +72,10 @@ EXPECTED_KEYS = {
         "conversion_id", "partner_id", "lead_id", "amount", "currency",
         "commission", "order_id",
     },
+    "affiliate.conversion_rejected": {
+        "conversion_id", "status", "previous_status", "partner_id",
+        "amount", "currency", "order_id",
+    },
     "payout.paid": {
         "payout_id", "partner_id", "period_type", "period_key",
         "amount", "currency", "lead_count",
@@ -1410,7 +1414,7 @@ def test_partner_activated_on_active_partner_creation_only():
     assert _assert_event(stored[0]) == {"partner_id": active_partner["id"]}
 
 
-def _exercise_all_nine_events(
+def _exercise_every_event(
     call_api,
     admin_user,
     *,
@@ -1523,20 +1527,33 @@ def _exercise_all_nine_events(
     )
     assert status == 200, reverse_body
 
+    rejected_resp = post_webhook(secret, {**ORDER, "order_id": "reject.buyer@example.test"})
+    assert rejected_resp.status_code == 200, rejected_resp.get_json()
+    rejected_id = rejected_resp.get_json()["conversion_id"]
+    status, reject_body = call_api(
+        "POST",
+        "/api/affiliate/conversions/reject",
+        token=admin_token,
+        body={"ids": [rejected_id]},
+    )
+    assert status == 200, reject_body
+    assert reject_body["results"] == [{"id": rejected_id, "result": "rejected"}]
+
     return {
         "partner_id": partner["id"],
         "lead_won_id": lead_won["id"],
         "lead_lost_id": lead_lost["id"],
         "conversion_id": conv_id,
+        "rejected_id": rejected_id,
         "payout_id": payout_body["payout"]["id"],
     }
 
 
-def test_privacy_sweep_keeps_all_personal_data_out_of_all_nine_events(
+def test_privacy_sweep_keeps_all_personal_data_out_of_every_event(
     call_api, admin_user,
 ):
     endpoint_for(events=webhooks.EVENTS, enabled=True)
-    _exercise_all_nine_events(
+    _exercise_every_event(
         call_api, admin_user, partner_email="partner.nazwiskowy@test.pl",
     )
 
@@ -1561,6 +1578,7 @@ def test_privacy_sweep_keeps_all_personal_data_out_of_all_nine_events(
         "Nazwiskowy",
         "partner.nazwiskowy@test.pl",
         "buyer@example.test",
+        "reject.buyer@example.test",
     )
     for secret_value in forbidden:
         assert secret_value not in combined
@@ -1601,7 +1619,7 @@ def test_never_breaks_any_write_when_network_functions_raise(
         patch("socket.getaddrinfo", side_effect=_guard_global_dns),
         patch("socket.create_connection", conn_mock),
     ):
-        ids = _exercise_all_nine_events(
+        ids = _exercise_every_event(
             call_api,
             admin_user,
             partner_email="partner.netfail@test.pl",
@@ -1623,6 +1641,9 @@ def test_never_breaks_any_write_when_network_functions_raise(
             "SELECT status FROM affiliate_conversions WHERE id = ?", (ids["conversion_id"],),
         ).fetchone()["status"] == "reversed"
         assert conn.execute(
+            "SELECT status FROM affiliate_conversions WHERE id = ?", (ids["rejected_id"],),
+        ).fetchone()["status"] == "rejected"
+        assert conn.execute(
             "SELECT id FROM commission_payouts WHERE id = ?", (ids["payout_id"],),
         ).fetchone() is not None
 
@@ -1635,7 +1656,7 @@ def test_never_breaks_any_write_when_outbox_fails(call_api, admin_user):
     with patch(
         "api.webhooks.uuid.uuid4", side_effect=RuntimeError("outbox failure"),
     ) as uuid_mock:
-        ids = _exercise_all_nine_events(
+        ids = _exercise_every_event(
             call_api,
             admin_user,
             partner_email="partner.outboxfail@test.pl",
@@ -1655,6 +1676,9 @@ def test_never_breaks_any_write_when_outbox_fails(call_api, admin_user):
         assert conn.execute(
             "SELECT status FROM affiliate_conversions WHERE id = ?", (ids["conversion_id"],),
         ).fetchone()["status"] == "reversed"
+        assert conn.execute(
+            "SELECT status FROM affiliate_conversions WHERE id = ?", (ids["rejected_id"],),
+        ).fetchone()["status"] == "rejected"
         assert conn.execute(
             "SELECT id FROM commission_payouts WHERE id = ?", (ids["payout_id"],),
         ).fetchone() is not None
