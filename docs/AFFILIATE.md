@@ -444,8 +444,9 @@ referrals**, where the **To review** filter lists the pending orders with reason
 gets a bell notice with a link to that filter, and the audit log records the entry `affiliate.flag`
 with the order id and the codes. When an administrator assigns an order by hand, that administrator
 reads the reasons in a message at once and the bell goes to the other administrators, so with a
-single administrator the message, the **To review** filter and the audit entry record the order. The AI assistant also gives the reasons to an administrator or
-manager who asks about orders. Partners see the order as waiting for approval, and every route keeps
+single administrator the message, the **To review** filter and the audit entry record the order.
+The AI assistant also gives the reasons to an administrator or manager who asks about orders.
+Partners see the order as waiting for approval, and every route keeps
 the reasons to staff: the panel and the AI assistant show them to administrators and managers only,
 and the MCP gateway, `/api/v1` and outgoing webhook events carry the same order fields for every
 role, with the reasons kept to staff.
@@ -570,9 +571,9 @@ the time: no IP address, browser or referrer. The browser's `User-Agent` header 
 for one decision (bot or visitor) and kept nowhere. Rate limits use a keyed hash of the visitor's
 address (for IPv6, of its /64 network, which one host usually holds whole) that is discarded within
 two days. Clicks are deleted after 400 days.
-Orders and subscriptions keep the click id as plain text without a foreign key to the click: a renewal takes the
-click id of its subscription for up to 60 months, so it is recorded, and the shop gets its success answer, after
-the click itself was deleted.
+Orders and subscriptions keep the click id as plain text without a foreign key to the click: a
+renewal takes the click id of its subscription for up to 60 months, so it is recorded, and the shop
+gets its success answer, after the click itself was deleted.
 A refund that arrives before its order keeps only the order id (or Stripe payment) and the amounts.
 
 ## Limits and safety

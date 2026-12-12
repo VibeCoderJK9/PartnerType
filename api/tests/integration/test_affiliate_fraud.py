@@ -892,6 +892,7 @@ def test_an_order_assigned_to_a_partner_without_refunds_waits_for_approval_as_be
     assert _results(affiliate.approve(admin_user, [conversion_id])) == [
         (conversion_id, "approved")]
 
+
 def test_the_order_being_assigned_is_not_counted_in_its_partners_refund_share(
         secret, admin_user, partner_user, call_api):
     _partner_with_refunds(secret, partner_user, "OB", count=4, refunded=2)
