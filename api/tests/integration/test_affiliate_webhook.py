@@ -12,9 +12,10 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from api import affiliate
-from api.db import get_conn
+from api.db import get_conn, run_maintenance
 from api.tests.integration.affiliate_helpers import (
-    ORDER, conversions, coupon_for, enable, link_for, post_webhook, set_affiliate_settings,
+    ORDER, click_for, conversions, coupon_for, enable, link_for, post_webhook,
+    set_affiliate_settings,
 )
 
 
@@ -621,6 +622,70 @@ def _subscriptions():
     with get_conn() as conn:
         return [dict(r) for r in conn.execute(
             "SELECT * FROM affiliate_subscriptions ORDER BY id").fetchall()]
+
+
+def test_a_renewal_is_recorded_after_the_click_of_its_subscription_is_swept(
+        secret, admin_user, partner_user):
+    set_affiliate_settings(recurring_months="12")
+    link = link_for(partner_user)
+    click = click_for(link, partner_user, age_seconds=3600)
+
+    first = post_webhook(secret, {
+        **ORDER, "order_id": "SWEPT-1", "subscription_id": "sub_swept", "ref": click})
+    assert first.status_code == 200
+    assert first.get_json()["status"] == "pending"
+    first_id = first.get_json()["conversion_id"]
+    [sub] = _subscriptions()
+    assert sub["click_id"] == click
+
+    with get_conn() as conn:
+        conn.execute("UPDATE affiliate_clicks SET created_at = now() - interval '401 days'")
+    assert run_maintenance()["old_affiliate_clicks"] == 1
+    with get_conn() as conn:
+        left = conn.execute(
+            "SELECT count(*) AS n FROM affiliate_clicks WHERE click_id = ?", (click,)
+        ).fetchone()["n"]
+    assert left == 0
+
+    renewal = post_webhook(secret, {
+        **ORDER, "order_id": "SWEPT-2", "subscription_id": "sub_swept"})
+    assert renewal.status_code == 200
+    renewal_id = renewal.get_json()["conversion_id"]
+    assert isinstance(renewal_id, int)
+    assert renewal.get_json() == {"status": "pending", "conversion_id": renewal_id}
+
+    row = next(r for r in conversions() if r["order_id"] == "SWEPT-2")
+    assert row["id"] == renewal_id
+    assert row["is_renewal"] is True
+    assert row["partner_id"] == partner_user["id"]
+    assert row["link_id"] == link["id"]
+    assert row["click_id"] == click
+    assert row["subscription_id"] == sub["id"]
+    assert row["flags"] == []
+
+    results = affiliate.approve(admin_user, [first_id, renewal_id])
+    assert [item["result"] for item in results] == ["approved", "approved"]
+
+
+def test_orders_and_subscriptions_keep_the_click_id_without_a_foreign_key():
+    """Clicks are deleted after 400 days while renewals keep their click id, so the column carries no foreign key."""
+    with get_conn() as conn:
+        pointing_at_clicks = conn.execute(
+            "SELECT conname FROM pg_constraint "
+            "WHERE contype = 'f' AND confrelid = 'affiliate_clicks'::regclass").fetchall()
+        definitions = [row["def"] for row in conn.execute(
+            "SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint "
+            "WHERE contype = 'f' AND conrelid IN "
+            "('affiliate_conversions'::regclass, 'affiliate_subscriptions'::regclass)"
+        ).fetchall()]
+        columns = [(row["table_name"], row["data_type"]) for row in conn.execute(
+            "SELECT table_name, data_type FROM information_schema.columns "
+            "WHERE column_name = 'click_id' AND table_schema = current_schema() "
+            "AND table_name IN ('affiliate_conversions', 'affiliate_subscriptions') "
+            "ORDER BY table_name").fetchall()]
+    assert pointing_at_clicks == []
+    assert [d for d in definitions if "click_id" in d] == []
+    assert columns == [("affiliate_conversions", "text"), ("affiliate_subscriptions", "text")]
 
 
 def _iso_utc(moment):
