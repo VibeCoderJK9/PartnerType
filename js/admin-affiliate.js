@@ -19,6 +19,8 @@
     'refund_after_approval', 'reversed'];
   // A client-side filter value next to the statuses: it asks for review=1.
   const REVIEW = 'review';
+  // The reason an order waits for review stays on screen long enough to be read.
+  const REVIEW_TOAST_MS = 8000;
   // The reason codes the server sends, with the text each one is drawn with.
   const FLAG_LABELS = {
     self_referral: 'aff_flag_self_referral',
@@ -212,7 +214,8 @@
       showToast('success', App.t('aff_assigned_toast'), '');
       return;
     }
-    showToast('warning', App.t('aff_assigned_review', { reasons: labels.join(', ') }), '');
+    showToast('warning', App.t('aff_assigned_review', { reasons: labels.join(', ') }), '',
+      REVIEW_TOAST_MS);
   }
 
   function assign(id, partnerId) {

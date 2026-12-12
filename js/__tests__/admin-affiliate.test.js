@@ -167,7 +167,7 @@ describe("affiliate sales", () => {
     ApiClient.get.mockClear();
     await assignWithAnswer({ id: 1, status: "pending", partner_id: 6, flags: ["refund_share"] });
     expect(showToast).toHaveBeenCalledWith("warning",
-      App.t("aff_assigned_review", { reasons: pl.aff_flag_refund_share }), "");
+      App.t("aff_assigned_review", { reasons: pl.aff_flag_refund_share }), "", 8000);
     expect(showToast).not.toHaveBeenCalledWith("success", pl.aff_assigned_toast, "");
     // The list is read again after the assignment, as after every decision.
     expect(ApiClient.get.mock.calls.filter(([url]) => url.startsWith("/api/affiliate/conversions"))
@@ -178,7 +178,7 @@ describe("affiliate sales", () => {
     await assignWithAnswer({ id: 1, status: "pending", partner_id: 6,
       flags: ["refund_share", "<img src=x onerror=alert(1)>", "refund_share"] });
     expect(showToast).toHaveBeenCalledWith("warning", App.t("aff_assigned_review",
-      { reasons: [pl.aff_flag_refund_share, pl.aff_flag_other].join(", ") }), "");
+      { reasons: [pl.aff_flag_refund_share, pl.aff_flag_other].join(", ") }), "", 8000);
   });
 
   it("keeps the success message when the assigned order has no reason", async () => {
