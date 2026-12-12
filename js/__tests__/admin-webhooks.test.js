@@ -37,6 +37,9 @@ const ALL_EVENTS = [
   "affiliate.conversion_created",
   "affiliate.conversion_approved",
   "affiliate.conversion_reversed",
+  "affiliate.conversion_rejected",
+  "affiliate.conversion_refunded",
+  "affiliate.conversion_flagged",
   "payout.paid",
   "partner.activated",
 ];
@@ -148,6 +151,32 @@ describe("admin webhooks panel — list, create and secret once", () => {
     expect(row2.textContent).toContain(pl.wh_off);
     expect(row2.textContent).toContain("ptwh_2222222");
     expect(row2.textContent).toContain(pl.wh_waiting);
+  });
+
+  it("lists the three affiliate order lifecycle events with their Polish labels in the add form", async () => {
+    const host = await mount([]);
+    openAddForm(host);
+
+    for (const suffix of ["rejected", "refunded", "flagged"]) {
+      const box = host.querySelector(`#wh-event-affiliate-conversion_${suffix}`);
+      expect(box).not.toBeNull();
+      expect(box.value).toBe(`affiliate.conversion_${suffix}`);
+      const label = box.closest("label");
+      expect(label.textContent).toBe(pl[`wh_event_affiliate_conversion_${suffix}`]);
+      expect(label.textContent).not.toContain("affiliate.");
+    }
+  });
+
+  it("falls back to all twelve events when the server sends no event list", async () => {
+    document.body.innerHTML = '<div id="int-webhooks"></div>';
+    ApiClient.get.mockReset().mockResolvedValue(listPayload([], { events: [] }));
+    await AdminWebhooks.load();
+    const host = document.getElementById("int-webhooks");
+    openAddForm(host);
+
+    const values = [...host.querySelectorAll('input[name="wh-events"]')].map((box) => box.value);
+    expect(values).toEqual(ALL_EVENTS);
+    expect(values).toHaveLength(12);
   });
 
   it("shows empty copy when no webhook address exists yet", async () => {

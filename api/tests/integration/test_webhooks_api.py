@@ -11,6 +11,7 @@ from api import affiliate, audit, webhook_http, webhooks
 from api.db import get_conn
 from api.leads import create_lead
 from api.tests.integration.affiliate_helpers import login
+from api.tests.integration.test_webhooks_events import ACCEPTED_EVENTS
 from api.tests.integration.webhook_helpers import (
     deliveries,
     fake_resolver,
@@ -380,6 +381,7 @@ def test_list_endpoints_newest_first_without_secrets_and_with_pending_count(
     assert status == 200, body
     assert set(body) == {"endpoints", "events", "max_endpoints"}
     assert body["events"] == list(webhooks.EVENTS)
+    assert body["events"] == list(ACCEPTED_EVENTS)
     assert body["max_endpoints"] == 10
     assert [ep["id"] for ep in body["endpoints"]] == [
         second["endpoint"]["id"],
@@ -394,6 +396,50 @@ def test_list_endpoints_newest_first_without_secrets_and_with_pending_count(
     dumped = json.dumps(body)
     assert first["secret"] not in dumped
     assert second["secret"] not in dumped
+
+
+def test_an_address_can_listen_to_all_twelve_events_and_others_keep_theirs(
+    admin_token, call_api
+):
+    everything = _create_endpoint(
+        call_api,
+        admin_token,
+        url="https://everything.example.test/in",
+        events=list(webhooks.EVENTS),
+    )
+    assert everything["endpoint"]["events"] == list(ACCEPTED_EVENTS)
+    assert len(everything["endpoint"]["events"]) == 12
+
+    widened = _create_endpoint(
+        call_api,
+        admin_token,
+        url="https://widened.example.test/in",
+        events=["lead.created"],
+    )
+    widened_id = widened["endpoint"]["id"]
+    status, updated = call_api(
+        "PATCH",
+        f"{WEBHOOKS}/{widened_id}",
+        token=admin_token,
+        body={"events": list(webhooks.EVENTS)},
+    )
+    assert status == 200, updated
+    assert updated["endpoint"]["events"] == list(ACCEPTED_EVENTS)
+    assert list(_endpoint_row(widened_id)["events"]) == list(ACCEPTED_EVENTS)
+
+    narrow = _create_endpoint(
+        call_api,
+        admin_token,
+        url="https://narrow.example.test/in",
+        events=["payout.paid"],
+    )
+
+    status, listing = call_api("GET", WEBHOOKS, token=admin_token)
+    assert status == 200, listing
+    by_id = {ep["id"]: ep["events"] for ep in listing["endpoints"]}
+    assert by_id[narrow["endpoint"]["id"]] == ["payout.paid"]
+    assert by_id[everything["endpoint"]["id"]] == list(ACCEPTED_EVENTS)
+    assert by_id[widened_id] == list(ACCEPTED_EVENTS)
 
 
 def test_update_endpoint_fields_and_validation(admin_token, call_api):

@@ -24,6 +24,9 @@
     'affiliate.conversion_created',
     'affiliate.conversion_approved',
     'affiliate.conversion_reversed',
+    'affiliate.conversion_rejected',
+    'affiliate.conversion_refunded',
+    'affiliate.conversion_flagged',
     'payout.paid',
     'partner.activated',
   ];
