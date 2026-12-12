@@ -46,6 +46,17 @@ EVENTS = (
     "payout.paid",
     "partner.activated",
 )
+CONVERSION_CREATED_KEYS = (
+    "conversion_id",
+    "status",
+    "partner_id",
+    "amount",
+    "currency",
+    "is_renewal",
+    "source",
+    "attribution",
+    "order_id",
+)
 CONVERSION_REJECTED_KEYS = (
     "conversion_id",
     "status",
@@ -66,17 +77,7 @@ CONVERSION_REFUNDED_KEYS = (
     "is_renewal",
     "order_id",
 )
-CONVERSION_FLAGGED_KEYS = (
-    "conversion_id",
-    "status",
-    "partner_id",
-    "amount",
-    "currency",
-    "is_renewal",
-    "source",
-    "attribution",
-    "order_id",
-)
+CONVERSION_FLAGGED_KEYS = CONVERSION_CREATED_KEYS
 TEST_EVENT = "webhook.test"
 API_VERSION = 1
 SECRET_PREFIX = "ptwh_"
@@ -309,19 +310,20 @@ def on_conversion_created(conn, conversion_id):
         ).fetchone()
         if row is None:
             return []
+        values = {
+            "conversion_id": row["id"],
+            "status": row["status"],
+            "partner_id": row["partner_id"],
+            "amount": _money(row["amount"]),
+            "currency": row["currency"],
+            "is_renewal": bool(row["is_renewal"]),
+            "source": row["source"],
+            "attribution": row["attribution"],
+            "order_id": _safe_order_id(row["order_id"]),
+        }
         return [(
             "affiliate.conversion_created",
-            {
-                "conversion_id": row["id"],
-                "status": row["status"],
-                "partner_id": row["partner_id"],
-                "amount": _money(row["amount"]),
-                "currency": row["currency"],
-                "is_renewal": bool(row["is_renewal"]),
-                "source": row["source"],
-                "attribution": row["attribution"],
-                "order_id": _safe_order_id(row["order_id"]),
-            },
+            {key: values[key] for key in CONVERSION_CREATED_KEYS},
         )]
 
     emit(conn, ("affiliate.conversion_created",), _build)

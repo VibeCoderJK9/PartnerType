@@ -89,6 +89,8 @@ def _constant(path, name):
     for node in tree.body:
         if isinstance(node, ast.Assign):
             if any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
+                if isinstance(node.value, ast.Name):
+                    return _constant(path, node.value.id)
                 return ast.literal_eval(node.value)
     raise AssertionError(f"Missing module-level {name} in {path.name}")
 
