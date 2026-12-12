@@ -21,6 +21,8 @@
   const REVIEW = 'review';
   // The reason an order waits for review stays on screen long enough to be read.
   const REVIEW_TOAST_MS = 8000;
+  // Each reason is a full clause, so several of them are told apart by a semicolon.
+  const REASON_SEPARATOR = '; ';
   // The reason codes the server sends, with the text each one is drawn with.
   const FLAG_LABELS = {
     self_referral: 'aff_flag_self_referral',
@@ -195,7 +197,7 @@
    * administrator has read its own reasons in the question.
    */
   function approveFlagged(item) {
-    const reasons = reasonLabels(ownFlags(item)).join(', ');
+    const reasons = reasonLabels(ownFlags(item)).join(REASON_SEPARATOR);
     if (!window.confirm(App.t('aff_flag_confirm', { order: item.order_id, reasons }))) {
       return undefined;
     }
@@ -220,8 +222,8 @@
       showToast('success', App.t('aff_assigned_toast'), '');
       return;
     }
-    showToast('warning', App.t('aff_assigned_review', { reasons: labels.join(', ') }), '',
-      REVIEW_TOAST_MS);
+    const reasons = labels.join(REASON_SEPARATOR);
+    showToast('warning', App.t('aff_assigned_review', { reasons }), '', REVIEW_TOAST_MS);
   }
 
   function assign(id, partnerId) {

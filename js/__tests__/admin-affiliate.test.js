@@ -178,7 +178,7 @@ describe("affiliate sales", () => {
     await assignWithAnswer({ id: 1, status: "pending", partner_id: 6,
       flags: ["refund_share", "<img src=x onerror=alert(1)>", "refund_share"] });
     expect(showToast).toHaveBeenCalledWith("warning", App.t("aff_assigned_review",
-      { reasons: [pl.aff_flag_refund_share, pl.aff_flag_other].join(", ") }), "", 8000);
+      { reasons: [pl.aff_flag_refund_share, pl.aff_flag_other].join("; ") }), "", 8000);
   });
 
   it("does not report a saved assignment as failed when its message cannot be shown", async () => {
@@ -868,7 +868,7 @@ describe("orders to review", () => {
     await flush();
     expect(window.confirm).toHaveBeenCalledWith(App.t("aff_flag_confirm", {
       order: "A-1001",
-      reasons: `${pl.aff_flag_self_referral}, ${pl.aff_flag_fast_purchase}`,
+      reasons: `${pl.aff_flag_self_referral}; ${pl.aff_flag_fast_purchase}`,
     }));
   });
 
