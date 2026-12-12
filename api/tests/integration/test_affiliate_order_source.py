@@ -246,6 +246,40 @@ def test_the_export_of_another_partner_holds_only_his_own_orders(
     assert "Newsletter" not in text
 
 
+def test_a_purchase_through_another_partner_stays_out_of_the_buyers_export(
+        secret, admin_user, partner_user, partner_user_bronze, call_api, mocker):
+    mocker.stopall()
+    order_id = f"{partner_user['email']}-991"
+    conversion_id = _order(secret, order_id, ref="unknown-ref")
+    status, body = call_api("POST", f"{CONVERSIONS}/{conversion_id}/assign",
+                            body={"partner_id": partner_user_bronze["id"]},
+                            token=login(call_api, admin_user))
+    assert status == 200, body
+    [approved] = affiliate.approve(admin_user, [conversion_id])
+    assert approved["result"] == "approved"
+    with get_conn() as conn:
+        written = [row["action"] for row in conn.execute(
+            "SELECT action FROM audit_log WHERE strpos(detail, ?) > 0 ORDER BY id",
+            (order_id,)).fetchall()]
+    assert written == ["affiliate.assign", "affiliate.approve"]
+
+    document = gdpr.export_person(partner_user["email"])
+
+    assert document["affiliate_orders"] == []
+    assert not [entry for entry in document["audit_entries"]
+                if entry["action"].startswith("affiliate.")]
+    text = json.dumps(document, default=str)
+    assert order_id not in text
+    assert f"→ {partner_user_bronze['id']}" not in text
+    assert f"{approved['commission']:.2f}" not in text
+    assert partner_user_bronze["name"] not in text
+
+    own = gdpr.export_person(partner_user_bronze["email"])
+    assert [entry["action"] for entry in own["audit_entries"]
+            if entry["action"].startswith("affiliate.")] == ["affiliate.assign",
+                                                             "affiliate.approve"]
+
+
 def test_a_partner_without_orders_gets_empty_order_and_subscription_lists(partner_user):
     document = gdpr.export_person(partner_user["email"])
     assert document["affiliate_orders"] == []

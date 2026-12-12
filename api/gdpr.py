@@ -223,15 +223,29 @@ def export_person(email: str, actor=None):
         # (refused sign-ins, deletions, earlier data requests), whoever wrote
         # them. strpos rather than LIKE: an address may contain "_". The
         # entries of the review signals describe an order, never the person,
-        # and stay with staff; an order id that holds the address would pull
-        # them in through the detail text.
+        # and stay with staff. Affiliate entries describe an order, whoever it
+        # belongs to, and a shop may put an address into the order id, so they
+        # are never matched on their text: only the entries of the person's
+        # own orders come in, joined on who owns the order.
+        partner_id = account["id"] if account else None
         document["audit_entries"] = _without_reason_codes([dict(r) for r in conn.execute(
-            """SELECT id, action, entity, entity_id, detail, created_at
-                 FROM audit_log
-                WHERE action <> 'affiliate.flag'
-                  AND (user_id = ? OR lower(entity_id) = ? OR strpos(lower(detail), ?) > 0)
-                ORDER BY id""",
-            (account["id"] if account else None, email, email)).fetchall()])
+            """SELECT a.id, a.action, a.entity, a.entity_id, a.detail, a.created_at
+                 FROM audit_log a
+                WHERE a.action <> 'affiliate.flag'
+                  AND (a.user_id = ?
+                       OR (a.action NOT LIKE 'affiliate.%'
+                           AND (lower(a.entity_id) = ? OR strpos(lower(a.detail), ?) > 0))
+                       OR (a.action IN ('affiliate.approve', 'affiliate.reverse')
+                           AND a.entity = 'lead'
+                           AND EXISTS (SELECT 1 FROM leads l
+                                        WHERE l.id = a.entity_id AND l.partner_id = ?))
+                       OR (a.action = 'affiliate.assign'
+                           AND a.entity = 'affiliate_conversion'
+                           AND EXISTS (SELECT 1 FROM affiliate_conversions c
+                                        WHERE CAST(c.id AS TEXT) = a.entity_id
+                                          AND c.partner_id = ?)))
+                ORDER BY a.id""",
+            (partner_id, email, email, partner_id, partner_id)).fetchall()])
         document["login_attempts"] = [dict(r) for r in conn.execute(
             "SELECT ip, succeeded, created_at FROM login_attempts WHERE email = ? ORDER BY id",
             (email,)).fetchall()]

@@ -445,7 +445,9 @@ may put a buyer's e-mail address into an id, and an order or subscription whose 
 another partner shows no link. An empty attribution on an order with a partner means an
 administrator assigned it by hand. The review reasons stay with staff: `affiliate.flag` entries
 stay out of the export, and `affiliate.approve` entries keep the order id and the commission. The
-export carries a notice in Polish and English that names the withheld category, the reason
+entries `affiliate.assign`, `affiliate.approve` and `affiliate.reverse` come in for the partner's
+own orders only, matched on who owns the order, so an order id that holds the partner's address
+leaves another partner's order, partner id and commission out of the export. The export carries a notice in Polish and English that names the withheld category, the reason
 (Article 15(4) GDPR protects the rights and freedoms of others, here the working of fraud
 detection), the option to address the request to the controller first, a complaint to the
 supervisory authority in the person's country (in Poland: Prezes UODO) and a judicial remedy. The

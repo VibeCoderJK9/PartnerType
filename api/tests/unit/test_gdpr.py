@@ -74,6 +74,13 @@ def _details(document, action):
     return [e["detail"] for e in document["audit_entries"] if e["action"] == action]
 
 
+def _approval(partner, detail, lead_id="LD-7"):
+    """An approval entry on a lead the partner owns, as approving writes it."""
+    _lead(lead_id, "klient@example.test", commission=12.5, status="won",
+          partner_id=partner["id"])
+    _audit_row("affiliate.approve", detail, "lead", lead_id)
+
+
 class TestWithheldReviewReasons:
     def test_every_export_carries_the_notice_in_both_languages_after_the_subject(self):
         document = gdpr.export_person("nieznany@example.test")
@@ -107,22 +114,22 @@ class TestWithheldReviewReasons:
 
     @pytest.mark.parametrize("code", affiliate.FLAG_CODES)
     def test_an_approval_loses_a_single_trailing_reason(self, partner_user, code):
-        _audit_row("affiliate.approve", f"{partner_user['email']}-1 | 12.50 | {code}")
+        _approval(partner_user, f"{partner_user['email']}-1 | 12.50 | {code}")
 
         document = gdpr.export_person(partner_user["email"])
 
         assert _details(document, "affiliate.approve") == [f"{partner_user['email']}-1 | 12.50"]
 
     def test_an_approval_loses_all_four_reasons_together(self, partner_user):
-        _audit_row("affiliate.approve",
-                   f"{partner_user['email']}-1 | 12.50 | {','.join(affiliate.FLAG_CODES)}")
+        _approval(partner_user,
+                  f"{partner_user['email']}-1 | 12.50 | {','.join(affiliate.FLAG_CODES)}")
 
         document = gdpr.export_person(partner_user["email"])
 
         assert _details(document, "affiliate.approve") == [f"{partner_user['email']}-1 | 12.50"]
 
     def test_an_order_id_with_a_bar_keeps_its_own_text(self, partner_user):
-        _audit_row("affiliate.approve", f"{partner_user['email']}|2 | 12.50 | refund_share")
+        _approval(partner_user, f"{partner_user['email']}|2 | 12.50 | refund_share")
 
         document = gdpr.export_person(partner_user["email"])
 
@@ -130,13 +137,36 @@ class TestWithheldReviewReasons:
 
     def test_an_approval_without_reasons_and_other_actions_stay_as_written(self, partner_user):
         plain = f"{partner_user['email']}-2 | 7.00"
-        _audit_row("affiliate.approve", plain)
+        _approval(partner_user, plain)
         _audit_row("lead.updated", f"{partner_user['email']} | fast_purchase")
 
         document = gdpr.export_person(partner_user["email"])
 
         assert _details(document, "affiliate.approve") == [plain]
         assert _details(document, "lead.updated") == [f"{partner_user['email']} | fast_purchase"]
+
+
+class TestOtherPartnersOrders:
+    def test_entries_of_another_partners_order_stay_out_when_its_id_holds_the_address(
+            self, partner_user, partner_user_bronze):
+        _approval(partner_user_bronze, f"{partner_user['email']}-991 | 33.00", "LD-9")
+        _audit_row("affiliate.reverse", f"{partner_user['email']}-991 | 33.00", "lead", "LD-9")
+        _audit_row("affiliate.assign", f"{partner_user['email']}-991 → {partner_user_bronze['id']}",
+                   "affiliate_conversion", "991")
+
+        document = gdpr.export_person(partner_user["email"])
+
+        assert document["audit_entries"] == []
+        assert "33.00" not in json.dumps(document, default=str)
+
+    def test_the_partners_own_order_entries_come_in_without_the_address(self, partner_user):
+        _approval(partner_user, "ORDER-5 | 9.00")
+        _audit_row("affiliate.reverse", "ORDER-5 | 9.00", "lead", "LD-7")
+
+        document = gdpr.export_person(partner_user["email"])
+
+        assert [e["action"] for e in document["audit_entries"]] == [
+            "affiliate.approve", "affiliate.reverse"]
 
 
 class TestPreview:
