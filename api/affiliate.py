@@ -1556,6 +1556,8 @@ def record_order(event, body_sha256, source="webhook", payment_ref=None, other_r
              external_sub, attribution, coupon_id, coupon_ref, link_partner_id, flags),
         ).fetchone()
         webhooks.on_conversion_created(conn, row["id"])
+        if refunded is not None and refunded > 0:
+            webhooks.on_conversion_refunded(conn, row["id"])
         conn.commit()
         if flags:
             _announce_flags(row["id"], event["order_id"], flags)
@@ -1612,7 +1614,7 @@ def record_refund(event):
             status = "refunded"
         elif status == "approved":
             status = "refund_after_approval"
-        if status in ("rejected", "refunded") and row["status"] == status:
+        if status in ("rejected", "refunded", "reversed") and row["status"] == status:
             conn.rollback()
             return 200, _conversion_result(row)
         conn.execute(

@@ -16,6 +16,7 @@ from api.tests.integration.webhook_helpers import (
 
 REJECT = "/api/affiliate/conversions/reject"
 REJECTED = "affiliate.conversion_rejected"
+CREATED = "affiliate.conversion_created"
 REFUNDED = "affiliate.conversion_refunded"
 
 
@@ -317,3 +318,195 @@ def test_every_growth_of_a_refund_after_approval_reaches_an_address_subscribed_t
     send_fn, _calls = recording_sender()
     assert webhooks.tick(send=send_fn)["delivered"] == 2
     _no_lost_event(caplog)
+
+
+def test_a_refund_before_approval_sends_the_status_and_the_total_refunded(
+    partner_user, secret,
+):
+    link = link_for(partner_user)
+    conv_id = _order(secret, "RB-1", link["code"])
+    endpoint_for(events=(REFUNDED,))
+
+    assert _refund(secret, "RB-1", "300.00")["status"] == "pending"
+    assert _sent(REFUNDED) == [
+        _refunded(conv_id, "pending", "300.00", "RB-1", partner_id=partner_user["id"]),
+    ]
+
+    assert _refund(secret, "RB-1")["status"] == "refunded"
+    assert _sent(REFUNDED) == [
+        _refunded(conv_id, "pending", "300.00", "RB-1", partner_id=partner_user["id"]),
+        _refunded(conv_id, "refunded", "1000.00", "RB-1", partner_id=partner_user["id"]),
+    ]
+
+    assert _refund(secret, "RB-1")["status"] == "refunded"
+    assert len(_sent(REFUNDED)) == 2
+
+
+def test_a_refund_on_an_unattributed_order_is_sent_with_a_null_partner(secret):
+    conv_id = _order(secret, "RU-1")
+    assert _row(conv_id)["status"] == "unattributed"
+    endpoint_for(events=(REFUNDED,))
+
+    assert _refund(secret, "RU-1", "250.00")["status"] == "unattributed"
+
+    assert _sent(REFUNDED) == [
+        _refunded(conv_id, "unattributed", "250.00", "RU-1", partner_id=None),
+    ]
+
+
+def test_a_repeated_zero_or_smaller_refund_sends_nothing(partner_user, secret):
+    conv_id = _order(secret, "RZ-1", link_for(partner_user)["code"])
+    endpoint_for(events=(REFUNDED,))
+
+    _refund(secret, "RZ-1", "500.00")
+    assert len(_sent(REFUNDED)) == 1
+
+    for amount in ("500.00", "0.00", "200.00"):
+        _refund(secret, "RZ-1", amount)
+    assert len(_sent(REFUNDED)) == 1
+    assert _row(conv_id)["refunded_amount"] == 500
+
+
+def test_a_refund_on_a_rejected_order_changes_nothing_and_sends_nothing(
+    admin_user, partner_user, secret,
+):
+    link = link_for(partner_user)
+    rejected = _order(secret, "RR-1", link["code"])
+    affiliate.reject(admin_user, [rejected])
+    other = _order(secret, "RR-2", link["code"])
+    endpoint_for(events=(REFUNDED,))
+
+    _refund(secret, "RR-1")
+    row = _row(rejected)
+    assert row["status"] == "rejected"
+    assert row["refunded_amount"] is None
+    assert row["refunded_at"] is None
+
+    _refund(secret, "RR-2", "500.00")
+    assert [event["conversion_id"] for event in _sent(REFUNDED)] == [other]
+    assert len(outbox()) == 1
+
+
+def test_a_refund_on_a_reversed_order_changes_nothing_and_sends_nothing(
+    admin_user, partner_user, secret,
+):
+    conv_id = _order(secret, "RV-1", link_for(partner_user)["code"])
+    affiliate.approve(admin_user, [conv_id])
+    endpoint_for(events=(REFUNDED,))
+
+    _refund(secret, "RV-1")
+    assert [event["refunded_amount"] for event in _sent(REFUNDED)] == ["1000.00"]
+    assert affiliate.reverse(admin_user, conv_id)["status"] == "reversed"
+    before = _row(conv_id)
+
+    assert _refund(secret, "RV-1")["status"] == "reversed"
+
+    after = _row(conv_id)
+    assert after["status"] == "reversed"
+    assert after["refunded_amount"] == 1000
+    assert after["refunded_at"] == before["refunded_at"]
+    assert len(_sent(REFUNDED)) == 1
+
+
+def test_a_refund_on_a_reversed_row_with_a_partial_total_changes_nothing_and_sends_nothing(
+    partner_user, secret,
+):
+    link = link_for(partner_user)
+    reversed_id = _order(secret, "RV-2", link["code"])
+    other = _order(secret, "RV-3", link["code"])
+    endpoint_for(events=(REFUNDED,))
+    # A state reverse() never produces; it stands for a row written by hand.
+    with get_conn() as conn:
+        conn.execute(
+            """UPDATE affiliate_conversions
+                  SET status = 'reversed', refunded_amount = 300, refunded_at = now()
+                WHERE id = ?""",
+            (reversed_id,),
+        )
+    before = _row(reversed_id)
+
+    _refund(secret, "RV-2", "500.00")
+
+    after = _row(reversed_id)
+    assert after["status"] == "reversed"
+    assert after["refunded_amount"] == 300
+    assert after["refunded_at"] == before["refunded_at"]
+
+    _refund(secret, "RV-3", "500.00")
+    assert [event["conversion_id"] for event in _sent(REFUNDED)] == [other]
+    assert len(outbox()) == 1
+
+
+def test_a_refund_kept_before_its_order_is_sent_when_the_order_arrives(
+    partner_user, secret,
+):
+    code = link_for(partner_user)["code"]
+    endpoint_for(events=(CREATED, REFUNDED))
+
+    assert _refund(secret, "HELD-F")["status"] == "refund_before_order"
+    assert outbox() == []
+    full = post_webhook(secret, {**ORDER, "order_id": "HELD-F", "ref": code}).get_json()
+    assert full["status"] == "refunded"
+
+    assert _refund(secret, "HELD-P", "300.00")["status"] == "refund_before_order"
+    partial = post_webhook(secret, {**ORDER, "order_id": "HELD-P", "ref": code}).get_json()
+    assert partial["status"] == "pending"
+
+    assert _types() == [CREATED, REFUNDED, CREATED, REFUNDED]
+    assert _sent(REFUNDED) == [
+        _refunded(full["conversion_id"], "refunded", "1000.00", "HELD-F",
+                  partner_id=partner_user["id"]),
+        _refunded(partial["conversion_id"], "pending", "300.00", "HELD-P",
+                  partner_id=partner_user["id"]),
+    ]
+
+
+def test_a_refund_that_rolls_back_leaves_no_event(partner_user, secret):
+    conv_id = _order(secret, "RX-1", link_for(partner_user)["code"])
+    endpoint_for(events=(REFUNDED,))
+
+    with patch.object(
+        webhooks, "on_conversion_refunded",
+        side_effect=_stop_after("on_conversion_refunded"),
+    ):
+        response = post_webhook(secret, {"event": "order.refunded", "order_id": "RX-1"})
+    assert response.status_code == 500
+
+    row = _row(conv_id)
+    assert row["status"] == "pending"
+    assert row["refunded_amount"] is None
+    assert outbox() == []
+
+    assert _refund(secret, "RX-1")["status"] == "refunded"
+    assert _types() == [REFUNDED]
+
+
+def test_an_arrival_that_rolls_back_keeps_the_held_refund_and_sends_nothing(
+    partner_user, secret,
+):
+    code = link_for(partner_user)["code"]
+    endpoint_for(events=(CREATED, REFUNDED))
+    _refund(secret, "HELD-X", "300.00")
+    order = {**ORDER, "order_id": "HELD-X", "ref": code}
+
+    with patch.object(
+        webhooks, "on_conversion_refunded",
+        side_effect=_stop_after("on_conversion_refunded"),
+    ):
+        response = post_webhook(secret, order)
+    assert response.status_code == 500
+
+    with get_conn() as conn:
+        assert conn.execute(
+            "SELECT count(*) AS n FROM affiliate_conversions WHERE order_id = 'HELD-X'",
+        ).fetchone()["n"] == 0
+        assert conn.execute(
+            "SELECT count(*) AS n FROM affiliate_early_refunds WHERE ref = 'HELD-X'",
+        ).fetchone()["n"] == 1
+    assert outbox() == []
+
+    response = post_webhook(secret, order)
+    assert response.status_code == 200
+    assert response.get_json()["status"] == "pending"
+    assert _types() == [CREATED, REFUNDED]
+    assert _sent(REFUNDED)[0]["refunded_amount"] == "300.00"
