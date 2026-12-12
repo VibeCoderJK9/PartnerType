@@ -892,6 +892,158 @@ def test_an_order_assigned_to_a_partner_without_refunds_waits_for_approval_as_be
     assert _results(affiliate.approve(admin_user, [conversion_id])) == [
         (conversion_id, "approved")]
 
+def test_the_order_being_assigned_is_not_counted_in_its_partners_refund_share(
+        secret, admin_user, partner_user, call_api):
+    _partner_with_refunds(secret, partner_user, "OB", count=4, refunded=2)
+    hand = _without_partner(secret, "HAND-O")
+
+    status, body = _assign_by_hand(call_api, admin_user, hand, partner_user["id"])
+
+    assert status == 200 and body["flags"] == []
+    assert _row(hand)["flags"] == []
+
+
+def test_a_switched_off_refund_share_checks_nothing_at_assignment(
+        secret, admin_user, partner_user, call_api):
+    _partner_with_refunds(secret, partner_user, "SO")
+    set_fraud_settings(flag_refund_share="0")
+    hand = _without_partner(secret, "HAND-SO")
+
+    status, body = _assign_by_hand(call_api, admin_user, hand, partner_user["id"])
+
+    assert status == 200 and body["flags"] == []
+    assert _row(hand)["flags"] == []
+
+
+def test_click_reasons_stay_silent_at_assignment_even_with_a_fresh_click_for_its_ref(
+        secret, admin_user, partner_user, call_api):
+    link = _partner_with_refunds(secret, partner_user, "CK", count=1, refunded=0)
+    set_fraud_settings(click_orders_limit="2")
+    paid = _moment()
+    hand = _without_partner(secret, "HAND-C", ref="click-0123456789abcdef",
+                            occurred_at=_iso(paid))
+    click_for(link, partner_user, click_id="click-0123456789abcdef",
+              created_at=paid - timedelta(seconds=2))
+
+    status, body = _assign_by_hand(call_api, admin_user, hand, partner_user["id"])
+
+    assert status == 200 and body["flags"] == []
+    row = _row(hand)
+    assert row["flags"] == []
+    assert row["click_id"] is None
+    assert row["attribution"] is None
+
+
+def test_an_order_assigned_as_a_renewal_gets_no_reason(
+        secret, admin_user, partner_user, call_api):
+    set_affiliate_settings(recurring_months="12")
+    _partner_with_refunds(secret, partner_user, "RN")
+    first = _without_partner(secret, "HS-1", subscription_id="sub-hand-renewal")
+    second = _without_partner(secret, "HS-2", subscription_id="sub-hand-renewal")
+
+    status, body = _assign_by_hand(call_api, admin_user, first, partner_user["id"])
+    assert status == 200 and body["flags"] == ["refund_share"]
+    assert _row(first)["is_renewal"] is False
+
+    status, body = _assign_by_hand(call_api, admin_user, second, partner_user["id"])
+    assert status == 200 and body["flags"] == []
+    assert _row(second)["is_renewal"] is True
+    assert _row(second)["flags"] == []
+
+
+def test_automatic_approval_skips_an_assigned_order_that_waits_for_review(
+        secret, admin_user, partner_user, call_api):
+    set_affiliate_settings(auto_approve="1", auto_approve_days="14")
+    _partner_with_refunds(secret, partner_user, "AA")
+    hand = _without_partner(secret, "HAND-A")
+    status, body = _assign_by_hand(call_api, admin_user, hand, partner_user["id"])
+    assert status == 200 and body["flags"] == ["refund_share"]
+    _age("HAND-A", 30)
+    _age("AA-3", 30)
+
+    assert affiliate.auto_approve() == 1
+
+    assert _row(hand)["status"] == "pending"
+    assert _status_of("AA-3") == "approved"
+
+
+def test_an_assigned_order_with_a_reason_is_approved_alone_after_a_confirmation(
+        secret, admin_user, partner_user, call_api):
+    _partner_with_refunds(secret, partner_user, "PP")
+    hand = _without_partner(secret, "HAND-P")
+    status, body = _assign_by_hand(call_api, admin_user, hand, partner_user["id"])
+    assert status == 200 and body["flags"] == ["refund_share"]
+    pp3, pp4 = _id_of("PP-3"), _id_of("PP-4")
+    token = login(call_api, admin_user)
+
+    status, body = call_api("POST", APPROVE, body={"ids": [hand, pp3]}, token=token)
+    assert status == 200
+    assert dict(_results(body["results"])) == {hand: "flagged", pp3: "approved"}
+
+    status, body = call_api("POST", APPROVE,
+                            body={"ids": [hand, pp4], "confirm_flagged": True}, token=token)
+    assert status == 200
+    assert dict(_results(body["results"])) == {hand: "flagged", pp4: "approved"}
+    assert _row(hand)["status"] == "pending"
+
+    status, body = call_api("POST", APPROVE,
+                            body={"ids": [hand], "confirm_flagged": True}, token=token)
+    assert status == 200
+    assert dict(_results(body["results"])) == {hand: "approved"}
+    assert _row(hand)["status"] == "approved"
+    assert _row(hand)["lead_id"]
+
+
+def test_the_assign_audit_entry_names_no_reason(
+        secret, admin_user, partner_user, call_api, bell):
+    notify, log = bell
+    _partner_with_refunds(secret, partner_user, "AL")
+    hand = _without_partner(secret, "HAND-L")
+
+    status, body = _assign_by_hand(call_api, admin_user, hand, partner_user["id"])
+
+    assert status == 200 and body["flags"] == ["refund_share"]
+    [entry] = [call.args for call in log.call_args_list if call.args[1] == "affiliate.assign"]
+    assert entry[4] == f"HAND-L → {partner_user['id']}"
+    assert not any(code in entry[4] for code in affiliate.FLAG_CODES)
+
+
+def test_a_partners_export_holds_no_reason_after_a_flagged_assignment(
+        secret, admin_user, partner_user, call_api, mocker):
+    from api import gdpr
+    mocker.stopall()
+    _partner_with_refunds(secret, partner_user, "GE")
+    hand = _without_partner(secret, "HAND-G")
+    status, body = _assign_by_hand(call_api, admin_user, hand, partner_user["id"])
+    assert status == 200 and body["flags"] == ["refund_share"]
+    with get_conn() as conn:
+        assert conn.execute(
+            "SELECT count(*) AS n FROM audit_log WHERE action = 'affiliate.flag'"
+        ).fetchone()["n"] == 1
+
+    document = gdpr.export_person(partner_user["email"])
+
+    assert "HAND-G" in [row["order_id"] for row in document["affiliate_orders"]]
+    assert _reasons_in(document) == []
+
+
+def test_only_the_administrator_assigns_an_order(
+        secret, admin_user, manager_user, partner_user, call_api):
+    _partner_with_refunds(secret, partner_user, "PM")
+    hand = _without_partner(secret, "HAND-M")
+
+    for user in (manager_user, partner_user):
+        status, _ = _assign_by_hand(call_api, user, hand, partner_user["id"])
+        assert status == 403
+    status, _ = call_api("POST", f"/api/affiliate/conversions/{hand}/assign",
+                         body={"partner_id": partner_user["id"]})
+    assert status == 401
+
+    row = _row(hand)
+    assert row["status"] == "unattributed"
+    assert row["flags"] == []
+    assert row["partner_id"] is None
+
 
 # ─── The staff list: reasons and the "to review" filter ──────────────────────
 
