@@ -7,7 +7,8 @@ All notable changes to this project are documented here. The format follows
 
 Partner named links, discount codes, outgoing webhooks and affiliate orders to review. Database
 migrations `0023_affiliate_coupons`, `0024_webhooks`, `0025_affiliate_campaigns`,
-`0026_affiliate_fraud_flags` and `0027_webhook_order_events` are applied automatically on start; webhooks start once an administrator adds and switches on an address.
+`0026_affiliate_fraud_flags` and `0027_webhook_order_events` are applied automatically on start;
+webhooks start once an administrator adds and switches on an address.
 
 ### Added
 
