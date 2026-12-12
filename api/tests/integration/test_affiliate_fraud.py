@@ -1453,6 +1453,88 @@ def test_every_active_administrator_gets_one_bell_and_nobody_else(
     assert entry["detail"] == "REAL-1 | fast_purchase"
 
 
+def test_an_assigned_order_with_a_reason_rings_the_bell_for_the_other_administrators(
+        secret, admin_user, partner_user, call_api, bell):
+    notify, log = bell
+    _partner_with_refunds(secret, partner_user, "BA")
+    hand = _without_partner(secret, "HAND-B")
+
+    status, body = _assign_by_hand(call_api, admin_user, hand, partner_user["id"])
+
+    assert status == 200 and body["flags"] == ["refund_share"]
+    notify.assert_called_once_with(
+        "warning", "Zamówienie do sprawdzenia: HAND-B",
+        "Otwórz zamówienie w Afiliacji, aby zobaczyć powody.", REVIEW_LINK,
+        title_key="ntf_affiliate_flagged_title", body_key="ntf_affiliate_flagged_body",
+        params={"order": "HAND-B"}, exclude_user_id=admin_user["id"])
+    assert _flag_entries(log) == [
+        (None, "affiliate.flag", "affiliate_conversion", hand, "HAND-B | refund_share")]
+
+
+def _flag_bells_and_audit():
+    with get_conn() as conn:
+        rows = [dict(row) for row in conn.execute(
+            """SELECT user_id, params FROM notifications
+                WHERE title_key = 'ntf_affiliate_flagged_title' ORDER BY id""").fetchall()]
+        audit_rows = [dict(row) for row in conn.execute(
+            "SELECT * FROM audit_log WHERE action = 'affiliate.flag'").fetchall()]
+    return rows, audit_rows
+
+
+def test_the_assigning_administrator_gets_no_bell_and_another_administrator_gets_one(
+        secret, admin_user, partner_user, call_api, mocker):
+    mocker.stopall()
+    with get_conn() as conn:
+        second = conn.execute(
+            """INSERT INTO users (email, password, name, role, level, active)
+               VALUES ('admin.two@test.pl', 'x', 'Second Admin', 'admin', 'bronze', 1)
+               RETURNING id""").fetchone()["id"]
+    _partner_with_refunds(secret, partner_user, "BT")
+    hand = _without_partner(secret, "HAND-T")
+
+    status, body = _assign_by_hand(call_api, admin_user, hand, partner_user["id"])
+
+    assert status == 200 and body["flags"] == ["refund_share"]
+    rows, audit_rows = _flag_bells_and_audit()
+    assert [row["user_id"] for row in rows] == [second]
+    assert json.loads(rows[0]["params"]) == {"order": "HAND-T"}
+    assert len(audit_rows) == 1
+    assert audit_rows[0]["user_id"] is None
+    assert audit_rows[0]["detail"] == "HAND-T | refund_share"
+
+
+def test_a_sole_administrator_who_assigns_gets_no_bell_and_the_audit_keeps_the_entry(
+        secret, admin_user, partner_user, call_api, mocker):
+    mocker.stopall()
+    _partner_with_refunds(secret, partner_user, "BS")
+    hand = _without_partner(secret, "HAND-S")
+
+    status, body = _assign_by_hand(call_api, admin_user, hand, partner_user["id"])
+
+    assert status == 200 and body["flags"] == ["refund_share"]
+    rows, audit_rows = _flag_bells_and_audit()
+    assert rows == []
+    assert [row["detail"] for row in audit_rows] == ["HAND-S | refund_share"]
+    listed = _staff_list(call_api, admin_user, "?review=1")["items"]
+    assert [item["order_id"] for item in listed] == ["HAND-S"]
+
+
+def test_a_failing_bell_never_fails_an_assignment(
+        secret, admin_user, partner_user, call_api, bell):
+    notify, log = bell
+    notify.side_effect = RuntimeError("bell down")
+    _partner_with_refunds(secret, partner_user, "BF")
+    hand = _without_partner(secret, "HAND-F")
+
+    status, body = _assign_by_hand(call_api, admin_user, hand, partner_user["id"])
+
+    assert status == 200 and body["flags"] == ["refund_share"]
+    assert _row(hand)["status"] == "pending"
+    assert _row(hand)["flags"] == ["refund_share"]
+    assert _flag_entries(log) == [
+        (None, "affiliate.flag", "affiliate_conversion", hand, "HAND-F | refund_share")]
+
+
 def test_a_failing_bell_never_fails_the_order(secret, partner_user, bell, caplog):
     notify, log = bell
     notify.side_effect = RuntimeError("buyer-secret-detail")

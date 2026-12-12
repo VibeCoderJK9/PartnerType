@@ -1628,16 +1628,19 @@ def record_refund(event):
     return 200, {"status": status, "conversion_id": row["id"]}
 
 
-def _announce_flags(conversion_id, order_id, flags):
+def _announce_flags(conversion_id, order_id, flags, *, skip_admin_id=None):
     """Tell the administrators that an order waits for review; never raises.
 
     One bell notification to every active administrator and one audit entry
     of the system, both written after the order is committed (shop arrival or
     assignment) so that a failing side effect cannot undo the order. The bell
     names the order only; the reasons are read in the order list. The audit
-    detail is the order id and the reason codes.
+    detail is the order id and the reason codes. The administrator who
+    assigned the order by hand is left out of the bell because the assign
+    answer already told them; the audit entry stays the system's.
     """
     from api import notifications as notif
+    extra = {} if skip_admin_id is None else {"exclude_user_id": skip_admin_id}
     for effect in (
         lambda: notif.notify_all_admins(
             "warning",
@@ -1646,7 +1649,8 @@ def _announce_flags(conversion_id, order_id, flags):
             "affiliate.html?status=review",
             title_key="ntf_affiliate_flagged_title",
             body_key="ntf_affiliate_flagged_body",
-            params={"order": order_id}),
+            params={"order": order_id},
+            **extra),
         lambda: audit.log(None, "affiliate.flag", "affiliate_conversion", conversion_id,
                           f"{order_id} | {','.join(flags)}"),
     ):
@@ -2631,7 +2635,7 @@ def assign(user, conversion_id, partner_id):
     audit.log(user, "affiliate.assign", "affiliate_conversion", conversion_id,
               f"{row['order_id']} → {partner_id}")
     if flags:
-        _announce_flags(conversion_id, row["order_id"], flags)
+        _announce_flags(conversion_id, row["order_id"], flags, skip_admin_id=user["id"])
     return {"id": conversion_id, "status": "pending", "partner_id": partner_id,
             "flags": flags}
 

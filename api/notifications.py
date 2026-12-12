@@ -144,17 +144,27 @@ def notify_partner_lead_submitted(user_id, lead_id, client_name):
 
 
 def notify_all_admins(type_: str, title: str, body: str = "", link: str = "",
-                      *, title_key="", body_key="", params=None):
-    """Send a notification to every admin user."""
+                      *, title_key="", body_key="", params=None, exclude_user_id=None):
+    """Send a notification to every active administrator, except the one named
+    by `exclude_user_id` when given (an administrator who already saw the
+    outcome on screen)."""
     _, type_, title, body, link = _validated_notification(
         1, type_, title, body, link
     )
     title_key, body_key, encoded = _validated_keys(title_key, body_key, params)
+    if exclude_user_id is not None:
+        exclude_user_id = parse_integer_id(exclude_user_id, N_("User ID"))
     conn = get_conn()
     try:
         # Not from users: a partner's own action notifies the producer, and a
         # partner context cannot read staff rows (migration 0017).
-        admins = conn.execute("SELECT id FROM active_staff() WHERE role = 'admin'").fetchall()
+        if exclude_user_id is None:
+            admins = conn.execute(
+                "SELECT id FROM active_staff() WHERE role = 'admin'").fetchall()
+        else:
+            admins = conn.execute(
+                "SELECT id FROM active_staff() WHERE role = 'admin' AND id <> ?",
+                (exclude_user_id,)).fetchall()
         for a in admins:
             conn.execute(
                 "INSERT INTO notifications "
