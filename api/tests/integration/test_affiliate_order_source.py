@@ -130,6 +130,13 @@ def test_the_list_never_shows_the_link_of_another_partner(
     assert "Bronze secret campaign" not in json.dumps(body)
 
 
+def test_the_link_join_takes_a_plain_table_alias_only():
+    assert "al.id = c.link_id AND al.partner_id = c.partner_id" in affiliate.owned_link_join("c")
+    for alias in ("c.link_id OR 1=1 --", "s; DROP TABLE x", "", "1c", None):
+        with pytest.raises(ValueError):
+            affiliate.owned_link_join(alias)
+
+
 def test_an_unattributed_order_has_no_link_fields(secret, admin_user, call_api):
     conversion_id = _order(secret, "NONE-1", ref="unknown-ref")
     item = _item(call_api, admin_user, conversion_id)

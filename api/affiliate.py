@@ -1288,7 +1288,9 @@ def owned_link_join(alias):
     """SQL join: the link row of an order or subscription, joined only when
     that link belongs to the same partner, so no reader shows another
     partner's link. `alias` is the outer table alias, always a literal from
-    code."""
+    code; anything other than a plain SQL identifier is refused."""
+    if not isinstance(alias, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", alias):
+        raise ValueError(f"not a table alias: {alias!r}")
     return (f"LEFT JOIN affiliate_links al ON al.id = {alias}.link_id"
             f" AND al.partner_id = {alias}.partner_id")
 
