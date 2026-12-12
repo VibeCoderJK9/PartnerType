@@ -17,7 +17,8 @@ from api.agent_tools import execute_tool
 from api.db import get_conn
 from api.postgres import IntegrityError, user_context
 from api.tests.integration.affiliate_helpers import (
-    ORDER, client, enable, link_for, login, post_webhook, set_affiliate_settings,
+    ORDER, click_for, client, enable, flag_order, link_for, login, post_webhook,
+    set_affiliate_settings,
 )
 from api.tests.integration.conftest import lead_payload
 from api.tests.integration.webhook_helpers import endpoint_for, outbox, recording_sender
@@ -79,6 +80,10 @@ EXPECTED_KEYS = {
     "affiliate.conversion_refunded": {
         "conversion_id", "status", "partner_id", "lead_id", "amount",
         "refunded_amount", "currency", "is_renewal", "order_id",
+    },
+    "affiliate.conversion_flagged": {
+        "conversion_id", "status", "partner_id", "amount", "currency",
+        "is_renewal", "source", "attribution", "order_id",
     },
     "payout.paid": {
         "payout_id", "partner_id", "period_type", "period_key",
@@ -1543,12 +1548,36 @@ def _exercise_every_event(
     assert status == 200, reject_body
     assert reject_body["results"] == [{"id": rejected_id, "result": "rejected"}]
 
+    click = click_for(link, partner, age_seconds=2)
+    flagged_resp = post_webhook(
+        secret, {**ORDER, "order_id": "flag.buyer@example.test", "ref": click},
+    )
+    assert flagged_resp.status_code == 200, flagged_resp.get_json()
+    assert flagged_resp.get_json()["status"] == "pending"
+    flagged_id = flagged_resp.get_json()["conversion_id"]
+    flag_order(flagged_id, *affiliate.FLAG_CODES)
+    part_refund = post_webhook(
+        secret,
+        {"event": "order.refunded", "order_id": "flag.buyer@example.test",
+         "amount": "100.00"},
+    )
+    assert part_refund.status_code == 200, part_refund.get_json()
+    status, flagged_reject = call_api(
+        "POST",
+        "/api/affiliate/conversions/reject",
+        token=admin_token,
+        body={"ids": [flagged_id]},
+    )
+    assert status == 200, flagged_reject
+    assert flagged_reject["results"] == [{"id": flagged_id, "result": "rejected"}]
+
     return {
         "partner_id": partner["id"],
         "lead_won_id": lead_won["id"],
         "lead_lost_id": lead_lost["id"],
         "conversion_id": conv_id,
         "rejected_id": rejected_id,
+        "flagged_id": flagged_id,
         "payout_id": payout_body["payout"]["id"],
     }
 
@@ -1583,6 +1612,11 @@ def test_privacy_sweep_keeps_all_personal_data_out_of_every_event(
         "partner.nazwiskowy@test.pl",
         "buyer@example.test",
         "reject.buyer@example.test",
+        "flag.buyer@example.test",
+        *affiliate.FLAG_CODES,
+        "flags",
+        "reason",
+        "fraud",
     )
     for secret_value in forbidden:
         assert secret_value not in combined
@@ -1647,6 +1681,13 @@ def test_never_breaks_any_write_when_network_functions_raise(
         assert conn.execute(
             "SELECT status FROM affiliate_conversions WHERE id = ?", (ids["rejected_id"],),
         ).fetchone()["status"] == "rejected"
+        flagged = conn.execute(
+            "SELECT status, refunded_amount, cardinality(flags) AS reasons "
+            "FROM affiliate_conversions WHERE id = ?", (ids["flagged_id"],),
+        ).fetchone()
+        assert flagged["status"] == "rejected"
+        assert flagged["refunded_amount"] == 100
+        assert flagged["reasons"] > 0
         assert conn.execute(
             "SELECT id FROM commission_payouts WHERE id = ?", (ids["payout_id"],),
         ).fetchone() is not None
@@ -1683,6 +1724,13 @@ def test_never_breaks_any_write_when_outbox_fails(call_api, admin_user):
         assert conn.execute(
             "SELECT status FROM affiliate_conversions WHERE id = ?", (ids["rejected_id"],),
         ).fetchone()["status"] == "rejected"
+        flagged = conn.execute(
+            "SELECT status, refunded_amount, cardinality(flags) AS reasons "
+            "FROM affiliate_conversions WHERE id = ?", (ids["flagged_id"],),
+        ).fetchone()
+        assert flagged["status"] == "rejected"
+        assert flagged["refunded_amount"] == 100
+        assert flagged["reasons"] > 0
         assert conn.execute(
             "SELECT id FROM commission_payouts WHERE id = ?", (ids["payout_id"],),
         ).fetchone() is not None

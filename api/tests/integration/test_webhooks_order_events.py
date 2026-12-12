@@ -7,7 +7,7 @@ import pytest
 from api import affiliate, webhooks
 from api.db import get_conn
 from api.tests.integration.affiliate_helpers import (
-    ORDER, enable, link_for, login, post_webhook,
+    ORDER, click_for, enable, link_for, login, post_webhook,
 )
 from api.tests.integration.test_webhooks_events import _assert_event
 from api.tests.integration.webhook_helpers import (
@@ -18,6 +18,7 @@ REJECT = "/api/affiliate/conversions/reject"
 REJECTED = "affiliate.conversion_rejected"
 CREATED = "affiliate.conversion_created"
 REFUNDED = "affiliate.conversion_refunded"
+FLAGGED = "affiliate.conversion_flagged"
 
 
 @pytest.fixture
@@ -510,3 +511,35 @@ def test_an_arrival_that_rolls_back_keeps_the_held_refund_and_sends_nothing(
     assert response.get_json()["status"] == "pending"
     assert _types() == [CREATED, REFUNDED]
     assert _sent(REFUNDED)[0]["refunded_amount"] == "300.00"
+
+
+# ─── Orders to review ────────────────────────────────────────────────────────
+
+
+def test_an_order_that_arrives_with_a_review_reason_reaches_an_address_subscribed_to_review(
+    call_api, admin_user, partner_user, secret, caplog,
+):
+    caplog.set_level(logging.WARNING, logger="api.webhooks")
+    link = link_for(partner_user)
+    click = click_for(link, partner_user, age_seconds=2)
+    _subscribe(call_api, admin_user, [CREATED, FLAGGED])
+
+    response = post_webhook(secret, {**ORDER, "order_id": "FLAG-1", "ref": click})
+
+    assert response.status_code == 200, response.get_json()
+    body = response.get_json()
+    assert body["status"] == "pending"
+    assert "fast_purchase" in _row(body["conversion_id"])["flags"]
+    assert _types() == [CREATED, FLAGGED]
+    created = _sent(CREATED)[0]
+    assert _sent(FLAGGED)[0] == created
+    assert created["status"] == "pending"
+    assert created["partner_id"] == partner_user["id"]
+    assert created["order_id"] == "FLAG-1"
+    assert set(webhooks.CONVERSION_FLAGGED_KEYS) == set(created)
+    for event in outbox():
+        for word in (*affiliate.FLAG_CODES, "flags", "reason"):
+            assert word not in event["body"]
+
+    assert webhooks.tick(send=recording_sender()[0])["delivered"] == 2
+    _no_lost_event(caplog)

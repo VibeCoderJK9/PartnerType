@@ -42,6 +42,7 @@ EVENTS = (
     "affiliate.conversion_reversed",
     "affiliate.conversion_rejected",
     "affiliate.conversion_refunded",
+    "affiliate.conversion_flagged",
     "payout.paid",
     "partner.activated",
 )
@@ -63,6 +64,17 @@ CONVERSION_REFUNDED_KEYS = (
     "refunded_amount",
     "currency",
     "is_renewal",
+    "order_id",
+)
+CONVERSION_FLAGGED_KEYS = (
+    "conversion_id",
+    "status",
+    "partner_id",
+    "amount",
+    "currency",
+    "is_renewal",
+    "source",
+    "attribution",
     "order_id",
 )
 TEST_EVENT = "webhook.test"
@@ -430,6 +442,37 @@ def on_conversion_refunded(conn, conversion_id):
         )]
 
     emit(conn, ("affiliate.conversion_refunded",), _build)
+
+
+def on_conversion_flagged(conn, conversion_id):
+    """Append affiliate.conversion_flagged inside the caller's transaction; the event names no review reason."""
+    def _build(c):
+        row = c.execute(
+            """SELECT id, status, partner_id, amount, currency, is_renewal,
+                      source, attribution, order_id
+                 FROM affiliate_conversions
+                WHERE id = ? AND status = 'pending' AND cardinality(flags) > 0""",
+            (conversion_id,),
+        ).fetchone()
+        if row is None:
+            return []
+        values = {
+            "conversion_id": row["id"],
+            "status": row["status"],
+            "partner_id": row["partner_id"],
+            "amount": _money(row["amount"]),
+            "currency": row["currency"],
+            "is_renewal": bool(row["is_renewal"]),
+            "source": row["source"],
+            "attribution": row["attribution"],
+            "order_id": _safe_order_id(row["order_id"]),
+        }
+        return [(
+            "affiliate.conversion_flagged",
+            {key: values[key] for key in CONVERSION_FLAGGED_KEYS},
+        )]
+
+    emit(conn, ("affiliate.conversion_flagged",), _build)
 
 
 def on_payout_paid(conn, payout_id):
