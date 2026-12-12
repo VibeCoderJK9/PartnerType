@@ -1404,6 +1404,9 @@ def _review_flags(conn, event, partner_id, click_id, attribution, is_renewal):
     assigns by hand; a renewal gets none.
 
     Reads through the caller's open `conn` and never commits.
+
+    A caller that already holds conversion row locks passes `click_id=None`:
+    the click lock is taken here and must come after every other lock.
     """
     if is_renewal:
         return []
