@@ -7,7 +7,7 @@ import pytest
 from api import affiliate, webhooks
 from api.db import get_conn
 from api.tests.integration.affiliate_helpers import (
-    ORDER, click_for, enable, link_for, login, post_webhook,
+    ORDER, click_for, enable, link_for, login, post_webhook, set_affiliate_settings,
 )
 from api.tests.integration.test_webhooks_events import _assert_event
 from api.tests.integration.webhook_helpers import (
@@ -543,3 +543,134 @@ def test_an_order_that_arrives_with_a_review_reason_reaches_an_address_subscribe
 
     assert webhooks.tick(send=recording_sender()[0])["delivered"] == 2
     _no_lost_event(caplog)
+
+
+def test_an_order_with_no_review_reason_sends_no_review_event(
+    call_api, admin_user, partner_user, secret,
+):
+    link = link_for(partner_user)
+    _subscribe(call_api, admin_user, [CREATED, FLAGGED])
+
+    _order(secret, "CLEAN-1", link["code"])
+    _order(secret, "CLEAN-2")
+    assert _types() == [CREATED, CREATED]
+
+    click = click_for(link, partner_user, age_seconds=2)
+    flagged = _order(secret, "CLEAN-3", click)
+
+    assert _types() == [CREATED, CREATED, CREATED, FLAGGED]
+    assert _sent(FLAGGED)[0]["order_id"] == "CLEAN-3"
+    assert _sent(FLAGGED)[0]["conversion_id"] == flagged
+
+
+def test_a_retried_order_sends_one_review_event(
+    call_api, admin_user, partner_user, secret,
+):
+    click = click_for(link_for(partner_user), partner_user, age_seconds=2)
+    _subscribe(call_api, admin_user, [CREATED, FLAGGED])
+    payload = {**ORDER, "order_id": "RETRY-1", "ref": click}
+
+    first = post_webhook(secret, payload)
+    second = post_webhook(secret, payload)
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert second.get_json()["conversion_id"] == first.get_json()["conversion_id"]
+    assert _types() == [CREATED, FLAGGED]
+
+
+def test_a_renewal_sends_no_review_event(
+    call_api, admin_user, partner_user, secret,
+):
+    set_affiliate_settings(recurring_months="12")
+    click = click_for(link_for(partner_user), partner_user, age_seconds=2)
+    _subscribe(call_api, admin_user, [CREATED, FLAGGED])
+
+    first = post_webhook(
+        secret,
+        {**ORDER, "order_id": "SUB-1", "subscription_id": "sub-review-1", "ref": click},
+    )
+    assert first.status_code == 200, first.get_json()
+    assert _types() == [CREATED, FLAGGED]
+
+    renewal = post_webhook(
+        secret, {**ORDER, "order_id": "SUB-2", "subscription_id": "sub-review-1"},
+    )
+    assert renewal.status_code == 200, renewal.get_json()
+    assert renewal.get_json()["status"] == "pending"
+    assert _row(renewal.get_json()["conversion_id"])["flags"] == []
+    assert _types() == [CREATED, FLAGGED, CREATED]
+
+
+def test_an_order_that_arrives_fully_refunded_sends_no_review_event(
+    call_api, admin_user, partner_user, secret,
+):
+    link = link_for(partner_user)
+    _subscribe(call_api, admin_user, [CREATED, REFUNDED, FLAGGED])
+    assert _refund(secret, "FULL-1")["status"] == "refund_before_order"
+
+    click = click_for(link, partner_user, age_seconds=2)
+    response = post_webhook(secret, {**ORDER, "order_id": "FULL-1", "ref": click})
+
+    assert response.status_code == 200, response.get_json()
+    assert response.get_json()["status"] == "refunded"
+    assert _types() == [CREATED, REFUNDED]
+
+
+def test_an_order_that_arrives_partly_refunded_and_to_review_sends_three_events_in_order(
+    call_api, admin_user, partner_user, secret,
+):
+    link = link_for(partner_user)
+    _subscribe(call_api, admin_user, [CREATED, REFUNDED, FLAGGED])
+    assert _refund(secret, "PART-1", "300.00")["status"] == "refund_before_order"
+
+    click = click_for(link, partner_user, age_seconds=2)
+    response = post_webhook(secret, {**ORDER, "order_id": "PART-1", "ref": click})
+
+    assert response.status_code == 200, response.get_json()
+    body = response.get_json()
+    assert body["status"] == "pending"
+    assert _row(body["conversion_id"])["flags"] != []
+    assert _types() == [CREATED, REFUNDED, FLAGGED]
+    assert _sent(REFUNDED)[0]["refunded_amount"] == "300.00"
+    assert _sent(FLAGGED)[0] == _sent(CREATED)[0]
+
+
+def test_approving_an_order_to_review_sends_no_second_review_event(
+    call_api, admin_user, partner_user, secret,
+):
+    click = click_for(link_for(partner_user), partner_user, age_seconds=2)
+    _subscribe(call_api, admin_user, [FLAGGED, "affiliate.conversion_approved"])
+    conv_id = _order(secret, "APPR-1", click)
+    assert _types() == [FLAGGED]
+
+    [approved] = affiliate.approve(admin_user, [conv_id], confirm_flagged=True)
+
+    assert approved["result"] == "approved"
+    assert _types() == [FLAGGED, "affiliate.conversion_approved"]
+
+
+def test_an_arrival_that_rolls_back_after_the_review_event_stores_nothing(
+    call_api, admin_user, partner_user, secret,
+):
+    click = click_for(link_for(partner_user), partner_user, age_seconds=2)
+    _subscribe(call_api, admin_user, [CREATED, FLAGGED])
+    payload = {**ORDER, "order_id": "ROLL-1", "ref": click}
+
+    with patch.object(
+        webhooks, "on_conversion_flagged",
+        side_effect=_stop_after("on_conversion_flagged"),
+    ):
+        response = post_webhook(secret, payload)
+    assert response.status_code == 500
+
+    with get_conn() as conn:
+        assert conn.execute(
+            "SELECT count(*) AS n FROM affiliate_conversions WHERE order_id = 'ROLL-1'",
+        ).fetchone()["n"] == 0
+    assert outbox() == []
+
+    retry = post_webhook(secret, payload)
+    assert retry.status_code == 200
+    assert retry.get_json()["status"] == "pending"
+    assert _types() == [CREATED, FLAGGED]
