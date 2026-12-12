@@ -454,14 +454,13 @@ leaves another partner's order, partner id and commission out of the export. The
 detection), the option to address the request to the controller first, a complaint to the
 supervisory authority in the person's country (in Poland: Prezes UODO) and a judicial remedy. The
 company that deploys PartnerType is the controller of the data in its installation and answers
-data requests; PartnerType is the software it runs. CJEU C-203/22 (judgment of 27
-February 2025, point 2 of the ruling and paragraphs 73 to 76) holds that a controller who takes the
-view that information owed to the data subject contains data of third parties or trade secrets
-gives that information to the competent supervisory authority or court, which balances the interests
-involved. PartnerType follows that approach for the withheld review signals: when the supervisory
-authority or a court asks, the controller shows them the signals, which administrators read in
-**Sales from referrals**. A person
-decides every order that carries a review reason.
+data requests; PartnerType is the software it runs. CJEU C-203/22 (judgment of 27 February 2025,
+point 2 of the ruling and paragraphs 73 to 76) holds that a controller who takes the view that
+information owed to the data subject contains data of third parties or trade secrets gives that
+information to the competent supervisory authority or court, which balances the interests involved.
+PartnerType follows that approach for the withheld review signals: when the supervisory authority
+or a court asks, the controller shows them the signals, which administrators read in **Sales from
+referrals**. A person decides every order that carries a review reason.
 
 **How approval works.** An order to review is approved on its own with its **Approve** button,
 after a confirmation that names the reasons. Bulk approval, and the daily automatic approval, leave
@@ -545,7 +544,8 @@ webhook body (HMAC-SHA256 under a key derived from the instance session secret, 
 a guessed buyer e-mail against it). An order may also carry review reason codes. The buyer's e-mail (as
 `buyer_email_sha256` or from Stripe) is read in memory for one comparison and kept nowhere; buyer
 names and IP addresses are never read, and webhook bodies are kept nowhere. A subscription record
-stores only the source, subscription id, partner/link/click reference and start time. A referral
+stores only the source, subscription id, partner/link/click reference, start time, whether a link
+or a discount code brought it and the id of that discount code. A referral
 link stores its code, partner, name, page in the shop, who created it and when it was created or
 switched off; link names and pages in the shop are included in a partner's data export and erased
 when the partner is erased. The export also lists the source of each of the partner's orders and
