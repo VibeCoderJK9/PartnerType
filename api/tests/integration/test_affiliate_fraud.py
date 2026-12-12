@@ -827,17 +827,68 @@ def test_a_renewal_of_a_clean_first_payment_is_approved_as_before(
     assert _row(later)["status"] == "approved"
 
 
-def test_an_order_assigned_by_hand_starts_without_reasons(
+# ─── Orders assigned by hand ─────────────────────────────────────────────────
+
+def _partner_with_refunds(secret, partner, prefix, count=5, refunded=2):
+    """Orders `{prefix}-1`.. of a partner under his link code, the first
+    `refunded` of them fully refunded; returns the partner's link."""
+    link = link_for(partner)
+    _arrive(secret, link["code"], prefix, count)
+    for number in range(1, refunded + 1):
+        _refund(secret, f"{prefix}-{number}")
+    return link
+
+
+def _without_partner(secret, order_id, **extra):
+    """An order that reached no partner; returns its conversion id."""
+    response = post_webhook(secret, {**ORDER, "order_id": order_id,
+                                     "ref": "unknown-click-0123456789", **extra})
+    assert response.status_code == 200, response.get_json()
+    assert response.get_json()["status"] == "unattributed"
+    return response.get_json()["conversion_id"]
+
+
+def _assign_by_hand(call_api, user, conversion_id, partner_id):
+    return call_api("POST", f"/api/affiliate/conversions/{conversion_id}/assign",
+                    body={"partner_id": partner_id}, token=login(call_api, user))
+
+
+def test_an_order_assigned_to_a_partner_with_many_refunds_waits_for_review(
         secret, admin_user, partner_user, call_api):
+    _partner_with_refunds(secret, partner_user, "AR")
+    hand = _without_partner(secret, "HAND-R")
+
+    status, body = _assign_by_hand(call_api, admin_user, hand, partner_user["id"])
+
+    assert (status, body) == (200, {"id": hand, "status": "pending",
+                                    "partner_id": partner_user["id"],
+                                    "flags": ["refund_share"]})
+    row = _row(hand)
+    assert row["status"] == "pending"
+    assert row["flags"] == ["refund_share"]
+    assert row["partner_id"] == partner_user["id"]
+    assert row["attribution"] is None
+    assert row["click_id"] is None
+    listed = _staff_list(call_api, admin_user, "?review=1")["items"]
+    assert [item["order_id"] for item in listed] == ["HAND-R"]
+    assert listed[0]["flags"] == ["refund_share"]
+    assert listed[0]["attribution"] is None
+
+
+def test_an_order_assigned_to_a_partner_without_refunds_waits_for_approval_as_before(
+        secret, admin_user, partner_user, call_api, bell):
+    notify, log = bell
     set_affiliate_settings(auto_approve="1")
-    conversion_id = post_webhook(secret, {**ORDER, "order_id": "HAND-1",
-                                          "ref": "unknown-click-0123456789"}
-                                 ).get_json()["conversion_id"]
-    status, body = call_api("POST", f"/api/affiliate/conversions/{conversion_id}/assign",
-                            body={"partner_id": partner_user["id"]},
-                            token=login(call_api, admin_user))
+    conversion_id = _without_partner(secret, "HAND-1")
+
+    status, body = _assign_by_hand(call_api, admin_user, conversion_id, partner_user["id"])
+
     assert status == 200 and body["status"] == "pending"
+    assert body["flags"] == []
     assert _row(conversion_id)["flags"] == []
+    assert not any(call.kwargs.get("title_key") == "ntf_affiliate_flagged_title"
+                   for call in notify.call_args_list)
+    assert _flag_entries(log) == []
     assert _results(affiliate.approve(admin_user, [conversion_id])) == [
         (conversion_id, "approved")]
 

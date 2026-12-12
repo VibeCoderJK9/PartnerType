@@ -1201,7 +1201,8 @@ def test_assigning_unattributed_first_subscription_order_records_subscription_fo
     initial_occurred_at = conversions()[0]["occurred_at"]
 
     assigned = affiliate.assign(admin_user, conv_id, partner_user["id"])
-    assert assigned == {"id": conv_id, "status": "pending", "partner_id": partner_user["id"]}
+    assert assigned == {"id": conv_id, "status": "pending",
+                        "partner_id": partner_user["id"], "flags": []}
 
     [sub] = _subscriptions()
     assert (sub["source"], sub["subscription_id"], sub["partner_id"], sub["link_id"]) == (

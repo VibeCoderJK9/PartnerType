@@ -1331,8 +1331,9 @@ def _refund_share_hit(rows, percent, min_orders, window):
 
 
 def _fraud_flags(conn, settings, event, partner_id, click_id, attribution):
-    """The review reasons of an order that has just arrived, in `FLAG_CODES`
-    order; an order with any reason waits for a person.
+    """The review reasons of an order that has just arrived or is being
+    assigned by hand, in `FLAG_CODES` order; an order with any reason waits
+    for a person.
 
     Fast purchase: a link order with a click id whose payment time lies at or
     after its click and less than the configured number of seconds after it
@@ -1348,9 +1349,9 @@ def _fraud_flags(conn, settings, event, partner_id, click_id, attribution):
     the click lock while this counts.
 
     Refund share: when the partner's latest orders (renewals left out, the
-    arriving order not yet among them) ended in a full refund often enough,
-    the new link or code order of that partner is flagged. Nothing about it is
-    stored.
+    order being judged not yet among them) ended in a full refund often
+    enough, the new link or code order of that partner is flagged. Nothing
+    about it is stored.
 
     Self-referral: an order whose buyer e-mail hash (sent by the shop, or made
     in memory from Stripe's own e-mail fields) equals the hash of the
@@ -1395,6 +1396,23 @@ def _fraud_flags(conn, settings, event, partner_id, click_id, attribution):
         if row is not None and 0 <= row["seconds"] < int(settings[KEY_FAST_PURCHASE_SECONDS]):
             flags.append("fast_purchase")
     return [code for code in FLAG_CODES if code in flags]
+
+
+def _review_flags(conn, event, partner_id, click_id, attribution, is_renewal):
+    """The review reasons of an order that is about to wait for a person,
+    whether a shop order that has just arrived or an order an administrator
+    assigns by hand; a renewal gets none.
+
+    Reads through the caller's open `conn` and never commits.
+    """
+    if is_renewal:
+        return []
+    if click_id:
+        # Taken last, and only here: concurrent orders of one click are
+        # counted one after the other.
+        _lock(conn, f"affiliate-click:{click_id}")
+    return _fraud_flags(
+        conn, _read_settings(conn), event, partner_id, click_id, attribution)
 
 
 def record_order(event, body_sha256, source="webhook", payment_ref=None, other_refs=(),
@@ -1517,14 +1535,8 @@ def record_order(event, body_sha256, source="webhook", payment_ref=None, other_r
             event["amount"])
         if refunded is not None and refunded >= event["amount"]:
             status = "refunded"
-        flags = []
-        if status == "pending" and not is_renewal:
-            if click_id:
-                # Taken last, and only here: concurrent orders of one click are
-                # counted one after the other.
-                _lock(conn, f"affiliate-click:{click_id}")
-            flags = _fraud_flags(
-                conn, _read_settings(conn), event, partner_id, click_id, attribution)
+        flags = (_review_flags(conn, event, partner_id, click_id, attribution, is_renewal)
+                 if status == "pending" else [])
         row = conn.execute(
             """INSERT INTO affiliate_conversions
                       (order_id, source, status, amount, currency, occurred_at, ref,
@@ -1620,10 +1632,10 @@ def _announce_flags(conversion_id, order_id, flags):
     """Tell the administrators that an order waits for review; never raises.
 
     One bell notification to every active administrator and one audit entry
-    of the system, both written after the arrival is committed so that a
-    failing side effect cannot undo the order. The bell names the order only;
-    the reasons are read in the order list. The audit detail is the order id
-    and the reason codes.
+    of the system, both written after the order is committed (shop arrival or
+    assignment) so that a failing side effect cannot undo the order. The bell
+    names the order only; the reasons are read in the order list. The audit
+    detail is the order id and the reason codes.
     """
     from api import notifications as notif
     for effect in (
@@ -2503,7 +2515,13 @@ def reject(user, ids):
 
 
 def assign(user, conversion_id, partner_id):
-    """Give an unattributed order to a partner; it then waits for approval."""
+    """Give an unattributed order to a partner; it then waits for approval, or
+    for review when a reason that can be computed at assignment applies.
+
+    The attribution stays empty and no click or buyer data exists for such an
+    order, so only the partner's refund share can give a reason. The answer
+    carries the reasons; the other administrators get the bell.
+    """
     _require_decider(user)
     conversion_id = _parse_id(conversion_id)
     if isinstance(partner_id, bool) or not isinstance(partner_id, int) or partner_id <= 0:
@@ -2591,11 +2609,17 @@ def assign(user, conversion_id, partner_id):
                             WHERE id = ?""",
                         (row["occurred_at"], sub_row_id),
                     )
+        # Computed while the order is still without a partner, so it is not
+        # among the history the refund share reads. No click is passed: no
+        # click lock is ever taken while the row locks above are held.
+        flags = _review_flags(
+            conn, {"occurred_at": row["occurred_at"]}, partner_id, None, None, is_renewal)
         changed = conn.execute(
             """UPDATE affiliate_conversions
-                  SET status = 'pending', partner_id = ?, subscription_id = ?, is_renewal = ?
+                  SET status = 'pending', partner_id = ?, subscription_id = ?, is_renewal = ?,
+                      flags = CAST(? AS text[])
                 WHERE id = ? AND status = 'unattributed'""",
-            (partner_id, sub_row_id, is_renewal, conversion_id)).rowcount
+            (partner_id, sub_row_id, is_renewal, flags, conversion_id)).rowcount
         if changed == 0:
             raise not_unattributed
         conn.commit()
@@ -2606,7 +2630,10 @@ def assign(user, conversion_id, partner_id):
         conn.close()
     audit.log(user, "affiliate.assign", "affiliate_conversion", conversion_id,
               f"{row['order_id']} → {partner_id}")
-    return {"id": conversion_id, "status": "pending", "partner_id": partner_id}
+    if flags:
+        _announce_flags(conversion_id, row["order_id"], flags)
+    return {"id": conversion_id, "status": "pending", "partner_id": partner_id,
+            "flags": flags}
 
 
 def reverse(user, conversion_id):
