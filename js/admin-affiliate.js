@@ -166,8 +166,14 @@
     let shouldRender = true;
     try {
       const body = await request();
-      if (typeof done === 'function') done(body);
-      else if (done) report(body, success, done);
+      if (typeof done === 'function') {
+        // The change is saved at this point; a failing report must not read as a failed action.
+        try {
+          done(body);
+        } catch {
+          showToast('success', App.t(success), '');
+        }
+      } else if (done) report(body, success, done);
       else showToast('success', App.t(success), '');
       selected = new Set();
       shouldRender = await refresh();

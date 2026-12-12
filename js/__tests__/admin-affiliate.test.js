@@ -181,6 +181,22 @@ describe("affiliate sales", () => {
       { reasons: [pl.aff_flag_refund_share, pl.aff_flag_other].join(", ") }), "", 8000);
   });
 
+  it("does not report a saved assignment as failed when its message cannot be shown", async () => {
+    ApiClient.get.mockClear();
+    const host = await mount([order({ status: "unattributed", partner_id: null, partner_name: null,
+      commission: null })]);
+    ApiClient.post.mockImplementation((url) => Promise.resolve(url.endsWith("/assign")
+      ? { id: 1, status: "pending", partner_id: 6, flags: ["refund_share"] } : {}));
+    showToast.mockImplementationOnce(() => { throw new Error("toast broke"); });
+    host.querySelector('tr[data-id="1"] select').value = "6";
+    host.querySelector('tr[data-id="1"] button').click();
+    await flush();
+    expect(showToast).toHaveBeenCalledWith("success", pl.aff_assigned_toast, "");
+    expect(showToast).not.toHaveBeenCalledWith("error", expect.anything(), expect.anything());
+    expect(ApiClient.get.mock.calls.filter(([url]) => url.startsWith("/api/affiliate/conversions"))
+      .length).toBeGreaterThan(1);
+  });
+
   it("keeps the success message when the assigned order has no reason", async () => {
     await assignWithAnswer({ id: 1, status: "pending", partner_id: 6, flags: [] });
     expect(showToast).toHaveBeenCalledWith("success", pl.aff_assigned_toast, "");
