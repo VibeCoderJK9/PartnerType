@@ -76,6 +76,10 @@ EXPECTED_KEYS = {
         "conversion_id", "status", "previous_status", "partner_id",
         "amount", "currency", "order_id",
     },
+    "affiliate.conversion_refunded": {
+        "conversion_id", "status", "partner_id", "lead_id", "amount",
+        "refunded_amount", "currency", "is_renewal", "order_id",
+    },
     "payout.paid": {
         "payout_id", "partner_id", "period_type", "period_key",
         "amount", "currency", "lead_count",

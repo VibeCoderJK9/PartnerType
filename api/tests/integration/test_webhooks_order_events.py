@@ -16,6 +16,7 @@ from api.tests.integration.webhook_helpers import (
 
 REJECT = "/api/affiliate/conversions/reject"
 REJECTED = "affiliate.conversion_rejected"
+REFUNDED = "affiliate.conversion_refunded"
 
 
 @pytest.fixture
@@ -86,6 +87,30 @@ def _order(secret, order_id, ref=None):
     response = post_webhook(secret, payload)
     assert response.status_code == 200, response.get_json()
     return response.get_json()["conversion_id"]
+
+
+def _refund(secret, order_id, amount=None):
+    payload = {"event": "order.refunded", "order_id": order_id}
+    if amount is not None:
+        payload["amount"] = amount
+    response = post_webhook(secret, payload)
+    assert response.status_code == 200, response.get_json()
+    return response.get_json()
+
+
+def _refunded(conversion_id, status, refunded_amount, order_id, *, partner_id,
+              lead_id=None, amount="1000.00"):
+    return {
+        "conversion_id": conversion_id,
+        "status": status,
+        "partner_id": partner_id,
+        "lead_id": lead_id,
+        "amount": amount,
+        "refunded_amount": refunded_amount,
+        "currency": "PLN",
+        "is_renewal": False,
+        "order_id": order_id,
+    }
 
 
 def _reject(call_api, token, ids):
@@ -251,3 +276,44 @@ def test_only_an_administrator_rejection_sends_an_event(
     status, body = _reject(call_api, login(call_api, admin_user), [conv_id])
     assert status == 200, body
     assert _types() == [REJECTED]
+
+
+# ─── Refunds ─────────────────────────────────────────────────────────────────
+
+
+def test_every_growth_of_a_refund_after_approval_reaches_an_address_subscribed_to_refunds(
+    call_api, admin_user, partner_user, secret, caplog,
+):
+    caplog.set_level(logging.WARNING, logger="api.webhooks")
+    link = link_for(partner_user)
+    conv_id = _order(secret, "RF-1", link["code"])
+    [approved] = affiliate.approve(admin_user, [conv_id])
+    with get_conn() as conn:
+        lead_before = dict(conn.execute(
+            "SELECT commission, commission_paid_at, status FROM leads WHERE id = ?",
+            (approved["lead_id"],),
+        ).fetchone())
+    _subscribe(call_api, admin_user, list(webhooks.EVENTS))
+
+    assert _refund(secret, "RF-1", "300.00") == {
+        "status": "refund_after_approval", "conversion_id": conv_id}
+    assert _refund(secret, "RF-1")["status"] == "refund_after_approval"
+    _refund(secret, "RF-1")
+
+    assert _types() == [REFUNDED, REFUNDED]
+    assert _sent(REFUNDED) == [
+        _refunded(conv_id, "refund_after_approval", "300.00", "RF-1",
+                  partner_id=partner_user["id"], lead_id=approved["lead_id"]),
+        _refunded(conv_id, "refund_after_approval", "1000.00", "RF-1",
+                  partner_id=partner_user["id"], lead_id=approved["lead_id"]),
+    ]
+    with get_conn() as conn:
+        lead_after = dict(conn.execute(
+            "SELECT commission, commission_paid_at, status FROM leads WHERE id = ?",
+            (approved["lead_id"],),
+        ).fetchone())
+    assert lead_after == lead_before
+
+    send_fn, _calls = recording_sender()
+    assert webhooks.tick(send=send_fn)["delivered"] == 2
+    _no_lost_event(caplog)

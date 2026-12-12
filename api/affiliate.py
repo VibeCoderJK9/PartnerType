@@ -1573,7 +1573,9 @@ def record_refund(event):
     `amount`, when given, is the total refunded so far. A full refund before
     approval ends the conversion (nothing was paid or created); after approval
     it is flagged for the administrator, who decides. A partial refund is only
-    recorded: no integration ever changes an amount on its own.
+    recorded: no integration ever changes an amount on its own. Every growth of
+    the refunded total is announced to subscribed webhook addresses in the same
+    transaction, with the order's status and the total refunded so far.
     """
     conn = get_conn()
     try:
@@ -1620,6 +1622,7 @@ def record_refund(event):
                 WHERE id = ?""",
             (status, refunded, row["id"]),
         )
+        webhooks.on_conversion_refunded(conn, row["id"])
         conn.commit()
     except Exception:
         conn.rollback()
