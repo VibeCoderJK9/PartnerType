@@ -25,6 +25,27 @@ from api.tests.integration.webhook_helpers import endpoint_for, outbox, recordin
 
 ENVELOPE_KEYS = {"api_version", "created", "data", "id", "type"}
 
+ORDER_LIFECYCLE_EVENTS = (
+    "affiliate.conversion_rejected",
+    "affiliate.conversion_refunded",
+    "affiliate.conversion_flagged",
+)
+
+ACCEPTED_EVENTS = (
+    "lead.created",
+    "lead.stage_changed",
+    "lead.won",
+    "lead.lost",
+    "affiliate.conversion_created",
+    "affiliate.conversion_approved",
+    "affiliate.conversion_reversed",
+    "affiliate.conversion_rejected",
+    "affiliate.conversion_refunded",
+    "affiliate.conversion_flagged",
+    "payout.paid",
+    "partner.activated",
+)
+
 EXPECTED_KEYS = {
     "lead.created": {
         "lead_id", "partner_id", "stage", "registration_status",
@@ -114,8 +135,10 @@ def test_event_body_length_is_capped_at_16384_chars():
     assert exc.value.diag.constraint_name == "webhook_events_body_check"
 
 
-@pytest.mark.parametrize("bad_type", ["lead.deleted", "payout.reversed", ""])
-def test_event_type_must_be_in_the_allowed_ten(bad_type):
+@pytest.mark.parametrize("bad_type", [
+    "lead.deleted", "payout.reversed", "", "affiliate.conversion_paid",
+])
+def test_event_type_must_be_a_known_event_or_the_test_event(bad_type):
     with pytest.raises(errors.CheckViolation) as exc, get_conn() as conn:
         _insert_event(conn, event_id="evt_" + "3" * 32, event_type=bad_type)
     assert exc.value.diag.constraint_name == "webhook_events_type_check"
@@ -126,17 +149,32 @@ def test_webhook_test_is_an_accepted_event_type():
         _insert_event(conn, event_id="evt_" + "4" * 32, event_type="webhook.test")
 
 
+@pytest.mark.parametrize("event_type", ORDER_LIFECYCLE_EVENTS)
+def test_each_order_lifecycle_event_type_is_accepted(event_type):
+    with get_conn() as conn:
+        _insert_event(conn, event_id="evt_" + "5" * 32, event_type=event_type)
+
+
 @pytest.mark.parametrize("bad_events", [
     [],
     ["lead.deleted"],
     ["webhook.test"],
-    list(webhooks.EVENTS) + ["extra.event"],
-    list(webhooks.EVENTS) + ["lead.created"],
+    list(ACCEPTED_EVENTS) + ["extra.event"],
+    list(ACCEPTED_EVENTS) + ["lead.created"],
 ])
-def test_endpoint_events_must_be_one_to_nine_known_names(bad_events):
+def test_endpoint_events_must_be_one_to_twelve_known_names(bad_events):
     with pytest.raises(errors.CheckViolation) as exc, get_conn() as conn:
         _insert_endpoint(conn, events=bad_events)
     assert exc.value.diag.constraint_name == "webhook_endpoints_events_check"
+
+
+def test_an_endpoint_may_listen_to_all_twelve_events():
+    with get_conn() as conn:
+        endpoint_id = _insert_endpoint(conn, events=ACCEPTED_EVENTS)
+        row = conn.execute(
+            "SELECT events FROM webhook_endpoints WHERE id = ?", (endpoint_id,),
+        ).fetchone()
+    assert row["events"] == list(ACCEPTED_EVENTS)
 
 
 @pytest.mark.parametrize("bad_url", [
@@ -332,6 +370,22 @@ def test_the_outbox_rolls_back_with_its_write(partner_user):
         assert conn.execute(
             "SELECT count(*) FROM leads WHERE id = ?", (new_id,)
         ).fetchone()[0] == 0
+
+
+def test_each_order_lifecycle_event_is_stored_through_the_outbox(caplog):
+    caplog.set_level(logging.WARNING, logger="api.webhooks")
+    endpoint_for(events=ORDER_LIFECYCLE_EVENTS, enabled=True)
+    for name in ORDER_LIFECYCLE_EVENTS:
+        with get_conn() as conn:
+            webhooks.enqueue(conn, name, {"conversion_id": 1})
+            conn.commit()
+
+    assert [event["type"] for event in outbox()] == list(ORDER_LIFECYCLE_EVENTS)
+    assert not [
+        record for record in caplog.records
+        if record.name == "api.webhooks"
+        and record.getMessage().startswith("webhook_enqueue_failed")
+    ]
 
 
 def test_the_outbox_opens_a_transaction_when_none_is_open():
