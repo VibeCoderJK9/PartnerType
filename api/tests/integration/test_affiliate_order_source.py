@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from api import affiliate, gdpr
+from api import affiliate, audit, gdpr
 from api.db import get_conn
 from api.tests.integration.affiliate_helpers import (
     ORDER, campaign_for, conversions, coupon_for, enable, link_for, login, post_webhook,
@@ -264,17 +264,19 @@ def test_a_purchase_through_another_partner_stays_out_of_the_buyers_export(
     assert status == 200, body
     [approved] = affiliate.approve(admin_user, [conversion_id])
     assert approved["result"] == "approved"
+    audit.log(admin_user, "lead.update", "lead", approved["lead_id"],
+              f"{order_id} → Won | {approved['commission']:.2f}")
     with get_conn() as conn:
         written = [row["action"] for row in conn.execute(
             "SELECT action FROM audit_log WHERE strpos(detail, ?) > 0 ORDER BY id",
             (order_id,)).fetchall()]
-    assert written == ["affiliate.assign", "affiliate.approve"]
+    assert written == ["affiliate.assign", "affiliate.approve", "lead.update"]
 
     document = gdpr.export_person(partner_user["email"])
 
     assert document["affiliate_orders"] == []
     assert not [entry for entry in document["audit_entries"]
-                if entry["action"].startswith("affiliate.")]
+                if entry["action"].startswith(("affiliate.", "lead."))]
     text = json.dumps(document, default=str)
     assert order_id not in text
     assert f"→ {partner_user_bronze['id']}" not in text

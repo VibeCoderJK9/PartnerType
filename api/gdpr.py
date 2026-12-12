@@ -257,7 +257,9 @@ def export_person(email: str, actor=None):
         # and stay with staff. Affiliate entries describe an order, whoever it
         # belongs to, and a shop may put an address into the order id, so they
         # are never matched on their text: only the entries of the person's
-        # own orders come in, joined on who owns the order.
+        # own orders come in, joined on who owns the order. A shop order
+        # becomes a lead named after its order id, so the lead entries of
+        # another partner's shop order stay out on the same grounds.
         partner_id = account["id"] if account else None
         document["audit_entries"] = _without_reason_codes([dict(r) for r in conn.execute(
             """SELECT a.id, a.action, a.entity, a.entity_id, a.detail, a.created_at
@@ -265,7 +267,12 @@ def export_person(email: str, actor=None):
                 WHERE a.action <> 'affiliate.flag'
                   AND (a.user_id = ?
                        OR (a.action NOT LIKE 'affiliate.%'
-                           AND (lower(a.entity_id) = ? OR strpos(lower(a.detail), ?) > 0))
+                           AND (lower(a.entity_id) = ? OR strpos(lower(a.detail), ?) > 0)
+                           AND NOT (a.entity = 'lead'
+                                    AND EXISTS (SELECT 1 FROM leads l
+                                                 WHERE l.id = a.entity_id
+                                                   AND l.source = 'affiliate'
+                                                   AND l.partner_id IS DISTINCT FROM ?)))
                        OR (a.action IN ('affiliate.approve', 'affiliate.reverse')
                            AND a.entity = 'lead'
                            AND EXISTS (SELECT 1 FROM leads l
@@ -276,7 +283,7 @@ def export_person(email: str, actor=None):
                                         WHERE CAST(c.id AS TEXT) = a.entity_id
                                           AND c.partner_id = ?)))
                 ORDER BY a.id""",
-            (partner_id, email, email, partner_id, partner_id)).fetchall()])
+            (partner_id, email, email, partner_id, partner_id, partner_id)).fetchall()])
         for entry in document["audit_entries"]:
             if entry["action"].startswith("affiliate."):
                 entry["detail"] = _mask_other_emails(entry["detail"], email)
