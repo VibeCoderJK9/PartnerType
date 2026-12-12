@@ -6,11 +6,18 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 Partner named links, discount codes, outgoing webhooks and affiliate orders to review. Database
-migrations `0023_affiliate_coupons`, `0024_webhooks`, `0025_affiliate_campaigns` and
-`0026_affiliate_fraud_flags` are applied automatically on start; webhooks start once an administrator adds and switches on an address.
+migrations `0023_affiliate_coupons`, `0024_webhooks`, `0025_affiliate_campaigns`,
+`0026_affiliate_fraud_flags` and `0027_webhook_order_events` are applied automatically on start; webhooks start once an administrator adds and switches on an address.
 
 ### Added
 
+- Outgoing webhooks follow every affiliate order to its end with three new events:
+  `affiliate.conversion_rejected` for each order an administrator rejects,
+  `affiliate.conversion_refunded` whenever the refunded total of an order grows (with the order
+  status and the total refunded so far) and `affiliate.conversion_flagged` when an order waits in
+  **To review**. The review reasons stay in the admin panel. Addresses added earlier keep their
+  events; administrators tick the new ones in **Settings › Integrations › Webhooks**, labelled in
+  English and Polish. `docs/WEBHOOKS.md` has an order lifecycle table and ordering guidance.
 - Sales from referrals shows under each order id the link that brought it: the named link, the
   main link, a link switched off since, or "assigned by hand", in English and Polish.
 - Affiliate orders to review: an order can arrive with a review reason and wait for a person. Four

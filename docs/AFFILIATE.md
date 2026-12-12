@@ -538,7 +538,7 @@ administrator decides.
   the order time or from when the order reached PartnerType, whichever is later, so an order
   reported late still gets the whole window.
 
-No integration ever changes an approved amount. Approvals, reversals and payouts can also reach
+No integration ever changes an approved amount. Approvals, rejections, refunds, orders waiting for review, reversals and payouts can also reach
 your own systems as signed events; see [docs/WEBHOOKS.md](WEBHOOKS.md).
 
 ## Refunds
