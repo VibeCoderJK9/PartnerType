@@ -148,6 +148,54 @@ describe("affiliate sales", () => {
     host.querySelector('tr[data-id="1"] button').click();
     await flush();
     expect(ApiClient.post).toHaveBeenCalledWith("/api/affiliate/conversions/1/assign", { partner_id: 6 });
+    expect(showToast).toHaveBeenCalledWith("success", pl.aff_assigned_toast, "");
+  });
+
+  /** Mount an unassigned order, choose partner 6 and press Assign with the given answer. */
+  async function assignWithAnswer(answer) {
+    const host = await mount([order({ status: "unattributed", partner_id: null, partner_name: null,
+      commission: null })]);
+    ApiClient.post.mockImplementation((url) => (url.endsWith("/assign")
+      ? Promise.resolve(answer) : Promise.resolve({})));
+    host.querySelector('tr[data-id="1"] select').value = "6";
+    host.querySelector('tr[data-id="1"] button').click();
+    await flush();
+    return host;
+  }
+
+  it("tells the administrator why an assigned order waits for review", async () => {
+    ApiClient.get.mockClear();
+    await assignWithAnswer({ id: 1, status: "pending", partner_id: 6, flags: ["refund_share"] });
+    expect(showToast).toHaveBeenCalledWith("warning",
+      App.t("aff_assigned_review", { reasons: pl.aff_flag_refund_share }), "");
+    expect(showToast).not.toHaveBeenCalledWith("success", pl.aff_assigned_toast, "");
+    // The list is read again after the assignment, as after every decision.
+    expect(ApiClient.get.mock.calls.filter(([url]) => url.startsWith("/api/affiliate/conversions"))
+      .length).toBeGreaterThan(1);
+  });
+
+  it("names each reason once and reads an unknown code as another reason", async () => {
+    await assignWithAnswer({ id: 1, status: "pending", partner_id: 6,
+      flags: ["refund_share", "<img src=x onerror=alert(1)>", "refund_share"] });
+    expect(showToast).toHaveBeenCalledWith("warning", App.t("aff_assigned_review",
+      { reasons: [pl.aff_flag_refund_share, pl.aff_flag_other].join(", ") }), "");
+  });
+
+  it("keeps the success message when the assigned order has no reason", async () => {
+    await assignWithAnswer({ id: 1, status: "pending", partner_id: 6, flags: [] });
+    expect(showToast).toHaveBeenCalledWith("success", pl.aff_assigned_toast, "");
+    expect(showToast).not.toHaveBeenCalledWith("warning", expect.anything(), expect.anything());
+  });
+
+  it("words the assignment message and the refund-share hint as decided in both languages", () => {
+    expect(dictionary("pl").aff_assigned_review).toBe("Zamówienie czeka na sprawdzenie: {reasons}");
+    expect(dictionary("en").aff_assigned_review).toBe("The order waits for review: {reasons}");
+    expect(dictionary("pl").aff_flag_refund_share_hint).toBe("Sprawdza ostatnie zamówienia "
+      + "jednorazowe i pierwsze płatności partnera, gdy przychodzi nowe zamówienie albo "
+      + "administrator przypisuje zamówienie ręcznie.");
+    expect(dictionary("en").aff_flag_refund_share_hint).toBe("Looks at the partner's recent "
+      + "one-time orders and first payments when a new order arrives or an administrator "
+      + "assigns an order by hand.");
   });
 
   it("does not assign until a partner is chosen", async () => {

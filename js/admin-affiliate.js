@@ -164,7 +164,8 @@
     let shouldRender = true;
     try {
       const body = await request();
-      if (done) report(body, success, done);
+      if (typeof done === 'function') done(body);
+      else if (done) report(body, success, done);
       else showToast('success', App.t(success), '');
       selected = new Set();
       shouldRender = await refresh();
@@ -199,9 +200,24 @@
       'rejected');
   }
 
+  /**
+   * The administrator who assigns an order learns at once that it waits for
+   * review and why. The text is built from the dictionary labels only; the
+   * codes of the answer pick the labels and are never shown themselves.
+   */
+  function reportAssignment(body) {
+    const codes = Array.isArray(body?.flags) ? body.flags : [];
+    const labels = reasonLabels(codes);
+    if (!labels.length) {
+      showToast('success', App.t('aff_assigned_toast'), '');
+      return;
+    }
+    showToast('warning', App.t('aff_assigned_review', { reasons: labels.join(', ') }), '');
+  }
+
   function assign(id, partnerId) {
     return act(() => ApiClient.post(`${LIST_URL}/${id}/assign`, { partner_id: partnerId }),
-      'aff_assigned_toast');
+      'aff_assigned_toast', reportAssignment);
   }
 
   function reverse(item) {
