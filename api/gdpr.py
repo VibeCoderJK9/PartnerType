@@ -84,21 +84,27 @@ def _mask_other_emails(text, subject):
         else _EMAIL_PLACEHOLDER, text)
 
 
+# The order entries write "order id | commission", the commission always with
+# two decimals; an approval of an order that waited for review appends
+# " | code,code". Whatever follows the last " | <amount>" is reason codes,
+# whatever their names, today's or retired ones.
+_REASON_STRIPPED_ACTIONS = ("affiliate.approve", "affiliate.reverse")
+_ORDER_AND_COMMISSION = re.compile(r"\A(.* \| -?\d+\.\d{2})(?: \| .*)?\Z", re.DOTALL)
+
+
 def _without_reason_codes(entries):
     """Remove the review reasons a staff approval wrote after the commission.
 
-    The approval entry reads "order id | commission" and, for an order that
-    waited for review, ends with " | code,code". The audit table is
-    append-only, so the codes are cut when the export is read. The pattern is
-    anchored at the end and built from the live code list; the detail text is
-    never split on " | ", because an order id may contain it.
+    The audit table is append-only, so the codes are cut when the export is
+    read. The cut keeps the text up to the last " | <amount>", which is the
+    commission: the reasons that follow it never hold one. It depends on the
+    structure of the detail alone, so a code renamed or retired later is cut
+    as well, and the text is never split on " | ", because an order id may
+    contain it.
     """
-    from api.affiliate import FLAG_CODES
-    code = "|".join(re.escape(name) for name in FLAG_CODES)
-    trailing = re.compile(rf" \| (?:{code})(?:,(?:{code}))*\Z")
     for entry in entries:
-        if entry["action"] == "affiliate.approve" and isinstance(entry["detail"], str):
-            entry["detail"] = trailing.sub("", entry["detail"])
+        if entry["action"] in _REASON_STRIPPED_ACTIONS and isinstance(entry["detail"], str):
+            entry["detail"] = _ORDER_AND_COMMISSION.sub(r"\1", entry["detail"])
     return entries
 
 

@@ -135,6 +135,40 @@ class TestWithheldReviewReasons:
 
         assert _details(document, "affiliate.approve") == [f"{partner_user['email']}|2 | 12.50"]
 
+    @pytest.mark.parametrize("codes", ["retired_signal", "fast_purchase,renamed-check2"])
+    def test_an_approval_loses_a_reason_whose_code_is_not_in_todays_list(
+            self, partner_user, codes):
+        assert codes.split(",")[-1] not in affiliate.FLAG_CODES
+        _approval(partner_user, f"{partner_user['email']}-1 | 12.50 | {codes}")
+
+        document = gdpr.export_person(partner_user["email"])
+
+        assert _details(document, "affiliate.approve") == [f"{partner_user['email']}-1 | 12.50"]
+
+    def test_an_order_id_that_looks_like_an_amount_keeps_its_own_text(self, partner_user):
+        _approval(partner_user, "ORD | 3.00 | x | 12.50 | refund_share")
+
+        document = gdpr.export_person(partner_user["email"])
+
+        assert _details(document, "affiliate.approve") == ["ORD | 3.00 | x | 12.50"]
+
+    def test_every_audit_write_that_names_reasons_is_withheld_or_cut(self):
+        import pathlib
+        import re
+        source = pathlib.Path(affiliate.__file__).read_text()
+        calls = []
+        for chunk in source.split("audit.log(")[1:]:
+            action = re.match(r'\s*\w+,\s*"([\w.]+)"', chunk)
+            if action:
+                arguments = re.split(r"\n\s*\n|\n\s*\)\s*:|\n\s*(?:def|return|for|if) ", chunk)[0]
+                calls.append((action.group(1), arguments))
+        assert len(calls) > 5, "the affiliate module writes audit entries"
+        naming_reasons = {action for action, arguments in calls
+                          if re.search(r"\b(flags|reasons)\b", arguments)}
+        assert naming_reasons, "the approval writes the reasons of a reviewed order"
+        for action in naming_reasons:
+            assert action == "affiliate.flag" or action in gdpr._REASON_STRIPPED_ACTIONS, action
+
     def test_an_approval_without_reasons_and_other_actions_stay_as_written(self, partner_user):
         plain = f"{partner_user['email']}-2 | 7.00"
         _approval(partner_user, plain)
