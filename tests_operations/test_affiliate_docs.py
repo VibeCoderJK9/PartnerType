@@ -184,3 +184,30 @@ def test_documented_reasons_match_the_database():
             documented.add(row.group(1))
     assert stored, "No reason codes found in the 0026 migration"
     assert documented == stored
+
+
+def _code_number(name):
+    source = AFFILIATE_CODE.read_text(encoding="utf-8")
+    match = re.search(rf"^{name} = (\d+)$", source, re.MULTILINE)
+    assert match is not None, f"Missing {name} in api/affiliate.py"
+    return match.group(1)
+
+
+def test_the_guide_records_that_click_ids_have_no_foreign_key():
+    months = _code_number("MAX_RECURRING_MONTHS")
+    days = _code_number("CLICK_RETENTION_DAYS")
+    section = " ".join(_guide_section("What is stored").split())
+    assert "keep the click id as plain text without a foreign key" in section
+    assert f"{months} months" in section
+    assert f"{days} days" in section
+    assert "success answer" in section
+
+
+def test_no_migration_points_a_foreign_key_at_the_clicks():
+    files = sorted((PROJECT_ROOT / "migrations" / "versions").glob("*.py"))
+    assert files, "No migration files found"
+    offenders = [
+        path.name for path in files
+        if re.search(r"references\s+affiliate_clicks", path.read_text(encoding="utf-8").lower())
+    ]
+    assert offenders == []

@@ -570,6 +570,9 @@ the time: no IP address, browser or referrer. The browser's `User-Agent` header 
 for one decision (bot or visitor) and kept nowhere. Rate limits use a keyed hash of the visitor's
 address (for IPv6, of its /64 network, which one host usually holds whole) that is discarded within
 two days. Clicks are deleted after 400 days.
+Orders and subscriptions keep the click id as plain text without a foreign key to the click: a renewal takes the
+click id of its subscription for up to 60 months, so it is recorded, and the shop gets its success answer, after
+the click itself was deleted.
 A refund that arrives before its order keeps only the order id (or Stripe payment) and the amounts.
 
 ## Limits and safety
