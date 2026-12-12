@@ -124,3 +124,130 @@ def test_a_rejected_order_reaches_an_address_subscribed_to_rejections(
     assert calls[0]["url"] == endpoint["url"]
     assert calls[0]["body"].decode("utf-8") == outbox()[0]["body"]
     _no_lost_event(caplog)
+
+
+def test_a_batch_rejection_sends_one_event_per_order_it_rejected(
+    call_api, admin_user, partner_user, secret,
+):
+    link = link_for(partner_user)
+    pending = _order(secret, "BATCH-P", link["code"])
+    unattributed = _order(secret, "BATCH-U")
+    approved = _order(secret, "BATCH-A", link["code"])
+    affiliate.approve(admin_user, [approved])
+    assert _row(approved)["status"] == "approved"
+    endpoint_for(events=(REJECTED,))
+
+    status, body = _reject(
+        call_api, login(call_api, admin_user),
+        [pending, unattributed, approved, 999999],
+    )
+
+    assert status == 200, body
+    assert body["results"] == [
+        {"id": pending, "result": "rejected"},
+        {"id": unattributed, "result": "rejected"},
+        {"id": approved, "result": "skipped", "status": "approved"},
+        {"id": 999999, "result": "skipped", "status": None},
+    ]
+    assert _sent(REJECTED) == [
+        {
+            "conversion_id": pending,
+            "status": "rejected",
+            "previous_status": "pending",
+            "partner_id": partner_user["id"],
+            "amount": "1000.00",
+            "currency": "PLN",
+            "order_id": "BATCH-P",
+        },
+        {
+            "conversion_id": unattributed,
+            "status": "rejected",
+            "previous_status": "unattributed",
+            "partner_id": None,
+            "amount": "1000.00",
+            "currency": "PLN",
+            "order_id": "BATCH-U",
+        },
+    ]
+    assert _row(approved)["status"] == "approved"
+
+
+def test_rejecting_an_order_twice_sends_one_event(call_api, admin_user, secret):
+    conv_id = _order(secret, "TWICE-1")
+    endpoint_for(events=(REJECTED,))
+    token = login(call_api, admin_user)
+
+    status, body = _reject(call_api, token, [conv_id, conv_id])
+    assert status == 200, body
+    assert [item["result"] for item in body["results"]] == ["rejected"]
+    assert _types() == [REJECTED]
+
+    status, body = _reject(call_api, token, [conv_id])
+    assert status == 200, body
+    assert body["results"] == [{"id": conv_id, "result": "skipped", "status": "rejected"}]
+    assert _types() == [REJECTED]
+
+
+def test_a_rejection_that_rolls_back_leaves_no_event(admin_user, secret):
+    pending = _order(secret, "ROLL-P")
+    unattributed = _order(secret, "ROLL-U")
+    endpoint_for(events=(REJECTED,))
+
+    with patch.object(
+        webhooks, "on_conversion_rejected",
+        side_effect=_stop_after("on_conversion_rejected"),
+    ):
+        with pytest.raises(RuntimeError):
+            affiliate.reject(admin_user, [pending, unattributed])
+
+    for conv_id in (pending, unattributed):
+        row = _row(conv_id)
+        assert row["status"] in ("pending", "unattributed")
+        assert row["decided_at"] is None
+    assert outbox() == []
+
+    affiliate.reject(admin_user, [pending])
+    assert _types() == [REJECTED]
+    assert _row(pending)["status"] == "rejected"
+
+
+def test_an_address_that_listens_to_other_events_receives_no_rejection(
+    call_api, admin_user, secret,
+):
+    conv_id = _order(secret, "OTHER-1")
+    created_only = endpoint_for(
+        url="https://hooks.example.test/created",
+        events=("affiliate.conversion_created",),
+    )
+    rejected_only = endpoint_for(
+        url="https://hooks.example.test/rejected", events=(REJECTED,),
+    )
+
+    status, body = _reject(call_api, login(call_api, admin_user), [conv_id])
+    assert status == 200, body
+    assert webhooks.tick(send=recording_sender()[0])["delivered"] == 1
+
+    sent = deliveries()
+    assert len(sent) == 1
+    assert sent[0]["endpoint_id"] == rejected_only["id"]
+    assert sent[0]["endpoint_id"] != created_only["id"]
+    assert _types() == [REJECTED]
+
+
+def test_only_an_administrator_rejection_sends_an_event(
+    call_api, admin_user, manager_user, partner_user, secret,
+):
+    conv_id = _order(secret, "ROLE-1")
+    endpoint_for(events=(REJECTED,))
+
+    for user in (manager_user, partner_user):
+        status, _ = _reject(call_api, login(call_api, user), [conv_id])
+        assert status == 403
+    status, _ = call_api("POST", REJECT, body={"ids": [conv_id]})
+    assert status == 401
+    assert _row(conv_id)["status"] == "unattributed"
+    assert outbox() == []
+
+    status, body = _reject(call_api, login(call_api, admin_user), [conv_id])
+    assert status == 200, body
+    assert _types() == [REJECTED]
