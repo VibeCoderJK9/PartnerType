@@ -75,6 +75,11 @@ migrations `0023_affiliate_coupons`, `0024_webhooks`, `0025_affiliate_campaigns`
 
 - The MCP tool `list_affiliate_orders` returns `is_renewal`, `attribution`, `link_id` and
   `link_name` for every order, with the same keys for administrator, manager and partner tokens.
+- An order an administrator assigns by hand is checked for review reasons at that moment with the
+  same switches as a shop order. When the partner's recent orders were often refunded, the order
+  waits in **To review**, the administrator who assigned it reads the reason in a message, and the
+  other administrators get the bell notice. The self-referral check runs when an order arrives. See
+  `docs/AFFILIATE.md`.
 
 ### Fixed
 

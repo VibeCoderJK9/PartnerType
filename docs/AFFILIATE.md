@@ -401,8 +401,9 @@ and a sandboxed `Content-Security-Policy`.
 ## Orders to review
 
 An order can carry one or more **review reasons**. The order stays pending and a person decides
-it. Reasons are decided once, when the order arrives, from
-the settings below, and each one is a stable code.
+it. Reasons are decided once, when the order arrives or when an administrator assigns an order
+without a partner (see **Orders assigned by hand**), from the settings below, and each one is a
+stable code.
 
 | Code | What staff read | Rule | Settings |
 |---|---|---|---|
@@ -412,9 +413,9 @@ the settings below, and each one is a stable code.
 | `fast_purchase` | Paid within seconds of the click | A link order with a click id is paid at the moment of the click or fewer than the configured seconds after it. A payment time earlier than the click gives no signal. | `flag_fast_purchase` (on), `fast_purchase_seconds` (10, range 1 to 120) |
 
 All four switches are on by default. Set them in **Affiliate › Settings** under **Orders to
-review**; the administrator changes them, and a change applies to orders that arrive afterwards.
-Orders that existed before the upgrade, and orders an administrator assigns by hand, start without
-reasons.
+review**; the administrator changes them, and a change applies to orders that arrive or are
+assigned afterwards. Orders that existed before the upgrade start without reasons, and orders
+assigned by hand before the upgrade keep the state they had.
 
 **Payment time.** The generic webhook uses `occurred_at` (or the arrival time when it is left
 out). A Stripe Checkout order uses the `created` time of the event, and a Stripe invoice uses its
@@ -428,10 +429,22 @@ decision on the first payment; it can be rejected, and approval waits for that d
 first payment is approved, the renewal follows the usual rules. When it is rejected, the renewal
 earns nothing.
 
+**Orders assigned by hand.** When an administrator assigns an order without a partner, PartnerType
+checks the reasons that can be computed at that moment, with the same switches and thresholds as
+for an arriving order. In practice this is `refund_share`, judged against the partner the order
+goes to, with the assigned order itself left out of that partner's history. An assigned order keeps
+an empty attribution and holds no click id, so `click_orders` and `fast_purchase` have no click to
+judge. The self-referral check cannot run at assignment because no buyer data is stored: the buyer
+e-mail hash is compared once when an order arrives and kept nowhere. An assigned order with a
+reason waits in **To review** and is approved one at a time after a confirmation, like a shop
+order; an order without a reason waits for approval as before. A renewal is never checked.
+
 **Who sees the reasons.** Administrators and managers read them in **Affiliate › Sales from
 referrals**, where the **To review** filter lists the pending orders with reasons. Every administrator
 gets a bell notice with a link to that filter, and the audit log records the entry `affiliate.flag`
-with the order id and the codes. The AI assistant also gives the reasons to an administrator or
+with the order id and the codes. When an administrator assigns an order by hand, that administrator
+reads the reasons in a message at once and the bell goes to the other administrators, so with a
+single administrator the message, the **To review** filter and the audit entry record the order. The AI assistant also gives the reasons to an administrator or
 manager who asks about orders. Partners see the order as waiting for approval, and every route keeps
 the reasons to staff: the panel and the AI assistant show them to administrators and managers only,
 and the MCP gateway, `/api/v1` and outgoing webhook events carry the same order fields for every
@@ -512,7 +525,9 @@ administrator decides.
 - **Assign**: an order without a partner goes to the partner you choose and waits for approval. If
   the order is an unattributed first subscription payment, assigning it also records the
   subscription so subsequent renewals go to that partner (without overwriting a subscription
-  already owned by another or erased partner).
+  already owned by another or erased partner). The order is checked for review reasons at that
+  moment (see **Orders assigned by hand**); with a reason it waits in **To review** and you read the
+  reason in a message right away.
 - **Approve automatically after N days** (off by default; 14 days suggested, your refund window):
   the daily maintenance (`python3 -m tools.instance --env <env> --id <instance> maintenance`)
   approves pending orders older than that, except those with any refund, orders to review, renewals
