@@ -594,6 +594,78 @@ def test_downgrade_drops_review_reasons_and_upgrade_restores_them():
     assert {"affiliate_conversions_review_idx", "affiliate_conversions_click_idx"} <= indexes
 
 
+def test_downgrade_past_the_order_lifecycle_events_keeps_every_address_usable():
+    from alembic import command
+    from alembic.config import Config as AlembicConfig
+    from api.postgres import close_pools
+    from api.tests.integration.test_webhooks_events import (
+        ACCEPTED_EVENTS, _insert_delivery, _insert_event,
+    )
+    from api.tests.integration.webhook_helpers import endpoint_for
+
+    old_events = list(ACCEPTED_EVENTS[:7]) + list(ACCEPTED_EVENTS[10:])
+    only_new = ["affiliate.conversion_refunded", "affiliate.conversion_flagged"]
+
+    a = endpoint_for(url="https://hooks.example.test/a",
+                     events=("lead.created", "affiliate.conversion_rejected"), enabled=True)
+    b = endpoint_for(url="https://hooks.example.test/b", events=only_new, enabled=True)
+    c = endpoint_for(url="https://hooks.example.test/c", events=ACCEPTED_EVENTS, enabled=True)
+    d = endpoint_for(url="https://hooks.example.test/d", events=("payout.paid",), enabled=True)
+    event_ids = {n: "evt_" + str(n) * 32 for n in (1, 2, 3, 4)}
+    with get_conn() as conn:
+        fingerprint = conn.execute(
+            "SELECT secret_fingerprint FROM webhook_endpoints WHERE id = ?", (b["id"],),
+        ).fetchone()["secret_fingerprint"]
+        _insert_event(conn, event_ids[1], "affiliate.conversion_rejected")
+        _insert_event(conn, event_ids[2], "affiliate.conversion_refunded")
+        _insert_event(conn, event_ids[3], "affiliate.conversion_flagged")
+        _insert_event(conn, event_ids[4], "lead.created")
+        _insert_delivery(conn, event_ids[1], a["id"])
+        _insert_delivery(conn, event_ids[4], a["id"])
+        _insert_delivery(conn, event_ids[4], b["id"])
+    close_pools()
+
+    def read(sql, params=()):
+        with connect(os.environ["MIGRATION_DATABASE_URL"]) as conn:
+            return conn.execute(sql, params).fetchall()
+
+    def addresses():
+        rows = read("SELECT id, url, events, enabled, secret_fingerprint "
+                    "FROM webhook_endpoints ORDER BY id")
+        return {row[0]: row[1:] for row in rows}
+
+    config = AlembicConfig("alembic.ini")
+    command.downgrade(config, "0026_affiliate_fraud_flags")
+
+    assert [row[0] for row in read("SELECT id FROM webhook_events")] == [event_ids[4]]
+    assert read("SELECT event_id, endpoint_id, status, last_error FROM webhook_deliveries "
+                "ORDER BY endpoint_id") == [
+        (event_ids[4], a["id"], "pending", None),
+        (event_ids[4], b["id"], "failed", "endpoint_disabled"),
+    ]
+    after_down = addresses()
+    assert after_down[a["id"]][1:3] == (["lead.created"], True)
+    assert after_down[b["id"]] == ("https://hooks.example.test/b", ["lead.created"], False, fingerprint)
+    assert after_down[c["id"]][1:3] == (old_events, True)
+    assert after_down[d["id"]][1:3] == (["payout.paid"], True)
+    with connect(os.environ["MIGRATION_DATABASE_URL"]) as conn:
+        with pytest.raises(errors.CheckViolation) as exc:
+            conn.execute("INSERT INTO webhook_events (id, type, body) VALUES (%s, %s, '{}')",
+                         ("evt_" + "a" * 32, "affiliate.conversion_flagged"))
+        assert exc.value.diag.constraint_name == "webhook_events_type_check"
+        conn.rollback()
+
+    command.upgrade(config, "head")
+
+    assert addresses() == after_down
+    with connect(os.environ["MIGRATION_DATABASE_URL"]) as conn:
+        conn.execute("INSERT INTO webhook_events (id, type, body) VALUES (%s, %s, '{}')",
+                     ("evt_" + "a" * 32, "affiliate.conversion_flagged"))
+        conn.execute("UPDATE webhook_endpoints SET events = %s WHERE id = %s",
+                     (list(ACCEPTED_EVENTS), c["id"]))
+        conn.commit()
+
+
 @pytest.mark.parametrize("role", ["partner", "observer"])
 def test_write_only_tables_accept_appends_they_cannot_read(two_partners, admin_user, mocker, role):
     """A partner's lead notifies the producer and every action is audited,
