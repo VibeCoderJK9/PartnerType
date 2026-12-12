@@ -5,16 +5,18 @@ import json
 import logging
 import threading
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 import pytest
 
-from api import affiliate
+from api import affiliate, webhooks
 from api.db import get_conn
 from api.postgres import Cursor
 from api.tests.integration.test_affiliate_stripe import (  # noqa: F401  (fixture `stripe`)
     _invoice_basil as _stripe_invoice, _send as _stripe_send, _session as _stripe_session,
     _subscription as _stripe_subscription, stripe,
 )
+from api.tests.integration.webhook_helpers import endpoint_for, outbox
 from api.tests.integration.affiliate_helpers import (
     ORDER, click_for, conversions, coupon_for, enable, flag_order, link_for, login,
     post_webhook, set_affiliate_settings, set_fraud_settings,
@@ -851,6 +853,69 @@ def _without_partner(secret, order_id, **extra):
 def _assign_by_hand(call_api, user, conversion_id, partner_id):
     return call_api("POST", f"/api/affiliate/conversions/{conversion_id}/assign",
                     body={"partner_id": partner_id}, token=login(call_api, user))
+
+
+def test_an_assigned_order_that_waits_for_review_reaches_an_address_subscribed_to_review(
+        secret, admin_user, partner_user, call_api):
+    _partner_with_refunds(secret, partner_user, "WF")
+    hand = _without_partner(secret, "HAND-W")
+    endpoint_for(events=("affiliate.conversion_flagged",))
+
+    status, body = _assign_by_hand(call_api, admin_user, hand, partner_user["id"])
+
+    assert status == 200, body
+    assert body["flags"] == ["refund_share"]
+    [event] = outbox()
+    assert event["type"] == "affiliate.conversion_flagged"
+    assert json.loads(event["body"])["data"] == {
+        "conversion_id": hand, "status": "pending", "partner_id": partner_user["id"],
+        "amount": "1000.00", "currency": "PLN", "is_renewal": False,
+        "source": "webhook", "attribution": None, "order_id": "HAND-W"}
+    assert _reasons_in(event["body"]) == []
+
+
+def test_an_assignment_with_no_reason_sends_no_event(
+        secret, admin_user, partner_user, partner_user_bronze, call_api):
+    _partner_with_refunds(secret, partner_user, "WN")
+    plain = _without_partner(secret, "HAND-N1")
+    held = _without_partner(secret, "HAND-N2")
+    endpoint_for(events=webhooks.EVENTS)
+
+    status, body = _assign_by_hand(call_api, admin_user, plain, partner_user_bronze["id"])
+    assert status == 200, body
+    assert body["flags"] == []
+    assert outbox() == []
+
+    status, body = _assign_by_hand(call_api, admin_user, held, partner_user["id"])
+    assert status == 200, body
+    [event] = outbox()
+    assert event["type"] == "affiliate.conversion_flagged"
+    assert json.loads(event["body"])["data"]["conversion_id"] == held
+
+
+def test_an_assignment_that_rolls_back_after_the_review_event_stores_nothing(
+        secret, admin_user, partner_user):
+    _partner_with_refunds(secret, partner_user, "WR")
+    hand = _without_partner(secret, "HAND-X")
+    endpoint_for(events=("affiliate.conversion_flagged",))
+    real = webhooks.on_conversion_flagged
+
+    def _then_fail(conn, conversion_id):
+        real(conn, conversion_id)
+        raise RuntimeError("stopped after the event")
+
+    with patch.object(webhooks, "on_conversion_flagged", side_effect=_then_fail):
+        with pytest.raises(RuntimeError):
+            affiliate.assign(admin_user, hand, partner_user["id"])
+
+    row = _row(hand)
+    assert row["status"] == "unattributed"
+    assert row["partner_id"] is None
+    assert row["flags"] == []
+    assert outbox() == []
+
+    assert affiliate.assign(admin_user, hand, partner_user["id"])["flags"] == ["refund_share"]
+    assert [event["type"] for event in outbox()] == ["affiliate.conversion_flagged"]
 
 
 def test_an_order_assigned_to_a_partner_with_many_refunds_waits_for_review(
@@ -1817,22 +1882,37 @@ def test_the_gdpr_export_leaves_out_the_reasons_an_e_mail_in_the_order_id_would_
 def test_outgoing_events_of_a_flagged_order_carry_no_reason(
         secret, partner_user, admin_user):
     from api.tests.integration.test_webhooks_events import EXPECTED_KEYS
-    from api.tests.integration.webhook_helpers import endpoint_for, outbox
-    endpoint_for(events=("affiliate.conversion_created", "affiliate.conversion_approved"))
+    link = link_for(partner_user)
+    endpoint_for(events=(
+        "affiliate.conversion_created", "affiliate.conversion_flagged",
+        "affiliate.conversion_approved", "affiliate.conversion_refunded",
+        "affiliate.conversion_rejected"))
 
-    arrived = _report(secret, "EVENT-1", _fast_click(partner_user))
+    arrived = _report(secret, "EVENT-1", click_for(link, partner_user, age_seconds=2))
     assert _flags_of("EVENT-1") == ["fast_purchase"]
-    [created] = outbox()
-    assert created["type"] == "affiliate.conversion_created"
-    assert set(json.loads(created["body"])["data"]) == EXPECTED_KEYS[created["type"]]
-    assert _reasons_in(created["body"]) == []
+    assert [event["type"] for event in outbox()] == [
+        "affiliate.conversion_created", "affiliate.conversion_flagged"]
 
     [approved] = affiliate.approve(admin_user, [arrived["conversion_id"]], confirm_flagged=True)
     assert approved["result"] == "approved"
-    sent = [event for event in outbox() if event["type"] == "affiliate.conversion_approved"]
-    assert len(sent) == 1
-    assert set(json.loads(sent[0]["body"])["data"]) == EXPECTED_KEYS[sent[0]["type"]]
-    assert _reasons_in(sent[0]["body"]) == []
+    refund = post_webhook(secret, {"event": "order.refunded", "order_id": "EVENT-1"})
+    assert refund.get_json()["status"] == "refund_after_approval"
+
+    second = _report(secret, "EVENT-2", click_for(link, partner_user, age_seconds=2))
+    flag_order(second["conversion_id"], *affiliate.FLAG_CODES)
+    [rejected] = affiliate.reject(admin_user, [second["conversion_id"]])
+    assert rejected["result"] == "rejected"
+
+    stored = outbox()
+    assert {event["type"] for event in stored} == {
+        "affiliate.conversion_created", "affiliate.conversion_flagged",
+        "affiliate.conversion_approved", "affiliate.conversion_refunded",
+        "affiliate.conversion_rejected"}
+    for event in stored:
+        data = json.loads(event["body"])["data"]
+        assert set(data) == EXPECTED_KEYS[event["type"]]
+        assert "flags" not in data
+        assert _reasons_in(event["body"]) == []
 
 
 def test_the_partner_is_told_nothing_about_a_reason(

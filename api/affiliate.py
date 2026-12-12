@@ -2539,7 +2539,9 @@ def assign(user, conversion_id, partner_id):
 
     The attribution stays empty and no click or buyer data exists for such an
     order, so only the partner's refund share can give a reason. The answer
-    carries the reasons; the other administrators get the bell.
+    carries the reasons; the other administrators get the bell. An assignment
+    that leaves the order waiting for review is announced to subscribed
+    webhook addresses in the same transaction, without the reasons.
     """
     _require_decider(user)
     conversion_id = _parse_id(conversion_id)
@@ -2641,6 +2643,8 @@ def assign(user, conversion_id, partner_id):
             (partner_id, sub_row_id, is_renewal, flags, conversion_id)).rowcount
         if changed == 0:
             raise not_unattributed
+        if flags:
+            webhooks.on_conversion_flagged(conn, conversion_id)
         conn.commit()
     except Exception:
         conn.rollback()
