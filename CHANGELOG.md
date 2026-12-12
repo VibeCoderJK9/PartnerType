@@ -80,6 +80,11 @@ migrations `0023_affiliate_coupons`, `0024_webhooks`, `0025_affiliate_campaigns`
   waits in **To review**, the administrator who assigned it reads the reason in a message, and the
   other administrators get the bell notice. The self-referral check runs when an order arrives. See
   `docs/AFFILIATE.md`.
+- The answer of `POST /api/affiliate/conversions/{id}/assign` lists the review reasons of the order
+  in a `flags` field, an empty list when the order has none. The route stays administrator-only.
+- Orders and subscriptions keep the click id as plain text and have no foreign key to the click, so
+  a renewal is recorded, and the shop gets its success answer, after the click was deleted. The
+  guide records the decision and tests keep it. See `docs/AFFILIATE.md`.
 
 ### Fixed
 
