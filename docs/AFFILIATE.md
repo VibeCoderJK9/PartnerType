@@ -444,8 +444,8 @@ attribution and discount code id. Shop values that hold an `@` are exported empt
 may put a buyer's e-mail address into an id, and an order or subscription whose link belongs to
 another partner shows no link. Notification titles and texts and the details of affiliate audit
 entries repeat the order id, so every e-mail address in them other than the partner's own reads
-`[e-mail]`. An empty attribution on an order with a partner means an
-administrator assigned it by hand. The review reasons stay with staff: `affiliate.flag` entries
+`[e-mail]`. The attribution is empty for an order an administrator assigned by hand and for the
+renewals of its subscription. The review reasons stay with staff: `affiliate.flag` entries
 stay out of the export, and `affiliate.approve` entries keep the order id and the commission. The
 entries `affiliate.assign`, `affiliate.approve` and `affiliate.reverse` come in for the partner's
 own orders only, matched on who owns the order, so an order id that holds the partner's address

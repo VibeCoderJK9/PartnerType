@@ -397,9 +397,10 @@ GATEWAY_TOOL_REGISTRY = {
             "(partners: only their own): order id, status (pending, unattributed, "
             "approved, rejected, refunded, refund_after_approval, reversed), net "
             "amount, currency and time, whether the order is a renewal, its "
-            "attribution (link, code, or empty when an administrator assigned "
-            "it by hand) and the link id and name (a link id without a name is "
-            "the partner's main link). The commission appears only when the "
+            "attribution (link or code; empty for an order an administrator "
+            "assigned by hand, for the renewals of its subscription and for an "
+            "order without a partner) and the link id and name (a link id "
+            "without a name is the partner's main link). The commission appears only when the "
             "administrator shares the commission group, the partner's name only "
             "with the contact group. Read only. " + _UNTRUSTED_NOTE
         ),
