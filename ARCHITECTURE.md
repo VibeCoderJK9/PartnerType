@@ -4,8 +4,9 @@ The boundaries every change must respect. Read this before your first contributi
 
 ## Runtime
 
-- PostgreSQL is mandatory in every environment. `server.py` is a Flask factory; Gunicorn runs one
-  process with eight threads. There is no runtime schema creation and no demo seeding.
+- PostgreSQL is mandatory in every environment. `server.py` is a FastAPI ASGI factory; Uvicorn runs
+  multiple worker processes (`uvicorn_server.py`, default 2). There is no runtime schema creation
+  and no demo seeding.
 - Operator commands live in `tools/instance.py` (see `docs/operations/INSTANCES.md`). Migration
   credentials never reach the application.
 - Never run backend tests against a working database. Use `scripts/test-postgres.sh`.
@@ -53,8 +54,8 @@ See `docs/AGENT-LOCAL-SETUP.md`.
 PostgreSQL itself keeps partners apart. Every statement carries `app.role` / `app.user_id` from the
 context in `api/postgres.py`; with no context, protected tables return nothing (fail closed).
 
-- Requests get the signed-in user's context in `api/router.py`; gateway operations in
-  `api/gateway/pipeline.py`. Do not add a context in handlers.
+- Requests get the signed-in user's context in `api/fastapi_routes.py` (via `api/router.py`);
+  gateway operations in `api/gateway/pipeline.py`. Do not add a context in handlers.
 - Code that runs without a user (operator tools, maintenance, pre-auth flows) must wrap itself in
   `system_context("why")`. Keep it narrow; every use is greppable and reviewed. Never add a
   "default to system" fallback.

@@ -142,7 +142,7 @@ OpenAPI 3.1 description in [docs/openapi.json](docs/openapi.json).
 
 | Layer | Technology |
 |---|---|
-| Backend | Python 3.12, Flask, gunicorn |
+| Backend | Python 3.12, FastAPI, Pydantic v2, Uvicorn (ASGI) |
 | Database | PostgreSQL 17, Alembic migrations, row-level security |
 | Frontend | Plain JavaScript, HTML and CSS; no build step; strict Content Security Policy |
 | AI | Ollama with a local open model |

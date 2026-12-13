@@ -7,8 +7,9 @@ All notable changes to this project are documented here. The format follows
 
 Partner named links, discount codes, outgoing webhooks and affiliate orders to review. Database
 migrations `0023_affiliate_coupons`, `0024_webhooks`, `0025_affiliate_campaigns`,
-`0026_affiliate_fraud_flags` and `0027_webhook_order_events` are applied automatically on start;
-webhooks start once an administrator adds and switches on an address.
+`0026_affiliate_fraud_flags`, `0027_webhook_order_events` and `0028_agent_conversations` are
+applied automatically on start; webhooks start once an administrator adds and switches on an
+address.
 
 ### Added
 
@@ -87,6 +88,12 @@ webhooks start once an administrator adds and switches on an address.
 
 ### Changed
 
+- Migrated the HTTP server from Flask and single-worker Gunicorn to FastAPI, Pydantic v2, and
+  multi-worker Uvicorn ASGI (`server.py`, `uvicorn_server.py`, `api/fastapi_routes.py`,
+  `api/schemas.py`), preserving every route, authentication, CSRF, MFA, rate-limit, streaming, and
+  security-header contract. Assistant conversations now persist per user and role in PostgreSQL
+  (`agent_conversations`, migration `0028_agent_conversations`, under forced row-level security)
+  with a PostgreSQL advisory lock serialising model turns across workers.
 - The MCP tool `list_affiliate_orders` returns `is_renewal`, `attribution`, `link_id` and
   `link_name` for every order, with the same keys for administrator, manager and partner tokens.
 - An order an administrator assigns by hand is checked for review reasons at that moment with the
