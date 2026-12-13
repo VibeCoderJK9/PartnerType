@@ -250,6 +250,22 @@
   }
 
   /**
+   * Where the order came from, read from the server's link fields: the named
+   * link, the main link, either one switched off since, or a hand assignment.
+   * Attribution is read before the link because renewals of a hand-assigned
+   * subscription carry the subscription's link.
+   */
+  function sourceLine(item) {
+    if (item.partner_id == null) return null;
+    if (item.attribution == null) return App.t('aff_order_by_hand');
+    if (item.link_id == null) return null;
+    if (item.link_name == null) {
+      return App.t(item.link_revoked ? 'aff_order_main_link_off' : 'aff_default_link_name');
+    }
+    return App.t(item.link_revoked ? 'aff_order_link_off' : 'aff_order_link', { name: item.link_name });
+  }
+
+  /**
    * The order id with how the order came to the partner: a Link or Code badge,
    * the code that decided it, a presented code that did not count and, when a
    * code won, the partner whose link lost.
@@ -263,6 +279,8 @@
       badges.push(el('span', 'badge badge-neutral', App.t('aff_attr_code')));
     }
     const lines = [];
+    const source = sourceLine(item);
+    if (source) lines.push(source);
     const codeDecided = item.attribution === 'code' && Boolean(item.coupon_code);
     if (codeDecided) lines.push(App.t('aff_code_used', { code: item.coupon_code }));
     else if (item.coupon_ref) lines.push(App.t('aff_code_given', { code: item.coupon_ref }));

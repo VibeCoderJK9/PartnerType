@@ -1284,6 +1284,17 @@ def _held_by_first_payment_cond(alias):
             " AND cardinality(h.flags) > 0))")
 
 
+def owned_link_join(alias):
+    """SQL join: the link row of an order or subscription, joined only when
+    that link belongs to the same partner, so no reader shows another
+    partner's link. `alias` is the outer table alias, always a literal from
+    code; anything other than a plain SQL identifier is refused."""
+    if not isinstance(alias, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", alias):
+        raise ValueError(f"not a table alias: {alias!r}")
+    return (f"LEFT JOIN affiliate_links al ON al.id = {alias}.link_id"
+            f" AND al.partner_id = {alias}.partner_id")
+
+
 def _first_payment_flags(conn, subscription_id):
     """The review reasons of the subscription's pending first payment, or an
     empty list when that payment is decided or has none."""
@@ -2944,10 +2955,13 @@ def list_conversions(user, filters):
                        c.lead_id, c.decided_at,
                        c.attribution, c.coupon_id, c.coupon_ref,
                        k.code AS coupon_code, lp.name AS link_partner_name,
+                       al.id AS link_id, al.name AS link_name,
+                       (al.revoked_at IS NOT NULL) AS link_revoked,
                        l.commission, l.commission_paid_at
                   FROM affiliate_conversions c
                   LEFT JOIN users u ON u.id = c.partner_id
                   LEFT JOIN affiliate_coupons k ON k.id = c.coupon_id
+                  {owned_link_join("c")}
                   LEFT JOIN users lp ON lp.id = c.link_partner_id
                   LEFT JOIN leads l ON l.id = c.lead_id
                   {clause}
@@ -2985,6 +2999,7 @@ def list_conversions(user, filters):
             "commission": None if commission is None else f"{money(commission):.2f}",
             "commission_paid": bool(row["commission_paid_at"]),
             "is_renewal": bool(row["is_renewal"]),
+            "link_revoked": bool(row["link_revoked"]),
             "flags": list(row["flags"] or []),
             "flags_inherited": list(row["flags_inherited"] or []),
             "initial_order_cancelled": bool(row["initial_order_cancelled"]),
@@ -3348,7 +3363,7 @@ def _route_me(user, groups, qs, body):
     return 200, my_summary(user)
 
 
-def _read_orders(user, status=None, limit=20, forecast=None):
+def _read_orders(user, status=None, limit=20, forecast=None, with_link=False):
     from api import leads
     role = (user or {}).get("role")
     if role not in ("admin", "manager", "partner"):
@@ -3365,9 +3380,11 @@ def _read_orders(user, status=None, limit=20, forecast=None):
     try:
         rows = conn.execute(
             f"""SELECT c.id, c.order_id, c.status, c.amount, c.refunded_amount, c.currency,
-                       c.occurred_at, c.is_renewal, c.attribution, l.commission
+                       c.occurred_at, c.is_renewal, c.attribution, l.commission,
+                       al.id AS link_id, al.name AS link_name
                   FROM affiliate_conversions c
                   LEFT JOIN leads l ON l.id = c.lead_id
+                  {owned_link_join("c")}
                   {where}
                  ORDER BY c.received_at DESC, c.id DESC LIMIT ?""",
             params + [limit]).fetchall()
@@ -3380,21 +3397,26 @@ def _read_orders(user, status=None, limit=20, forecast=None):
         net = money(row["amount"]) - money(row["refunded_amount"] or 0)
         commission = (forecast(user["id"], net)
                       if row["status"] == "pending" else row["commission"])
-        items.append({
+        item = {
             "id": row["id"], "order_id": row["order_id"], "status": row["status"],
             "amount": f"{money(row['amount']):.2f}", "currency": row["currency"],
             "occurred_at": _iso(row["occurred_at"]),
             "commission": None if commission is None else f"{money(commission):.2f}",
             "is_renewal": bool(row["is_renewal"]),
             "attribution": row["attribution"],
-        })
+        }
+        if with_link:
+            item["link_id"] = row["link_id"]
+            item["link_name"] = row["link_name"]
+        items.append(item)
     return items
 
 
 def read_orders(user, status=None, limit=20):
     """Orders the user may see, newest first, for the AI assistant and the
-    gateway. Reading only: no decision is ever made through here."""
-    return _read_orders(user, status=status, limit=limit)
+    gateway. Each order carries its link id and name. Reading only: no
+    decision is ever made through here."""
+    return _read_orders(user, status=status, limit=limit, with_link=True)
 
 
 def read_links(user, status=None, partner_id=None, limit=20):

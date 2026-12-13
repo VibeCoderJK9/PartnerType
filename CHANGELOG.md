@@ -11,6 +11,8 @@ migrations `0023_affiliate_coupons`, `0024_webhooks`, `0025_affiliate_campaigns`
 
 ### Added
 
+- Sales from referrals shows under each order id the link that brought it: the named link, the
+  main link, a link switched off since, or "assigned by hand", in English and Polish.
 - Affiliate orders to review: an order can arrive with a review reason and wait for a person. Four
   reasons exist: the buyer's e-mail matches the partner's own e-mail (the shop sends the new
   `buyer_email_sha256` field, or PartnerType reads Stripe's e-mail fields; the e-mail is compared in
@@ -65,11 +67,25 @@ migrations `0023_affiliate_coupons`, `0024_webhooks`, `0025_affiliate_campaigns`
   button, and every order says whether a link or a code brought it. Codes live in
   `affiliate_coupons` under row-level security, are part of the GDPR export and erasure, and
   assigning and revoking are audited. See `docs/AFFILIATE.md`.
+- A partner's data export lists the source of each affiliate order and subscription (attribution,
+  discount code, named link, external subscription id) and carries a notice in Polish and English
+  about the withheld review signals and where to complain. See `docs/AFFILIATE.md`.
+
+### Changed
+
+- The MCP tool `list_affiliate_orders` returns `is_renewal`, `attribution`, `link_id` and
+  `link_name` for every order, with the same keys for administrator, manager and partner tokens.
 
 ### Fixed
 
 - The bell notice a partner gets when an affiliate order is approved shows the commission with the
   order's currency code, for example `14 PLN`, in the reader's own number format.
+- A partner's data export keeps review reasons with staff in audit entries as well, also when an
+  order id holds the partner's e-mail address, and leaves shop values that hold an `@` empty. The
+  export's affiliate audit entries cover the partner's own orders only, so an order id that holds
+  the partner's address keeps another partner's order, id and commission out of the export. In
+  notification texts and in the details of affiliate audit entries, every e-mail address other than
+  the partner's own reads `[e-mail]`.
 
 ## [0.2.0] - 2026-12-01
 

@@ -838,7 +838,7 @@ def test_conversions_list_and_read_orders_expose_is_renewal_and_recurring_months
     ]
     assert set(partner_orders[0].keys()) == {
         "id", "order_id", "status", "amount", "currency", "occurred_at", "commission", "is_renewal",
-        "attribution",
+        "attribution", "link_id", "link_name",
     }
 
     set_affiliate_settings(recurring_months="0")
@@ -1077,7 +1077,7 @@ def test_cancelled_initial_payment_blocks_manual_and_auto_approval_of_pending_re
     partner_orders = affiliate.read_orders(partner_user)
     assert set(partner_orders[0].keys()) == {
         "id", "order_id", "status", "amount", "currency", "occurred_at", "commission", "is_renewal",
-        "attribution",
+        "attribution", "link_id", "link_name",
     }
 
 
@@ -1646,7 +1646,8 @@ def test_a_partner_sees_only_the_kind_of_attribution_of_his_orders(
     assert item["id"] == conflict and item["attribution"] == "code"
     assert set(item) == {
         "id", "order_id", "status", "amount", "currency", "occurred_at", "commission",
-        "is_renewal", "attribution"}
+        "is_renewal", "attribution", "link_id", "link_name"}
+    assert item["link_id"] is None and item["link_name"] is None
 
     status, body = call_api("GET", "/api/affiliate/me", token=login(call_api, partner_user))
     assert status == 200

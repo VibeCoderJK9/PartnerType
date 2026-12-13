@@ -101,7 +101,9 @@ def test_a_missing_signature_is_refused(secret):
     assert conversions() == []
 
 
-@pytest.mark.parametrize("offset", [-301, 301])
+# The exact edge is checked with a fixed clock in api/tests/unit/test_affiliate_signature.py;
+# over HTTP the server reads its own clock a moment after the test, so these cases stay 60 seconds beyond it.
+@pytest.mark.parametrize("offset", [-360, 360])
 def test_an_old_or_future_signature_is_refused(secret, offset):
     response = post_webhook(secret, ORDER, timestamp=int(time.time()) + offset)
     assert response.status_code == 401
