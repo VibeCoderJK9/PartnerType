@@ -34,7 +34,8 @@ def enable(admin):
 
 def client():
     import server
-    test_client = server.create_app().test_client()
+    from api.tests.http_client import make_client
+    test_client = make_client(server.create_app())
     test_client.environ_base["HTTP_USER_AGENT"] = BROWSER_UA
     return test_client
 

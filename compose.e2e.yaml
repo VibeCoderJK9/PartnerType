@@ -32,7 +32,7 @@ services:
     command: >
       sh -c "python -m tools.migrate
       && python scripts/seed_demo.py
-      && exec gunicorn --config gunicorn.conf.py 'server:create_app()'"
+      && exec python uvicorn_server.py"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
       interval: 2s

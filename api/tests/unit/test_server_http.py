@@ -1,8 +1,12 @@
-"""Exercise the real HTTP boundary using only synthetic files and databases."""
+"""Exercise the real FastAPI HTTP boundary using only synthetic files and databases."""
 
-import io
+import asyncio
+import base64
+import json
 
 import pytest
+from fastapi import Request, Response
+from fastapi.testclient import TestClient
 
 import server
 from api import db
@@ -42,10 +46,14 @@ def http_app(tmp_path, monkeypatch):
     (root / "js" / "alias.js").symlink_to(root / "js" / "app.js")
 
     monkeypatch.setattr(server, "STATIC_DIR", root)
-    client = server.create_app().test_client()
+    client = TestClient(server.create_app(), raise_server_exceptions=False)
+
     def request(path):
-        response = client.get(path)
-        return response.status_code, dict(response.headers), response.data
+        response = client.get(path, follow_redirects=False)
+        headers = {k.title(): v for k, v in response.headers.items()}
+        # Preserve original lookup keys used in assertions.
+        return response.status_code, response.headers, response.content
+
     return request, public, None
 
 
@@ -86,8 +94,6 @@ def test_symlink_to_a_public_asset_remains_available(http_app):
 
 
 def test_health_is_public_uncached_json(http_app):
-    import json
-
     status, headers, body = http_app[0]("/health")
     assert status == 200
     assert json.loads(body) == {"status": "ok"}
@@ -112,58 +118,58 @@ def test_unknown_api_is_json_404_not_empty_success(http_app):
     assert headers['Cache-Control'] == 'no-store'
 
 
-def test_real_flask_login_cookie_csrf_and_no_store(admin_user):
-    client = server.create_app().test_client()
-    body = {'email': admin_user['email'], 'password': admin_user['plain_password'], 'role':'admin'}
-    assert client.post('/api/auth/login',json=body).status_code == 403
-    response = client.post('/api/auth/login',json=body,headers={'Origin':'http://localhost:8000'})
+def test_real_fastapi_login_cookie_csrf_and_no_store(admin_user):
+    client = TestClient(server.create_app(), base_url="http://localhost:8000")
+    body = {'email': admin_user['email'], 'password': admin_user['plain_password'], 'role': 'admin'}
+    assert client.post('/api/auth/login', json=body).status_code == 403
+    response = client.post('/api/auth/login', json=body, headers={'Origin': 'http://localhost:8000'})
     assert response.status_code == 200
     assert 'HttpOnly' in response.headers['Set-Cookie']
     assert 'SameSite=Strict' in response.headers['Set-Cookie']
     assert response.headers['Cache-Control'] == 'no-store'
     assert client.get('/api/auth/me').status_code == 200
-    assert client.patch('/api/settings',json={'company_name':'attack'},headers={'Origin':'https://evil.example'}).status_code == 403
+    assert client.patch('/api/settings', json={'company_name': 'attack'}, headers={'Origin': 'https://evil.example'}).status_code == 403
 
 
-def test_transport_error_never_logs_url_cookie_or_exception_text(monkeypatch, caplog):
-    def fail(*args):
-        raise RuntimeError('SECRET-EXCEPTION-CANARY')
-    monkeypatch.setattr(server,'dispatch',fail)
-    response=server.create_app().test_client().get('/api/invitations/SECRET-PATH-CANARY',headers={'Cookie':'secret=SECRET-COOKIE-CANARY'})
-    assert response.status_code==500
-    assert 'transport_error' in caplog.text
-    assert 'SECRET-' not in caplog.text
-    assert b'SECRET-' not in response.data
+def test_transport_error_never_logs_url_cookie_or_exception_text(caplog):
+    app = server.create_app()
+
+    @app.get("/api/__crash/{secret}")
+    def crash(secret: str):
+        raise RuntimeError("SECRET-EXCEPTION-CANARY")
+    app.router.routes.insert(0, app.router.routes.pop())
+
+    client = TestClient(app, raise_server_exceptions=False)
+    response = client.get(
+        "/api/__crash/SECRET-PATH-CANARY",
+        headers={"Cookie": "secret=SECRET-COOKIE-CANARY"},
+    )
+    assert response.status_code == 500
+    server_logs = "\n".join(
+        r.getMessage() for r in caplog.records if not r.name.startswith("httpx")
+    )
+    assert "transport_error" in server_logs
+    assert "SECRET-" not in server_logs
+    assert b"SECRET-" not in response.content
 
 
 def test_every_response_carries_the_browser_side_defences(admin_user):
     """Headers the application cannot enforce on its own: framing, referrer
     leakage, and where scripts, styles and form posts may come from or go."""
-    response = server.create_app().test_client().get('/index.html')
+    response = TestClient(server.create_app()).get('/index.html')
 
     policy = response.headers['Content-Security-Policy']
     assert "frame-ancestors 'none'" in policy
     assert "object-src 'none'" in policy
     assert "form-action 'self'" in policy
     assert "base-uri 'self'" in policy
-    # A script must come from this origin AND from a file. Allowing inline
-    # scripts would allow any inline script, including one written into a page
-    # through a field somebody filled in -- which is most of what this header is
-    # for. js/__tests__/no-inline-scripts.test.js keeps inline scripts out of
-    # the pages.
     assert "script-src 'self'" in policy
     assert "script-src 'self' 'unsafe-inline'" not in policy
-    # Styles are split. No page may carry or load a <style> of its own, which is
-    # what an injected one would be; the pages' own style="" attributes are the
-    # remaining, smaller exception. The plain style-src behind them is the
-    # fallback for browsers that do not know the two specific directives.
     assert "style-src-elem 'self'" in policy
     assert "style-src-elem 'self' 'unsafe-inline'" not in policy
     assert "style-src-attr 'unsafe-inline'" in policy
     assert "style-src 'self' 'unsafe-inline'" in policy
     assert "connect-src 'self'" in policy
-    # Fonts are served from this instance, so the policy names no outside host
-    # at all -- a page that loads nothing foreign cannot leak who is reading it.
     assert "font-src 'self'" in policy
     assert "https://" not in policy
     assert response.headers['X-Frame-Options'] == 'DENY'
@@ -172,7 +178,7 @@ def test_every_response_carries_the_browser_side_defences(admin_user):
 
 
 def test_the_api_carries_them_too_and_still_forbids_caching(admin_user):
-    response = server.create_app().test_client().get('/api/auth/me')
+    response = TestClient(server.create_app()).get('/api/auth/me')
 
     assert response.headers['Cache-Control'] == 'no-store'
     assert "frame-ancestors 'none'" in response.headers['Content-Security-Policy']
@@ -180,140 +186,150 @@ def test_the_api_carries_them_too_and_still_forbids_caching(admin_user):
 
 @pytest.mark.parametrize("hops,expected", [(None, "172.18.0.1"), ("2", "203.0.113.7")])
 def test_the_client_address_survives_the_proxies_in_front(monkeypatch, hops, expected):
-    # Alone, an instance has one proxy (its Caddy). Behind the shared edge
-    # (tools/edge.py) it has two, and the client is the address the edge saw --
-    # otherwise every visitor would share one address and one login limit.
     if hops:
         monkeypatch.setenv("PARTNERTYPE_PROXY_HOPS", hops)
     else:
         monkeypatch.delenv("PARTNERTYPE_PROXY_HOPS", raising=False)
     app = server.create_app()
-    from flask import request as flask_request
-    app.add_url_rule("/__probe", "probe", lambda: flask_request.remote_addr)
 
-    response = app.test_client().get(
+    @app.get("/__probe")
+    def probe(request: Request):
+        return Response(content=request.client.host if request.client else "", media_type="text/plain")
+    app.router.routes.insert(0, app.router.routes.pop())
+
+    response = TestClient(app, client=("172.18.0.5", 0)).get(
         "/__probe",
         headers={"X-Forwarded-For": "203.0.113.7, 172.18.0.1", "X-Forwarded-Proto": "https"},
-        environ_base={"REMOTE_ADDR": "172.18.0.5"},
     )
 
-    assert response.data.decode() == expected
+    assert response.text == expected
 
 
 def test_locales_script_serves_every_locale_file():
-    import json as _json
     from pathlib import Path as _Path
-    response = server.create_app().test_client().get('/locales.js')
+
+    response = TestClient(server.create_app()).get('/locales.js')
     assert response.status_code == 200
-    assert response.mimetype == 'text/javascript'
-    body = response.get_data(as_text=True)
+    assert response.headers['content-type'].split(';')[0] == 'text/javascript'
+    body = response.text
     assert body.startswith('window.PT_LOCALES = {')
-    shipped = _json.loads(body[len('window.PT_LOCALES = '):].rstrip().rstrip(';'))
+    shipped = json.loads(body[len('window.PT_LOCALES = '):].rstrip().rstrip(';'))
     on_disk = {path.stem for path in (_Path(server.__file__).parent / 'locales').glob('*.json')}
     assert set(shipped) == on_disk
     assert shipped['pl']['meta']['name'] == 'Polski'
 
 
 def test_only_the_document_upload_may_send_more_than_one_megabyte(admin_user):
-    import base64
-    client = server.create_app().test_client()
+    client = TestClient(server.create_app(), base_url="http://localhost:8000")
     origin = {'Origin': 'http://localhost:8000'}
     body = {'email': admin_user['email'], 'password': admin_user['plain_password'], 'role': 'admin'}
     assert client.post('/api/auth/login', json=body, headers=origin).status_code == 200
     pdf = b'%PDF-1.4\n' + b'0' * (2 * 1024 * 1024)
     upload = {'title': 'Large price list', 'filename': 'price-list.pdf', 'data': base64.b64encode(pdf).decode()}
     response = client.post('/api/knowledge', json=upload, headers=origin)
-    assert response.status_code == 201, response.get_json()
-    response = client.get(f"/api/knowledge/{response.get_json()['id']}/file")
-    # Sent in pieces as it is read, never held in memory whole.
-    assert response.is_streamed
-    assert response.status_code == 200 and response.data == pdf
-    assert response.headers['Content-Length'] == str(len(pdf))
-    assert response.headers['Content-Type'] == 'application/pdf'
-    assert response.headers['Content-Disposition'].startswith('attachment;')
-    assert response.headers['Cache-Control'] == 'no-store'
-    # The file keeps its own, stricter policy instead of the page policy.
-    assert 'sandbox' in response.headers['Content-Security-Policy']
+    assert response.status_code == 201, response.json()
+    doc_id = response.json()['id']
+
+    chunks = []
+    with client.stream('GET', f"/api/knowledge/{doc_id}/file") as streamed:
+        assert streamed.status_code == 200
+        assert streamed.headers['Content-Length'] == str(len(pdf))
+        assert streamed.headers['Content-Type'] == 'application/pdf'
+        assert streamed.headers['Content-Disposition'].startswith('attachment;')
+        assert streamed.headers['Cache-Control'] == 'no-store'
+        assert 'sandbox' in streamed.headers['Content-Security-Policy']
+        for part in streamed.iter_bytes():
+            chunks.append(part)
+    assert len(chunks) > 1
+    assert b"".join(chunks) == pdf
+
     assert client.patch('/api/settings', json={'company_name': 'x' * (1024 * 1024 + 1)},
                         headers=origin).status_code == 413
 
 
+def _signed_in(user):
+    app = server.create_app()
+    client = TestClient(app, base_url="http://localhost:8000")
+    body = {'email': user['email'], 'password': user['plain_password'], 'role': user['role']}
+    resp = client.post('/api/auth/login', json=body, headers={'Origin': 'http://localhost:8000'})
+    assert resp.status_code == 200
+    cookie = resp.headers['set-cookie'].split(';', 1)[0]
+    return app, client, cookie
+
+
+def _send_unread_asgi(app, size: int, *, cookie: str | None = None, origin: str = 'http://localhost:8000'):
+    """Invoke the ASGI app with a declared Content-Length and a receive() that fails if called."""
+    raw_headers = [
+        (b"host", b"localhost:8000"),
+        (b"content-type", b"application/json"),
+        (b"content-length", str(size).encode("ascii")),
+        (b"origin", origin.encode("latin-1")),
+    ]
+    if cookie:
+        raw_headers.append((b"cookie", cookie.encode("latin-1")))
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/api/knowledge",
+        "raw_path": b"/api/knowledge",
+        "query_string": b"",
+        "headers": raw_headers,
+        "client": ("127.0.0.1", 50000),
+        "server": ("localhost", 8000),
+    }
+
+    async def unread_receive():
+        raise AssertionError("the request body was read")
+
+    captured = {"status": None, "body": bytearray()}
+
+    async def capture_send(message):
+        if message["type"] == "http.response.start":
+            captured["status"] = message["status"]
+        elif message["type"] == "http.response.body":
+            captured["body"].extend(message.get("body", b""))
+
+    asyncio.run(app(scope, unread_receive, capture_send))
+    return captured["status"], json.loads(captured["body"].decode("utf-8"))
+
+
 def test_a_body_over_the_upload_limit_is_refused_before_it_is_read(admin_user):
     from api import knowledge
-    # Even for staff, a body declared larger than the upload limit is refused
-    # from its length alone: the stream fails the test if anything reads it.
-    response = _unread_upload(_signed_in(admin_user), knowledge.MAX_UPLOAD_BODY_BYTES + 1)
-    assert response.status_code == 413
-    assert response.get_json()['error']
-
-
-class _UnreadBody(io.RawIOBase):
-    """A request body of `size` bytes that fails the test the moment anything reads it."""
-
-    def __init__(self, size):
-        super().__init__()
-        self.size = size
-        self.position = 0
-
-    def readable(self):
-        return True
-
-    def seekable(self):
-        return True
-
-    def seek(self, offset, whence=io.SEEK_SET):
-        self.position = self.size + offset if whence == io.SEEK_END else offset
-        return self.position
-
-    def tell(self):
-        return self.position
-
-    def readinto(self, buffer):
-        raise AssertionError('the request body was read')
-
-
-def _signed_in(user):
-    client = server.create_app().test_client()
-    body = {'email': user['email'], 'password': user['plain_password'], 'role': user['role']}
-    assert client.post('/api/auth/login', json=body,
-                       headers={'Origin': 'http://localhost:8000'}).status_code == 200
-    return client
-
-
-def _unread_upload(client, size, origin='http://localhost:8000'):
-    return client.post('/api/knowledge', input_stream=_UnreadBody(size),
-                       content_type='application/json', headers={'Origin': origin})
+    app, _, cookie = _signed_in(admin_user)
+    status, body = _send_unread_asgi(app, knowledge.MAX_UPLOAD_BODY_BYTES + 1, cookie=cookie)
+    assert status == 413
+    assert body['error']
 
 
 def test_a_signed_out_upload_over_one_megabyte_is_refused_unread():
-    # Without a session the larger limit is never granted, so the transport
-    # refuses the body from its declared length instead of reading 15 MB first.
-    response = _unread_upload(server.create_app().test_client(), 2 * 1024 * 1024)
-    assert response.status_code == 413
+    status, _ = _send_unread_asgi(server.create_app(), 2 * 1024 * 1024)
+    assert status == 413
 
 
 def test_a_partner_upload_over_one_megabyte_is_refused_unread(partner_user):
-    response = _unread_upload(_signed_in(partner_user), 2 * 1024 * 1024)
-    assert response.status_code == 413
+    app, _, cookie = _signed_in(partner_user)
+    status, _ = _send_unread_asgi(app, 2 * 1024 * 1024, cookie=cookie)
+    assert status == 413
 
 
 def test_a_cross_origin_upload_gets_no_larger_limit(admin_user):
-    response = _unread_upload(_signed_in(admin_user), 2 * 1024 * 1024, origin='https://evil.example')
-    assert response.status_code == 413
+    app, _, cookie = _signed_in(admin_user)
+    status, _ = _send_unread_asgi(app, 2 * 1024 * 1024, cookie=cookie, origin='https://evil.example')
+    assert status == 413
 
 
 def test_only_a_few_large_uploads_are_buffered_at_once(admin_user, monkeypatch):
-    import base64
-    # No free place: the next large upload is turned away before its body is read.
     monkeypatch.setattr(server, 'MAX_PARALLEL_LARGE_BODIES', 0)
-    client = _signed_in(admin_user)
+    _, client, _ = _signed_in(admin_user)
     pdf = b'%PDF-1.4\n' + b'0' * (2 * 1024 * 1024)
     upload = {'title': 'Large price list', 'filename': 'price-list.pdf', 'data': base64.b64encode(pdf).decode()}
     response = client.post('/api/knowledge', json=upload, headers={'Origin': 'http://localhost:8000'})
     assert response.status_code == 503
-    assert response.get_json()['code'] == 'knowledge_busy'
-    assert response.get_json()['error'] == 'Other documents are being uploaded right now. Try again in a moment.'
-    # Ordinary requests do not queue behind uploads.
+    assert response.json()['code'] == 'knowledge_busy'
+    assert response.json()['error'] == 'Other documents are being uploaded right now. Try again in a moment.'
     assert client.get('/api/knowledge').status_code == 200
 
 
@@ -321,14 +337,18 @@ def test_only_a_few_large_uploads_are_buffered_at_once(admin_user, monkeypatch):
     'sandbox allow-scripts allow-same-origin',
     "default-src *; report-uri https://example.com/sandbox",
 ])
-def test_only_the_download_policy_replaces_the_page_policy(monkeypatch, policy):
-    # Merely mentioning "sandbox" must not let a response escape the page policy.
-    def respond(handler, method, path):
-        handler.send_response(200)
-        handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Content-Security-Policy', policy)
-        handler.wfile.write(b'{}')
-    monkeypatch.setattr(server, 'dispatch', respond)
-    response = server.create_app().test_client().get('/api/anything')
+def test_only_the_download_policy_replaces_the_page_policy(policy):
+    app = server.create_app()
+
+    @app.get("/api/__csp_probe")
+    def csp_probe():
+        return Response(
+            content="{}",
+            media_type="application/json",
+            headers={"Content-Security-Policy": policy},
+        )
+    app.router.routes.insert(0, app.router.routes.pop())
+
+    response = TestClient(app).get('/api/__csp_probe')
     assert response.headers['Content-Security-Policy'].startswith("default-src 'self'")
     assert "frame-ancestors 'none'" in response.headers['Content-Security-Policy']

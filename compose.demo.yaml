@@ -38,7 +38,7 @@ services:
     command: >
       sh -c "python -m tools.migrate
       && python scripts/seed_demo.py
-      && exec gunicorn --config gunicorn.conf.py 'server:create_app()'"
+      && exec python uvicorn_server.py"
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:

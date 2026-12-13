@@ -2705,62 +2705,109 @@ def reverse(user, conversion_id):
 # ─── HTTP ────────────────────────────────────────────────────────────────────
 
 def _json_response(status, payload, headers=None):
-    from flask import Response
-    return Response(json.dumps(payload, ensure_ascii=False), status=status,
-                    headers=headers or {}, content_type="application/json; charset=utf-8")
+    from fastapi import Response
+    return Response(
+        content=json.dumps(payload, ensure_ascii=False),
+        status_code=status,
+        headers=headers or {},
+        media_type="application/json; charset=utf-8",
+    )
 
 
 def _error_response(exc):
     return _json_response(exc.status, {"error": exc.message, "code": exc.code}, exc.headers)
 
 
+def _declared_length(headers):
+    raw = headers.get("content-length")
+    if raw is None:
+        return None
+    try:
+        value = int(raw)
+        return value if value >= 0 else None
+    except ValueError:
+        return None
+
+
+async def _read_bounded_body(request, limit):
+    chunks = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > limit:
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 def register(app, config):
     """The shop-facing doors. They carry no session cookie, so they live
     outside the cookie router (which refuses a POST without a browser origin)
-    and must be registered before its /api/<path> rule."""
-    from flask import request
+    and must be registered before its /api routes."""
+    from fastapi import Request, Response
+    from fastapi.concurrency import run_in_threadpool
     from api.i18n import language_from_header, use_language
 
-    def affiliate_webhook():
-        with use_language(language_from_header(request.headers.get("Accept-Language"))):
-            declared = request.content_length
-            if declared is not None and declared > MAX_BODY_BYTES:
-                return _error_response(AffiliateError(
-                    413, "too_large", t("The request body is too large.")))
+    def _run_webhook(headers, raw_body, remote_addr):
+        with use_language(language_from_header(headers.get("Accept-Language"))):
             try:
-                status, payload = receive_webhook(request.headers, request.get_data(),
-                                                  request.remote_addr)
+                status, payload = receive_webhook(headers, raw_body, remote_addr)
             except AffiliateError as exc:
                 return _error_response(exc)
             return _json_response(status, payload)
 
-    def affiliate_redirect(code):
-        from flask import Response
-        target = follow_link(
-            code, request.remote_addr, request.method, request.headers.get("User-Agent", ""),
+    async def affiliate_webhook(request: Request):
+        declared = _declared_length(request.headers)
+        if declared is not None and declared > MAX_BODY_BYTES:
+            with use_language(language_from_header(request.headers.get("Accept-Language"))):
+                return _error_response(AffiliateError(
+                    413, "too_large", t("The request body is too large.")))
+        raw_body = await _read_bounded_body(request, MAX_BODY_BYTES)
+        if raw_body is None:
+            with use_language(language_from_header(request.headers.get("Accept-Language"))):
+                return _error_response(AffiliateError(
+                    413, "too_large", t("The request body is too large.")))
+        remote_addr = request.client.host if request.client else None
+        return await run_in_threadpool(_run_webhook, request.headers, raw_body, remote_addr)
+
+    async def affiliate_redirect(code: str, request: Request):
+        remote_addr = request.client.host if request.client else None
+        target = await run_in_threadpool(
+            follow_link,
+            code,
+            remote_addr,
+            request.method,
+            request.headers.get("User-Agent", ""),
         )
         if target is None:
-            return Response(status=404)
-        return Response(status=302, headers={"Location": target, "Cache-Control": "no-store"})
+            return Response(status_code=404)
+        return Response(status_code=302, headers={"Location": target, "Cache-Control": "no-store"})
 
-    def affiliate_stripe():
-        with use_language(language_from_header(request.headers.get("Accept-Language"))):
-            declared = request.content_length
-            if declared is not None and declared > MAX_BODY_BYTES:
-                return _error_response(AffiliateError(
-                    413, "too_large", t("The request body is too large.")))
+    def _run_stripe(headers, raw_body, remote_addr):
+        with use_language(language_from_header(headers.get("Accept-Language"))):
             try:
-                status, payload = receive_stripe(request.headers, request.get_data(),
-                                                 request.remote_addr)
+                status, payload = receive_stripe(headers, raw_body, remote_addr)
             except AffiliateError as exc:
                 return _error_response(exc)
             return _json_response(status, payload)
 
-    app.add_url_rule("/api/affiliate/webhook", "affiliate_webhook",
-                     affiliate_webhook, methods=["POST"])
-    app.add_url_rule("/api/affiliate/stripe", "affiliate_stripe",
-                     affiliate_stripe, methods=["POST"])
-    app.add_url_rule("/r/<code>", "affiliate_redirect", affiliate_redirect, methods=["GET"])
+    async def affiliate_stripe(request: Request):
+        declared = _declared_length(request.headers)
+        if declared is not None and declared > MAX_BODY_BYTES:
+            with use_language(language_from_header(request.headers.get("Accept-Language"))):
+                return _error_response(AffiliateError(
+                    413, "too_large", t("The request body is too large.")))
+        raw_body = await _read_bounded_body(request, MAX_BODY_BYTES)
+        if raw_body is None:
+            with use_language(language_from_header(request.headers.get("Accept-Language"))):
+                return _error_response(AffiliateError(
+                    413, "too_large", t("The request body is too large.")))
+        remote_addr = request.client.host if request.client else None
+        return await run_in_threadpool(_run_stripe, request.headers, raw_body, remote_addr)
+
+    app.add_api_route("/api/affiliate/webhook", affiliate_webhook, methods=["POST"], name="affiliate_webhook")
+    app.add_api_route("/api/affiliate/stripe", affiliate_stripe, methods=["POST"], name="affiliate_stripe")
+    app.add_api_route("/r/{code}", affiliate_redirect, methods=["GET", "HEAD"], name="affiliate_redirect")
 
 
 # ─── PARTNER AND ADMIN API (cookie router) ───────────────────────────────────

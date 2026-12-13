@@ -26,14 +26,14 @@ COPY --from=release-source /src/tools/ tools/
 COPY migrations/ migrations/
 COPY locales/ locales/
 COPY --from=release-source /src/deploy/ deploy/
-COPY server.py gunicorn.conf.py alembic.ini Modelfile ./
+COPY server.py uvicorn_server.py alembic.ini Modelfile ./
 COPY index.html register.html set-password.html manifest.json sw.js ./
 COPY pages/ pages/
 COPY --from=release-source /src/js/ js/
 COPY css/ css/
 COPY img/ img/
 USER 10001
-CMD ["gunicorn", "--config", "gunicorn.conf.py", "server:create_app()"]
+CMD ["python", "uvicorn_server.py"]
 
 FROM python:3.12-slim@sha256:4840d514c583a4d3d8cad3940e68dee6f0f6f3635c12fcd0a3d74c21a5b93a54 AS test
 WORKDIR /app
@@ -44,7 +44,7 @@ COPY tools/ tools/
 COPY migrations/ migrations/
 COPY locales/ locales/
 COPY deploy/ deploy/
-COPY server.py gunicorn.conf.py alembic.ini pytest.ini .coveragerc ./
+COPY server.py uvicorn_server.py alembic.ini pytest.ini .coveragerc ./
 COPY scripts/seed_demo.py scripts/seed_demo.py
 COPY index.html register.html set-password.html manifest.json sw.js ./
 COPY pages/ pages/

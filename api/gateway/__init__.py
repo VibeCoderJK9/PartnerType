@@ -21,7 +21,7 @@ from api.gateway import mcp, oauth, rest_v1
 
 
 def register(app, config):
-    """Attach every gateway surface to the Flask app."""
+    """Attach every gateway surface to the FastAPI app."""
     rest_v1.register(app, config)
     mcp.register(app, config)
     oauth.register(app, config)

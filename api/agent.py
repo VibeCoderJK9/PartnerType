@@ -49,7 +49,7 @@ OLLAMA_TIMEOUT_SECONDS = int(os.environ.get("OLLAMA_TIMEOUT_SECONDS", "120"))
 # Ceiling for the whole chat turn, tool rounds included. Without it four rounds
 # could block for 4 x OLLAMA_TIMEOUT_SECONDS while gunicorn's own timeout is
 # 180s: the single worker gets killed and every concurrent request dies with it.
-# Keep this below gunicorn's timeout in gunicorn.conf.py.
+# Keep this below Uvicorn's graceful shutdown timeout in uvicorn_server.py.
 AGENT_REQUEST_BUDGET_SECONDS = int(
     os.environ.get("AGENT_REQUEST_BUDGET_SECONDS", "150")
 )

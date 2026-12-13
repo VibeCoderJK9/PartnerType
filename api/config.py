@@ -46,7 +46,11 @@ class Config:
         if env in ('staging', 'production'):
             if any(not x.startswith('https://') for x in origins):
                 raise ValueError('HTTPS required')
-            if os.environ.get('FLASK_DEBUG', '0') not in ('0', 'false', ''):
+            if (
+                os.environ.get('FLASK_DEBUG', '0') not in ('0', 'false', '')
+                or os.environ.get('PARTNERTYPE_DEBUG', '0') not in ('0', 'false', '')
+                or os.environ.get('UVICORN_RELOAD', '0') not in ('0', 'false', '')
+            ):
                 raise ValueError('Debug forbidden')
         dsn = secret('DATABASE_URL')
         parsed = urlsplit(dsn)

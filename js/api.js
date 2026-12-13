@@ -8,7 +8,7 @@ const API_BASE = "";  // Same origin — server serves both API + static
 // A request that gets no answer must not wait for ever. Past this, the caller
 // gets an ordinary error it already knows how to show (with its "Try again"). The assistant passes its
 // own, longer budget -- a model turn is bounded by the server at 210 s
-// (gunicorn.conf.py), not by this.
+// (uvicorn_server.py), not by this.
 const DEFAULT_TIMEOUT_MS = 30000;
 
 const ApiClient = {

@@ -3,12 +3,14 @@ PartnerType -- Shared pytest fixture surface for the backend test suite.
 
 Every fixture the backend tests share is defined here.
 """
+import logging
 import os
 # Block accidental collection-time access to a working instance.
 os.environ["PARTNERTYPE_ENV"] = "test"
 os.environ["PARTNERTYPE_INSTANCE_ID"] = "test"
 os.environ.pop("DATABASE_URL_FILE", None)
 os.environ["DATABASE_URL"] = ""
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 import bcrypt
 import pytest
