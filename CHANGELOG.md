@@ -12,6 +12,12 @@ webhooks start once an administrator adds and switches on an address.
 
 ### Added
 
+- Dockerized Playwright end-to-end test suite (`./scripts/test-e2e.sh`, `compose.e2e.yaml`, `e2e/`):
+  verifies the core referral funnel (partner sign-in, lead submission, acceptance, win transition,
+  commission calculation, win confirmation, payout settlement, and partner earnings), affiliate
+  order review (self-referral flagging, confirmed approval, and rejection), and outgoing webhook
+  endpoint settings (creation, one-time secret reveal, toggle, persistence across reload, and
+  deletion) in both Polish and English against an isolated throwaway PostgreSQL container.
 - Outgoing webhooks follow every affiliate order to its end with three new events:
   `affiliate.conversion_rejected` for each order an administrator rejects,
   `affiliate.conversion_refunded` whenever the refunded total of an order grows (with the order

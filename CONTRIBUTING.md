@@ -29,6 +29,7 @@ npm ci
 ./run-tests.sh                                   # backend (Docker + throwaway PostgreSQL) and frontend
 python -m pytest tests_operations -o addopts=''  # operator tooling
 node scripts/security-sink-audit.mjs             # frontend HTML-sink gate
+./scripts/test-e2e.sh                            # browser end-to-end suite (Docker + Playwright)
 ```
 
 All of these run in CI on every pull request and must pass. While you work, run only the tests

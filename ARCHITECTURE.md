@@ -143,4 +143,5 @@ The code, comments, docs and the assistant's prompts are English. Languages are 
 ./scripts/test-postgres.sh
 npm run coverage
 python3 -m pytest tests_operations -q -o addopts=''
+./scripts/test-e2e.sh
 ```
