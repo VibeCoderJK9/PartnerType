@@ -19,6 +19,10 @@
     'refund_after_approval', 'reversed'];
   // A client-side filter value next to the statuses: it asks for review=1.
   const REVIEW = 'review';
+  // The reason an order waits for review stays on screen long enough to be read.
+  const REVIEW_TOAST_MS = 8000;
+  // Each reason is a full clause, so several of them are told apart by a semicolon.
+  const REASON_SEPARATOR = '; ';
   // The reason codes the server sends, with the text each one is drawn with.
   const FLAG_LABELS = {
     self_referral: 'aff_flag_self_referral',
@@ -164,7 +168,14 @@
     let shouldRender = true;
     try {
       const body = await request();
-      if (done) report(body, success, done);
+      if (typeof done === 'function') {
+        // The change is saved at this point; a failing report must not read as a failed action.
+        try {
+          done(body);
+        } catch {
+          showToast('success', App.t(success), '');
+        }
+      } else if (done) report(body, success, done);
       else showToast('success', App.t(success), '');
       selected = new Set();
       shouldRender = await refresh();
@@ -186,7 +197,7 @@
    * administrator has read its own reasons in the question.
    */
   function approveFlagged(item) {
-    const reasons = reasonLabels(ownFlags(item)).join(', ');
+    const reasons = reasonLabels(ownFlags(item)).join(REASON_SEPARATOR);
     if (!window.confirm(App.t('aff_flag_confirm', { order: item.order_id, reasons }))) {
       return undefined;
     }
@@ -199,9 +210,25 @@
       'rejected');
   }
 
+  /**
+   * The administrator who assigns an order learns at once that it waits for
+   * review and why. The text is built from the dictionary labels only; the
+   * codes of the answer pick the labels and are never shown themselves.
+   */
+  function reportAssignment(body) {
+    const codes = Array.isArray(body?.flags) ? body.flags : [];
+    const labels = reasonLabels(codes);
+    if (!labels.length) {
+      showToast('success', App.t('aff_assigned_toast'), '');
+      return;
+    }
+    const reasons = labels.join(REASON_SEPARATOR);
+    showToast('warning', App.t('aff_assigned_review', { reasons }), '', REVIEW_TOAST_MS);
+  }
+
   function assign(id, partnerId) {
     return act(() => ApiClient.post(`${LIST_URL}/${id}/assign`, { partner_id: partnerId }),
-      'aff_assigned_toast');
+      'aff_assigned_toast', reportAssignment);
   }
 
   function reverse(item) {
@@ -250,6 +277,22 @@
   }
 
   /**
+   * Where the order came from, read from the server's link fields: the named
+   * link, the main link, either one switched off since, or a hand assignment.
+   * Attribution is read before the link because renewals of a hand-assigned
+   * subscription carry the subscription's link.
+   */
+  function sourceLine(item) {
+    if (item.partner_id == null) return null;
+    if (item.attribution == null) return App.t('aff_order_by_hand');
+    if (item.link_id == null) return null;
+    if (item.link_name == null) {
+      return App.t(item.link_revoked ? 'aff_order_main_link_off' : 'aff_default_link_name');
+    }
+    return App.t(item.link_revoked ? 'aff_order_link_off' : 'aff_order_link', { name: item.link_name });
+  }
+
+  /**
    * The order id with how the order came to the partner: a Link or Code badge,
    * the code that decided it, a presented code that did not count and, when a
    * code won, the partner whose link lost.
@@ -263,6 +306,8 @@
       badges.push(el('span', 'badge badge-neutral', App.t('aff_attr_code')));
     }
     const lines = [];
+    const source = sourceLine(item);
+    if (source) lines.push(source);
     const codeDecided = item.attribution === 'code' && Boolean(item.coupon_code);
     if (codeDecided) lines.push(App.t('aff_code_used', { code: item.coupon_code }));
     else if (item.coupon_ref) lines.push(App.t('aff_code_given', { code: item.coupon_ref }));

@@ -271,6 +271,23 @@ describe("showToast auto-dismiss", () => {
     vi.advanceTimersByTime(300);
     expect(container.children.length).toBe(0);
   });
+
+  it("keeps a toast on screen for the duration it is given", () => {
+    vi.useFakeTimers();
+    document.body.innerHTML = '<div id="toast-container"></div>';
+
+    showToast("warning", "Czeka na sprawdzenie", "", 8000);
+    const container = document.getElementById("toast-container");
+
+    vi.advanceTimersByTime(7999);
+    expect(container.children[0].style.opacity).not.toBe("0");
+
+    vi.advanceTimersByTime(1);
+    expect(container.children[0].style.opacity).toBe("0");
+
+    vi.advanceTimersByTime(300);
+    expect(container.children.length).toBe(0);
+  });
 });
 
 // ─── COPY LOOKUP ────────────────────────────────────────────

@@ -280,7 +280,10 @@ function getAvatarColorClass(name) {
 }
 
 // ─── TOAST ───────────────────────────────────────────────
-function showToast(type, title, message) {
+// A notice the reader needs time for passes a longer duration in milliseconds.
+const TOAST_DURATION_MS = 3200;
+
+function showToast(type, title, message, duration = TOAST_DURATION_MS) {
   const icons = {
     success: `<svg width="18" height="18" fill="none" stroke="var(--success-400)" stroke-width="2" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>`,
     error:   `<svg width="18" height="18" fill="none" stroke="var(--error-400)" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>`,
@@ -318,7 +321,7 @@ function showToast(type, title, message) {
     toast.style.transform = 'translateY(8px) scale(0.96)';
     toast.style.transition = 'all 0.25s ease';
     setTimeout(() => toast.remove(), 300);
-  }, 3200);
+  }, duration);
 }
 
 // ─── MODAL ────────────────────────────────────────────────

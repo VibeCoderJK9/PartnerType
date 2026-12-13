@@ -114,8 +114,10 @@ TOOL_REGISTRY = {
         "description": (
             "Shop orders from referral links (the affiliate programme) the "
             "signed-in user may see, newest first, with the commission each "
-            "earned or would earn. A partner gets only his own. Reading only: "
-            "approving an order is the administrator's click in Commissions."
+            "earned or would earn. Each order says whether it is a renewal, how "
+            "it was attributed and which link brought it. A partner gets only "
+            "his own. Reading only: approving an order is the administrator's "
+            "click in Commissions."
         ),
         "parameters": _object_schema({
             "status": {"type": "string", "enum": list(AFFILIATE_STATUSES),
@@ -394,7 +396,11 @@ GATEWAY_TOOL_REGISTRY = {
             "Shop orders reported through partners' referral links, newest first "
             "(partners: only their own): order id, status (pending, unattributed, "
             "approved, rejected, refunded, refund_after_approval, reversed), net "
-            "amount, currency and time. The commission appears only when the "
+            "amount, currency and time, whether the order is a renewal, its "
+            "attribution (link or code; empty for an order an administrator "
+            "assigned by hand, for the renewals of its subscription and for an "
+            "order without a partner) and the link id and name (a link id "
+            "without a name is the partner's main link). The commission appears only when the "
             "administrator shares the commission group, the partner's name only "
             "with the contact group. Read only. " + _UNTRUSTED_NOTE
         ),

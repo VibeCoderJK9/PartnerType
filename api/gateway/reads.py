@@ -205,8 +205,10 @@ AFFILIATE_DEFAULT_LIMIT = 20
 
 def list_affiliate_orders(user, args) -> dict:
     """Shop orders from referral links in the caller's scope (partners: their
-    own), through the canonical read. Commission only with the commission
-    group, the partner's name only with the contact group."""
+    own), through the canonical read. Every role gets the same base keys,
+    including renewal, attribution and the link that brought the order;
+    commission only with the commission group, the partner's name only with
+    the contact group (staff rows)."""
     from api import affiliate
 
     args = dict(args or {})
@@ -216,7 +218,8 @@ def list_affiliate_orders(user, args) -> dict:
     items = []
     for row in rows:
         item = {key: row.get(key) for key in
-                ("id", "order_id", "status", "amount", "currency", "occurred_at")}
+                ("id", "order_id", "status", "amount", "currency", "occurred_at",
+                 "is_renewal", "attribution", "link_id", "link_name")}
         if "commissions" in groups:
             item["commission"] = row.get("commission")
         if "contact" in groups and "partner_name" in row:

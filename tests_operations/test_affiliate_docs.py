@@ -123,6 +123,31 @@ def test_orders_to_review_section_names_every_reason_and_setting():
     )
 
 
+def test_the_guide_explains_what_the_data_export_withholds_and_who_answers():
+    section = _guide_section("Orders to review")
+    paragraph = re.search(r"\*\*The data export\.\*\*(.*?)(?=\n\n\*\*|\Z)", section, flags=re.DOTALL)
+    assert paragraph is not None, "Missing the '**The data export.**' paragraph in '## Orders to review'"
+    missing = [
+        part for part in ("controller", "Article 15(4)", "supervisory authority", "UODO",
+                          "judicial remedy", "C-203/22", "Polish and English")
+        if part not in paragraph.group(1)
+    ]
+    assert not missing, f"Missing in the data export paragraph of docs/AFFILIATE.md: {missing}"
+
+
+def test_the_guide_says_what_is_checked_when_an_order_is_assigned_by_hand():
+    section = _guide_section("Orders to review")
+    paragraph = re.search(r"\*\*Orders assigned by hand\.\*\*(.*?)(?=\n\n\*\*|\Z)", section, flags=re.DOTALL)
+    assert paragraph is not None, "Missing the '**Orders assigned by hand.**' paragraph in '## Orders to review'"
+    missing = [
+        part for part in ("`refund_share`", "`click_orders`", "`fast_purchase`",
+                          "The self-referral check cannot run at assignment because no buyer data is stored",
+                          "**To review**", "renewal")
+        if part not in paragraph.group(1)
+    ]
+    assert not missing, f"Missing in the assigned-by-hand paragraph of docs/AFFILIATE.md: {missing}"
+
+
 def test_the_documented_hash_example_is_correct():
     section = _guide_section("Orders to review")
     match = re.search(r"SHA-256 of `([^`]+)` is `([0-9a-f]{64})`", section)
@@ -159,3 +184,49 @@ def test_documented_reasons_match_the_database():
             documented.add(row.group(1))
     assert stored, "No reason codes found in the 0026 migration"
     assert documented == stored
+
+
+def _code_number(name):
+    source = AFFILIATE_CODE.read_text(encoding="utf-8")
+    match = re.search(rf"^{name} = (\d+)$", source, re.MULTILINE)
+    assert match is not None, f"Missing {name} in api/affiliate.py"
+    return match.group(1)
+
+
+def test_the_guide_records_that_click_ids_have_no_foreign_key():
+    months = _code_number("MAX_RECURRING_MONTHS")
+    days = _code_number("CLICK_RETENTION_DAYS")
+    section = " ".join(_guide_section("What is stored").split())
+    assert "keep the click id as plain text without a foreign key" in section
+    assert f"{months} months" in section
+    assert f"{days} days" in section
+    assert "success answer" in section
+
+
+# Plain SQL (`references affiliate_clicks`, quoted or schema-qualified) and the
+# SQLAlchemy spellings (`ForeignKey("affiliate_clicks.click_id")`,
+# `ForeignKeyConstraint([...], ["affiliate_clicks.click_id"])`).
+FOREIGN_KEY_TO_CLICKS = re.compile(
+    r"references\s+[\"'`\w.]*affiliate_clicks|foreignkey[^)]*affiliate_clicks", re.DOTALL)
+
+
+def test_the_foreign_key_pattern_reads_every_common_spelling():
+    for text in (
+        "references affiliate_clicks (click_id)",
+        'references "affiliate_clicks"(click_id)',
+        "references public.affiliate_clicks",
+        'sa.foreignkey("affiliate_clicks.click_id")',
+        'sa.foreignkeyconstraint(["click_id"], ["affiliate_clicks.click_id"])',
+    ):
+        assert FOREIGN_KEY_TO_CLICKS.search(text), text
+    assert not FOREIGN_KEY_TO_CLICKS.search("create index on affiliate_clicks (click_id)")
+
+
+def test_no_migration_points_a_foreign_key_at_the_clicks():
+    files = sorted((PROJECT_ROOT / "migrations" / "versions").glob("*.py"))
+    assert files, "No migration files found"
+    offenders = [
+        path.name for path in files
+        if FOREIGN_KEY_TO_CLICKS.search(path.read_text(encoding="utf-8").lower())
+    ]
+    assert offenders == []

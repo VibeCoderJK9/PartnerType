@@ -491,3 +491,38 @@ class TestBonusGrantNotificationSnapshot:
         rows = notifications.list_notifications(partner_user["id"])
         assert rows[0]["params"]["bonus"] == "Nagroda za webinar"
         assert rows[0]["params"]["bonus_en"] == "Webinar award"
+
+
+# ─── An administrator left out of the bell ──────────────────
+
+
+def _insert_second_admin():
+    conn = get_conn()
+    try:
+        row = conn.execute(
+            "INSERT INTO users (email, password, name, role, active) "
+            "VALUES (?,?,?,?,1) RETURNING id",
+            ("second-admin@example.pl", "unused", "Second Admin", "admin"),
+        ).fetchone()
+        conn.commit()
+        return row["id"]
+    finally:
+        conn.close()
+
+
+def test_an_excluded_administrator_gets_no_copy_of_the_notice(admin_user):
+    second = _insert_second_admin()
+
+    REAL_NOTIFY_ALL_ADMINS("warning", "Check", exclude_user_id=admin_user["id"])
+    assert [row["user_id"] for row in _notification_rows()] == [second]
+
+    REAL_NOTIFY_ALL_ADMINS("warning", "Check again")
+    rows = _notification_rows()
+    assert sorted(row["user_id"] for row in rows[1:]) == sorted([admin_user["id"], second])
+
+
+@pytest.mark.parametrize("value", [True, "abc", 0, -3])
+def test_an_exclusion_that_is_not_a_user_id_is_refused(admin_user, value):
+    with pytest.raises(ValueError):
+        REAL_NOTIFY_ALL_ADMINS("warning", "Check", exclude_user_id=value)
+    assert _notification_rows() == []

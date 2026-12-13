@@ -827,19 +827,223 @@ def test_a_renewal_of_a_clean_first_payment_is_approved_as_before(
     assert _row(later)["status"] == "approved"
 
 
-def test_an_order_assigned_by_hand_starts_without_reasons(
+# ─── Orders assigned by hand ─────────────────────────────────────────────────
+
+def _partner_with_refunds(secret, partner, prefix, count=5, refunded=2):
+    """Orders `{prefix}-1`.. of a partner under his link code, the first
+    `refunded` of them fully refunded; returns the partner's link."""
+    link = link_for(partner)
+    _arrive(secret, link["code"], prefix, count)
+    for number in range(1, refunded + 1):
+        _refund(secret, f"{prefix}-{number}")
+    return link
+
+
+def _without_partner(secret, order_id, **extra):
+    """An order that reached no partner; returns its conversion id."""
+    response = post_webhook(secret, {**ORDER, "order_id": order_id,
+                                     "ref": "unknown-click-0123456789", **extra})
+    assert response.status_code == 200, response.get_json()
+    assert response.get_json()["status"] == "unattributed"
+    return response.get_json()["conversion_id"]
+
+
+def _assign_by_hand(call_api, user, conversion_id, partner_id):
+    return call_api("POST", f"/api/affiliate/conversions/{conversion_id}/assign",
+                    body={"partner_id": partner_id}, token=login(call_api, user))
+
+
+def test_an_order_assigned_to_a_partner_with_many_refunds_waits_for_review(
         secret, admin_user, partner_user, call_api):
+    _partner_with_refunds(secret, partner_user, "AR")
+    hand = _without_partner(secret, "HAND-R")
+
+    status, body = _assign_by_hand(call_api, admin_user, hand, partner_user["id"])
+
+    assert (status, body) == (200, {"id": hand, "status": "pending",
+                                    "partner_id": partner_user["id"],
+                                    "flags": ["refund_share"]})
+    row = _row(hand)
+    assert row["status"] == "pending"
+    assert row["flags"] == ["refund_share"]
+    assert row["partner_id"] == partner_user["id"]
+    assert row["attribution"] is None
+    assert row["click_id"] is None
+    listed = _staff_list(call_api, admin_user, "?review=1")["items"]
+    assert [item["order_id"] for item in listed] == ["HAND-R"]
+    assert listed[0]["flags"] == ["refund_share"]
+    assert listed[0]["attribution"] is None
+
+
+def test_an_order_assigned_to_a_partner_without_refunds_waits_for_approval_as_before(
+        secret, admin_user, partner_user, call_api, bell):
+    notify, log = bell
     set_affiliate_settings(auto_approve="1")
-    conversion_id = post_webhook(secret, {**ORDER, "order_id": "HAND-1",
-                                          "ref": "unknown-click-0123456789"}
-                                 ).get_json()["conversion_id"]
-    status, body = call_api("POST", f"/api/affiliate/conversions/{conversion_id}/assign",
-                            body={"partner_id": partner_user["id"]},
-                            token=login(call_api, admin_user))
+    conversion_id = _without_partner(secret, "HAND-1")
+
+    status, body = _assign_by_hand(call_api, admin_user, conversion_id, partner_user["id"])
+
     assert status == 200 and body["status"] == "pending"
+    assert body["flags"] == []
     assert _row(conversion_id)["flags"] == []
+    assert not any(call.kwargs.get("title_key") == "ntf_affiliate_flagged_title"
+                   for call in notify.call_args_list)
+    assert _flag_entries(log) == []
     assert _results(affiliate.approve(admin_user, [conversion_id])) == [
         (conversion_id, "approved")]
+
+
+def test_the_order_being_assigned_is_not_counted_in_its_partners_refund_share(
+        secret, admin_user, partner_user, call_api):
+    _partner_with_refunds(secret, partner_user, "OB", count=4, refunded=2)
+    hand = _without_partner(secret, "HAND-O")
+
+    status, body = _assign_by_hand(call_api, admin_user, hand, partner_user["id"])
+
+    assert status == 200 and body["flags"] == []
+    assert _row(hand)["flags"] == []
+
+
+def test_a_switched_off_refund_share_checks_nothing_at_assignment(
+        secret, admin_user, partner_user, call_api):
+    _partner_with_refunds(secret, partner_user, "SO")
+    set_fraud_settings(flag_refund_share="0")
+    hand = _without_partner(secret, "HAND-SO")
+
+    status, body = _assign_by_hand(call_api, admin_user, hand, partner_user["id"])
+
+    assert status == 200 and body["flags"] == []
+    assert _row(hand)["flags"] == []
+
+
+def test_click_reasons_stay_silent_at_assignment_even_with_a_fresh_click_for_its_ref(
+        secret, admin_user, partner_user, call_api):
+    link = _partner_with_refunds(secret, partner_user, "CK", count=1, refunded=0)
+    set_fraud_settings(click_orders_limit="2")
+    paid = _moment()
+    hand = _without_partner(secret, "HAND-C", ref="click-0123456789abcdef",
+                            occurred_at=_iso(paid))
+    click_for(link, partner_user, click_id="click-0123456789abcdef",
+              created_at=paid - timedelta(seconds=2))
+
+    status, body = _assign_by_hand(call_api, admin_user, hand, partner_user["id"])
+
+    assert status == 200 and body["flags"] == []
+    row = _row(hand)
+    assert row["flags"] == []
+    assert row["click_id"] is None
+    assert row["attribution"] is None
+
+
+def test_an_order_assigned_as_a_renewal_gets_no_reason(
+        secret, admin_user, partner_user, call_api):
+    set_affiliate_settings(recurring_months="12")
+    _partner_with_refunds(secret, partner_user, "RN")
+    first = _without_partner(secret, "HS-1", subscription_id="sub-hand-renewal")
+    second = _without_partner(secret, "HS-2", subscription_id="sub-hand-renewal")
+
+    status, body = _assign_by_hand(call_api, admin_user, first, partner_user["id"])
+    assert status == 200 and body["flags"] == ["refund_share"]
+    assert _row(first)["is_renewal"] is False
+
+    status, body = _assign_by_hand(call_api, admin_user, second, partner_user["id"])
+    assert status == 200 and body["flags"] == []
+    assert _row(second)["is_renewal"] is True
+    assert _row(second)["flags"] == []
+
+
+def test_automatic_approval_skips_an_assigned_order_that_waits_for_review(
+        secret, admin_user, partner_user, call_api):
+    set_affiliate_settings(auto_approve="1", auto_approve_days="14")
+    _partner_with_refunds(secret, partner_user, "AA")
+    hand = _without_partner(secret, "HAND-A")
+    status, body = _assign_by_hand(call_api, admin_user, hand, partner_user["id"])
+    assert status == 200 and body["flags"] == ["refund_share"]
+    _age("HAND-A", 30)
+    _age("AA-3", 30)
+
+    assert affiliate.auto_approve() == 1
+
+    assert _row(hand)["status"] == "pending"
+    assert _status_of("AA-3") == "approved"
+
+
+def test_an_assigned_order_with_a_reason_is_approved_alone_after_a_confirmation(
+        secret, admin_user, partner_user, call_api):
+    _partner_with_refunds(secret, partner_user, "PP")
+    hand = _without_partner(secret, "HAND-P")
+    status, body = _assign_by_hand(call_api, admin_user, hand, partner_user["id"])
+    assert status == 200 and body["flags"] == ["refund_share"]
+    pp3, pp4 = _id_of("PP-3"), _id_of("PP-4")
+    token = login(call_api, admin_user)
+
+    status, body = call_api("POST", APPROVE, body={"ids": [hand, pp3]}, token=token)
+    assert status == 200
+    assert dict(_results(body["results"])) == {hand: "flagged", pp3: "approved"}
+
+    status, body = call_api("POST", APPROVE,
+                            body={"ids": [hand, pp4], "confirm_flagged": True}, token=token)
+    assert status == 200
+    assert dict(_results(body["results"])) == {hand: "flagged", pp4: "approved"}
+    assert _row(hand)["status"] == "pending"
+
+    status, body = call_api("POST", APPROVE,
+                            body={"ids": [hand], "confirm_flagged": True}, token=token)
+    assert status == 200
+    assert dict(_results(body["results"])) == {hand: "approved"}
+    assert _row(hand)["status"] == "approved"
+    assert _row(hand)["lead_id"]
+
+
+def test_the_assign_audit_entry_names_no_reason(
+        secret, admin_user, partner_user, call_api, bell):
+    notify, log = bell
+    _partner_with_refunds(secret, partner_user, "AL")
+    hand = _without_partner(secret, "HAND-L")
+
+    status, body = _assign_by_hand(call_api, admin_user, hand, partner_user["id"])
+
+    assert status == 200 and body["flags"] == ["refund_share"]
+    [entry] = [call.args for call in log.call_args_list if call.args[1] == "affiliate.assign"]
+    assert entry[4] == f"HAND-L → {partner_user['id']}"
+    assert not any(code in entry[4] for code in affiliate.FLAG_CODES)
+
+
+def test_a_partners_export_holds_no_reason_after_a_flagged_assignment(
+        secret, admin_user, partner_user, call_api, mocker):
+    from api import gdpr
+    mocker.stopall()
+    _partner_with_refunds(secret, partner_user, "GE")
+    hand = _without_partner(secret, "HAND-G")
+    status, body = _assign_by_hand(call_api, admin_user, hand, partner_user["id"])
+    assert status == 200 and body["flags"] == ["refund_share"]
+    with get_conn() as conn:
+        assert conn.execute(
+            "SELECT count(*) AS n FROM audit_log WHERE action = 'affiliate.flag'"
+        ).fetchone()["n"] == 1
+
+    document = gdpr.export_person(partner_user["email"])
+
+    assert "HAND-G" in [row["order_id"] for row in document["affiliate_orders"]]
+    assert _reasons_in(document) == []
+
+
+def test_only_the_administrator_assigns_an_order(
+        secret, admin_user, manager_user, partner_user, call_api):
+    _partner_with_refunds(secret, partner_user, "PM")
+    hand = _without_partner(secret, "HAND-M")
+
+    for user in (manager_user, partner_user):
+        status, _ = _assign_by_hand(call_api, user, hand, partner_user["id"])
+        assert status == 403
+    status, _ = call_api("POST", f"/api/affiliate/conversions/{hand}/assign",
+                         body={"partner_id": partner_user["id"]})
+    assert status == 401
+
+    row = _row(hand)
+    assert row["status"] == "unattributed"
+    assert row["flags"] == []
+    assert row["partner_id"] is None
 
 
 # ─── The staff list: reasons and the "to review" filter ──────────────────────
@@ -1402,6 +1606,88 @@ def test_every_active_administrator_gets_one_bell_and_nobody_else(
     assert entry["detail"] == "REAL-1 | fast_purchase"
 
 
+def test_an_assigned_order_with_a_reason_rings_the_bell_for_the_other_administrators(
+        secret, admin_user, partner_user, call_api, bell):
+    notify, log = bell
+    _partner_with_refunds(secret, partner_user, "BA")
+    hand = _without_partner(secret, "HAND-B")
+
+    status, body = _assign_by_hand(call_api, admin_user, hand, partner_user["id"])
+
+    assert status == 200 and body["flags"] == ["refund_share"]
+    notify.assert_called_once_with(
+        "warning", "Zamówienie do sprawdzenia: HAND-B",
+        "Otwórz zamówienie w Afiliacji, aby zobaczyć powody.", REVIEW_LINK,
+        title_key="ntf_affiliate_flagged_title", body_key="ntf_affiliate_flagged_body",
+        params={"order": "HAND-B"}, exclude_user_id=admin_user["id"])
+    assert _flag_entries(log) == [
+        (None, "affiliate.flag", "affiliate_conversion", hand, "HAND-B | refund_share")]
+
+
+def _flag_bells_and_audit():
+    with get_conn() as conn:
+        rows = [dict(row) for row in conn.execute(
+            """SELECT user_id, params FROM notifications
+                WHERE title_key = 'ntf_affiliate_flagged_title' ORDER BY id""").fetchall()]
+        audit_rows = [dict(row) for row in conn.execute(
+            "SELECT * FROM audit_log WHERE action = 'affiliate.flag'").fetchall()]
+    return rows, audit_rows
+
+
+def test_the_assigning_administrator_gets_no_bell_and_another_administrator_gets_one(
+        secret, admin_user, partner_user, call_api, mocker):
+    mocker.stopall()
+    with get_conn() as conn:
+        second = conn.execute(
+            """INSERT INTO users (email, password, name, role, level, active)
+               VALUES ('admin.two@test.pl', 'x', 'Second Admin', 'admin', 'bronze', 1)
+               RETURNING id""").fetchone()["id"]
+    _partner_with_refunds(secret, partner_user, "BT")
+    hand = _without_partner(secret, "HAND-T")
+
+    status, body = _assign_by_hand(call_api, admin_user, hand, partner_user["id"])
+
+    assert status == 200 and body["flags"] == ["refund_share"]
+    rows, audit_rows = _flag_bells_and_audit()
+    assert [row["user_id"] for row in rows] == [second]
+    assert json.loads(rows[0]["params"]) == {"order": "HAND-T"}
+    assert len(audit_rows) == 1
+    assert audit_rows[0]["user_id"] is None
+    assert audit_rows[0]["detail"] == "HAND-T | refund_share"
+
+
+def test_a_sole_administrator_who_assigns_gets_no_bell_and_the_audit_keeps_the_entry(
+        secret, admin_user, partner_user, call_api, mocker):
+    mocker.stopall()
+    _partner_with_refunds(secret, partner_user, "BS")
+    hand = _without_partner(secret, "HAND-S")
+
+    status, body = _assign_by_hand(call_api, admin_user, hand, partner_user["id"])
+
+    assert status == 200 and body["flags"] == ["refund_share"]
+    rows, audit_rows = _flag_bells_and_audit()
+    assert rows == []
+    assert [row["detail"] for row in audit_rows] == ["HAND-S | refund_share"]
+    listed = _staff_list(call_api, admin_user, "?review=1")["items"]
+    assert [item["order_id"] for item in listed] == ["HAND-S"]
+
+
+def test_a_failing_bell_never_fails_an_assignment(
+        secret, admin_user, partner_user, call_api, bell):
+    notify, log = bell
+    notify.side_effect = RuntimeError("bell down")
+    _partner_with_refunds(secret, partner_user, "BF")
+    hand = _without_partner(secret, "HAND-F")
+
+    status, body = _assign_by_hand(call_api, admin_user, hand, partner_user["id"])
+
+    assert status == 200 and body["flags"] == ["refund_share"]
+    assert _row(hand)["status"] == "pending"
+    assert _row(hand)["flags"] == ["refund_share"]
+    assert _flag_entries(log) == [
+        (None, "affiliate.flag", "affiliate_conversion", hand, "HAND-F | refund_share")]
+
+
 def test_a_failing_bell_never_fails_the_order(secret, partner_user, bell, caplog):
     notify, log = bell
     notify.side_effect = RuntimeError("buyer-secret-detail")
@@ -1432,6 +1718,7 @@ def test_a_failing_audit_write_never_fails_the_order(secret, partner_user, bell)
 PARTNER_ORDER_KEYS = {
     "id", "order_id", "status", "amount", "currency", "occurred_at", "commission",
     "is_renewal", "attribution"}
+PARTNER_READ_KEYS = PARTNER_ORDER_KEYS | {"link_id", "link_name"}
 
 
 def _reasons_in(value):
@@ -1474,7 +1761,7 @@ def test_read_orders_gives_a_partner_the_same_plain_items(flagged_and_clean, par
     assert {item["order_id"]: item["status"] for item in items} == {
         "SAFE-1": "approved", "SAFE-2": "pending"}
     for item in items:
-        assert set(item) == PARTNER_ORDER_KEYS
+        assert set(item) == PARTNER_READ_KEYS
     assert _reasons_in(items) == []
 
 
@@ -1494,6 +1781,37 @@ def test_the_gdpr_export_of_a_partner_holds_no_reason(secret, partner_user, mock
     assert [row["order_id"] for row in document["affiliate_orders"]] == ["GDPR-1"]
     assert all("flags" not in row for row in document["affiliate_orders"])
     assert _reasons_in(document) == []
+
+
+def test_the_gdpr_export_leaves_out_the_reasons_an_e_mail_in_the_order_id_would_pull_in(
+        secret, partner_user, admin_user, mocker):
+    from api import gdpr
+    mocker.stopall()
+    order_id = f"{partner_user['email'].upper()}-7"
+    arrived = _report(secret, order_id, _fast_click(partner_user))
+    assert _flags_of(order_id) == ["fast_purchase"]
+    with get_conn() as conn:
+        [flag_row] = conn.execute(
+            "SELECT detail FROM audit_log WHERE action = 'affiliate.flag'").fetchall()
+    assert partner_user["email"].upper() in flag_row["detail"]
+    [approved] = affiliate.approve(admin_user, [arrived["conversion_id"]], confirm_flagged=True)
+    assert approved["result"] == "approved"
+    with get_conn() as conn:
+        [raw] = conn.execute(
+            "SELECT detail FROM audit_log WHERE action = 'affiliate.approve'").fetchall()
+    assert raw["detail"].endswith(" | fast_purchase")
+
+    document = gdpr.export_person(partner_user["email"])
+
+    assert "affiliate.flag" not in [entry["action"] for entry in document["audit_entries"]]
+    [approval] = [entry for entry in document["audit_entries"]
+                  if entry["action"] == "affiliate.approve"]
+    assert approval["detail"].endswith(f" | {approved['commission']:.2f}")
+    assert _reasons_in(document) == []
+    assert document["notice"]["pl"] and document["notice"]["en"]
+    [row] = document["affiliate_orders"]
+    assert row["id"] == arrived["conversion_id"]
+    assert row["order_id"] is None
 
 
 def test_outgoing_events_of_a_flagged_order_carry_no_reason(
