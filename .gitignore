@@ -30,3 +30,7 @@ instances/
 
 # Local operator binaries (age)
 tools/bin/
+
+# Playwright artifacts
+playwright-report/
+test-results/

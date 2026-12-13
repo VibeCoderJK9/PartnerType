@@ -1,0 +1,12 @@
+FROM mcr.microsoft.com/playwright:v1.52.0-noble
+
+WORKDIR /e2e
+RUN npm init -y >/dev/null 2>&1 \
+ && npm install --no-save --no-audit --no-fund @playwright/test@1.52.0
+
+COPY playwright.config.mjs ./
+COPY locales/ ./locales/
+COPY e2e/ ./e2e/
+
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+ENTRYPOINT ["npx", "playwright", "test"]
