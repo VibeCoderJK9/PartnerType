@@ -36,5 +36,6 @@ def test_the_person_is_told_to_try_again_and_the_question_is_not_kept(monkeypatc
     status, body = agent.handle_chat(None, partner_user, {"prompt": "Pokaż moje leady"})
 
     assert status == 429 and body["code"] == "local_model_busy"
-    session = agent._sessions.get(agent._session_key(partner_user))
+    session = agent._load_conversation(partner_user)
+    assert session is not None
     assert all(message.get("content") != "Pokaż moje leady" for message in session["messages"])

@@ -385,6 +385,9 @@ def erase_person(email: str, actor=None, confirm: bool = False):
                 (t(_ANONYMISED), erased_email(account["id"]), account["id"]),
             )
             conn.execute("DELETE FROM sessions WHERE user_id = ?", (account["id"],))
+            from api.postgres import system_context
+            with system_context("gdpr erasure agent conversations"):
+                conn.execute("DELETE FROM agent_conversations WHERE user_id = ?", (account["id"],))
             conn.execute("DELETE FROM notifications WHERE user_id = ?", (account["id"],))
             conn.execute("DELETE FROM registration_field_values WHERE user_id = ?",
                          (account["id"],))

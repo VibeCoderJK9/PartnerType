@@ -278,6 +278,9 @@ def run_maintenance():
         removed['expired_sessions'] = conn.execute(
             'DELETE FROM sessions WHERE expires_at < ? OR absolute_expires_at < ?',
             (now, now)).rowcount
+        removed['expired_agent_conversations'] = conn.execute(
+            "DELETE FROM agent_conversations WHERE last_active < now() - INTERVAL '30 minutes'"
+        ).rowcount
         removed['spent_password_resets'] = conn.execute(
             'DELETE FROM password_resets WHERE used_at IS NOT NULL OR expires_at < ?',
             (now,)).rowcount
