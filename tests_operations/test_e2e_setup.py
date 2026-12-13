@@ -20,6 +20,8 @@ def test_e2e_compose_uses_tmpfs_postgres_and_pinned_playwright_image():
     assert ":latest" not in compose and ":latest" not in dockerfile_e2e
     assert "tmpfs:" in compose and "/var/lib/postgresql/data" in compose
     assert "PARTNERTYPE_BASE_URL: http://app:8000" in compose
+    assert "init: true" in compose
+    assert "shm_size:" in compose
 
 
 def test_e2e_runner_script_is_executable_and_cleans_up_volumes():

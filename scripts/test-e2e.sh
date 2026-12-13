@@ -7,6 +7,11 @@ if [ "${1:-}" = "--url" ]; then
   shift
   TARGET_URL="${1:?missing URL after --url}"
   shift
+  if [ -z "${PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH:-}" ] \
+     && [ ! -d "${HOME}/Library/Caches/ms-playwright" ] \
+     && [ -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ]; then
+    export PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+  fi
   E2E_BASE_URL="$TARGET_URL" exec npx playwright test "$@"
 fi
 

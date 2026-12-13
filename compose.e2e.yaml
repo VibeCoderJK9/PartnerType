@@ -46,6 +46,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.e2e
+    init: true
+    shm_size: "1gb"
     environment:
       E2E_BASE_URL: http://app:8000
       CI: "${CI:-}"
