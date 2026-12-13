@@ -9,6 +9,7 @@ from api.db import get_conn
 from api.tests.integration.affiliate_helpers import (
     click_for, client, conversions, coupon_for, link_for, login, set_affiliate_settings,
 )
+from api.tests.integration.webhook_helpers import endpoint_for, outbox
 
 STRIPE_SECRET = "whsec_" + "test" * 7  # a made-up fixture, built so scanners do not flag it
 
@@ -214,6 +215,76 @@ def test_a_partial_refund_before_its_session_is_kept_in_proportion(stripe, partn
     response = _send(_session(ref=link_for(partner_user)["code"]))
     assert response.get_json()["status"] == "pending"
     assert conversions()[0]["refunded_amount"] == 100
+
+
+def test_a_stripe_refund_after_approval_sends_one_refunded_event(
+    stripe, partner_user, admin_user,
+):
+    _send(_session(ref=link_for(partner_user)["code"]))
+    affiliate.approve(admin_user, [conversions()[0]["id"]])
+    endpoint_for(events=("affiliate.conversion_refunded",))
+
+    assert _send(_refund(refunded=12300)).get_json()["status"] == "refund_after_approval"
+    [event] = outbox()
+    data = json.loads(event["body"])["data"]
+    assert (event["type"], data["status"], data["refunded_amount"], data["order_id"]) == (
+        "affiliate.conversion_refunded", "refund_after_approval", "100.00", "cs_test_1")
+
+    _send(_refund(refunded=12300))
+    assert len(outbox()) == 1
+
+
+def test_a_refund_held_for_a_stripe_payment_is_sent_when_its_session_arrives(
+    stripe, partner_user,
+):
+    endpoint_for(events=("affiliate.conversion_created", "affiliate.conversion_refunded"))
+
+    assert _send(_refund()).get_json() == {"status": "ignored"}
+    assert outbox() == []
+    response = _send(_session(ref=link_for(partner_user)["code"]))
+    assert response.get_json()["status"] == "refunded"
+
+    events = outbox()
+    assert [event["type"] for event in events] == [
+        "affiliate.conversion_created", "affiliate.conversion_refunded"]
+    data = json.loads(events[1]["body"])["data"]
+    assert (data["status"], data["refunded_amount"]) == ("refunded", "200.00")
+
+
+def test_a_stripe_order_paid_within_seconds_of_its_click_sends_created_then_flagged(
+    stripe, partner_user,
+):
+    endpoint_for(events=(
+        "affiliate.conversion_created", "affiliate.conversion_flagged"))
+    # The session is stamped a minute ago, so a click 62 seconds old is two seconds before it.
+    click = click_for(link_for(partner_user), partner_user, age_seconds=62)
+
+    response = _send(_session(ref=click))
+
+    assert response.status_code == 200
+    assert response.get_json()["status"] == "pending"
+    assert conversions()[0]["flags"] == ["fast_purchase"]
+    events = outbox()
+    assert [event["type"] for event in events] == [
+        "affiliate.conversion_created", "affiliate.conversion_flagged"]
+    created, flagged = (json.loads(event["body"])["data"] for event in events)
+    assert flagged == created
+    assert (flagged["status"], flagged["order_id"]) == ("pending", "cs_test_1")
+    for event in events:
+        assert "fast_purchase" not in event["body"] and "flags" not in event["body"]
+
+
+def test_a_rejected_stripe_order_sends_one_rejected_event(stripe, partner_user, admin_user):
+    _send(_session(ref=link_for(partner_user)["code"]))
+    endpoint_for(events=("affiliate.conversion_rejected",))
+
+    affiliate.reject(admin_user, [conversions()[0]["id"]])
+
+    [event] = outbox()
+    data = json.loads(event["body"])["data"]
+    assert event["type"] == "affiliate.conversion_rejected"
+    assert (data["status"], data["previous_status"], data["order_id"]) == (
+        "rejected", "pending", "cs_test_1")
 
 
 def test_an_order_uses_up_every_refund_held_for_its_payment(stripe, partner_user):
@@ -1085,7 +1156,8 @@ def test_assigning_unattributed_stripe_checkout_subscription_attributes_future_r
     initial_occurred_at = conversions()[0]["occurred_at"]
 
     assigned = affiliate.assign(admin_user, conv_id, partner_user["id"])
-    assert assigned == {"id": conv_id, "status": "pending", "partner_id": partner_user["id"]}
+    assert assigned == {"id": conv_id, "status": "pending",
+                        "partner_id": partner_user["id"], "flags": []}
 
     [sub] = _subscriptions()
     assert (sub["source"], sub["subscription_id"], sub["partner_id"], sub["link_id"]) == (

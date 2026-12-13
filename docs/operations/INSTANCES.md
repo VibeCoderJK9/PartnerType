@@ -161,6 +161,13 @@ Rolling the database back past migration `0026_affiliate_fraud_flags` drops the 
 affiliate orders; every order keeps its status. Upgrading again starts existing orders without
 reasons, so check the pending list by hand before switching auto-approval back on.
 
+Rolling the database back past migration `0027_webhook_order_events` deletes the stored and queued
+affiliate order events `affiliate.conversion_rejected`, `affiliate.conversion_refunded` and
+`affiliate.conversion_flagged` with their delivery history, and takes those three events off every
+webhook address. An address that listened only to them is switched off and keeps `lead.created` as
+its event, so its URL and secret stay; after upgrading again, an administrator ticks its events and
+switches it on.
+
 Deleting data is separate and requires repeating the identifier:
 
 ```sh

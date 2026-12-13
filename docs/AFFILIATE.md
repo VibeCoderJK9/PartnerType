@@ -372,6 +372,14 @@ manually appear in the partner's overall totals and stay outside individual link
 assistant and the read-only gateway expose the same per-link numbers through `list_affiliate_links`
 and `GET /api/v1/affiliate/links` within the caller's role; see [docs/MCP.md](MCP.md).
 
+**Which link brought an order.** In **Sales from referrals** each order shows under its id the link
+that brought it: `Link: <name>` for a named link, **Main link** for the partner's main link, and the
+name followed by "(switched off)" once that link is switched off. An order an administrator
+assigned by hand, and the renewals of its subscription, show **Assigned by hand**. An order decided
+by a discount code also shows the partner's link when the visitor came through a link of the same
+partner. The line is derived when the list is shown, so an assignment writes nothing extra to the
+order.
+
 **QR codes.** Every active link offers downloadable **SVG** and **PNG** QR codes generated on the
 server with `segno`, encoding only the short `/r/<code>` address. Partners download QR codes for
 their own active links; administrators and managers download QR codes for any active link. Responses
@@ -393,8 +401,9 @@ and a sandboxed `Content-Security-Policy`.
 ## Orders to review
 
 An order can carry one or more **review reasons**. The order stays pending and a person decides
-it. Reasons are decided once, when the order arrives, from
-the settings below, and each one is a stable code.
+it. Reasons are decided once, when the order arrives or when an administrator assigns an order
+without a partner (see **Orders assigned by hand**), from the settings below, and each one is a
+stable code.
 
 | Code | What staff read | Rule | Settings |
 |---|---|---|---|
@@ -404,9 +413,9 @@ the settings below, and each one is a stable code.
 | `fast_purchase` | Paid within seconds of the click | A link order with a click id is paid at the moment of the click or fewer than the configured seconds after it. A payment time earlier than the click gives no signal. | `flag_fast_purchase` (on), `fast_purchase_seconds` (10, range 1 to 120) |
 
 All four switches are on by default. Set them in **Affiliate › Settings** under **Orders to
-review**; the administrator changes them, and a change applies to orders that arrive afterwards.
-Orders that existed before the upgrade, and orders an administrator assigns by hand, start without
-reasons.
+review**; the administrator changes them, and a change applies to orders that arrive or are
+assigned afterwards. Orders that existed before the upgrade start without reasons, and orders
+assigned by hand before the upgrade keep the state they had.
 
 **Payment time.** The generic webhook uses `occurred_at` (or the arrival time when it is left
 out). A Stripe Checkout order uses the `created` time of the event, and a Stripe invoice uses its
@@ -420,14 +429,52 @@ decision on the first payment; it can be rejected, and approval waits for that d
 first payment is approved, the renewal follows the usual rules. When it is rejected, the renewal
 earns nothing.
 
+**Orders assigned by hand.** When an administrator assigns an order without a partner, PartnerType
+checks the reasons that can be computed at that moment, with the same switches and thresholds as
+for an arriving order. In practice this is `refund_share`, judged against the partner the order
+goes to, with the assigned order itself left out of that partner's history. An assigned order keeps
+an empty attribution and holds no click id, so `click_orders` and `fast_purchase` have no click to
+judge. The self-referral check cannot run at assignment because no buyer data is stored: the buyer
+e-mail hash is compared once when an order arrives and kept nowhere. An assigned order with a
+reason waits in **To review** and is approved one at a time after a confirmation, like a shop
+order; an order without a reason waits for approval as before. A renewal is never checked.
+
 **Who sees the reasons.** Administrators and managers read them in **Affiliate › Sales from
 referrals**, where the **To review** filter lists the pending orders with reasons. Every administrator
 gets a bell notice with a link to that filter, and the audit log records the entry `affiliate.flag`
-with the order id and the codes. The AI assistant also gives the reasons to an administrator or
-manager who asks about orders. Partners see the order as waiting for approval, and every route keeps
+with the order id and the codes. When an administrator assigns an order by hand, that administrator
+reads the reasons in a message at once and the bell goes to the other administrators, so with a
+single administrator the message, the **To review** filter and the audit entry record the order.
+The AI assistant also gives the reasons to an administrator or manager who asks about orders.
+Partners see the order as waiting for approval, and every route keeps
 the reasons to staff: the panel and the AI assistant show them to administrators and managers only,
-and the MCP gateway, `/api/v1`, the GDPR export and outgoing webhook events carry the same order
-fields for every role, reasons left out.
+and the MCP gateway, `/api/v1` and outgoing webhook events carry the same order fields for every
+role, with the reasons kept to staff.
+
+**The data export.** A partner's data export lists each affiliate order with its source: the
+attribution (link or discount code), the discount code id and the code text the shop sent, the
+named link's id and name, and the external subscription id. Each subscription appears with its
+attribution and discount code id. Shop values that hold an `@` are exported empty, because a shop
+may put a buyer's e-mail address into an id, and an order or subscription whose link belongs to
+another partner shows no link. Notification titles and texts and the details of affiliate audit
+entries repeat the order id, so every e-mail address in them other than the partner's own reads
+`[e-mail]`. The attribution is empty for an order an administrator assigned by hand and for the
+renewals of its subscription. The review reasons stay with staff: `affiliate.flag` entries
+stay out of the export, and `affiliate.approve` entries keep the order id and the commission. The
+entries `affiliate.assign`, `affiliate.approve` and `affiliate.reverse` come in for the partner's
+own orders only, matched on who owns the order, so an order id that holds the partner's address
+leaves another partner's order, partner id and commission out of the export. The export carries a notice in Polish and English that names the withheld category, the reason
+(Article 15(4) GDPR protects the rights and freedoms of others, here the working of fraud
+detection), the option to address the request to the controller first, a complaint to the
+supervisory authority in the person's country (in Poland: Prezes UODO) and a judicial remedy. The
+company that deploys PartnerType is the controller of the data in its installation and answers
+data requests; PartnerType is the software it runs. CJEU C-203/22 (judgment of 27 February 2025,
+point 2 of the ruling and paragraphs 73 to 76) holds that a controller who takes the view that
+information owed to the data subject contains data of third parties or trade secrets gives that
+information to the competent supervisory authority or court, which balances the interests involved.
+PartnerType follows that approach for the withheld review signals: when the supervisory authority
+or a court asks, the controller shows them the signals, which administrators read in **Sales from
+referrals**. A person decides every order that carries a review reason.
 
 **How approval works.** An order to review is approved on its own with its **Approve** button,
 after a confirmation that names the reasons. Bulk approval, and the daily automatic approval, leave
@@ -479,7 +526,9 @@ administrator decides.
 - **Assign**: an order without a partner goes to the partner you choose and waits for approval. If
   the order is an unattributed first subscription payment, assigning it also records the
   subscription so subsequent renewals go to that partner (without overwriting a subscription
-  already owned by another or erased partner).
+  already owned by another or erased partner). The order is checked for review reasons at that
+  moment (see **Orders assigned by hand**); with a reason it waits in **To review** and you read the
+  reason in a message right away.
 - **Approve automatically after N days** (off by default; 14 days suggested, your refund window):
   the daily maintenance (`python3 -m tools.instance --env <env> --id <instance> maintenance`)
   approves pending orders older than that, except those with any refund, orders to review, renewals
@@ -489,8 +538,9 @@ administrator decides.
   the order time or from when the order reached PartnerType, whichever is later, so an order
   reported late still gets the whole window.
 
-No integration ever changes an approved amount. Approvals, reversals and payouts can also reach
-your own systems as signed events; see [docs/WEBHOOKS.md](WEBHOOKS.md).
+No integration ever changes an approved amount. Approvals, rejections, refunds, orders waiting for
+review, reversals and payouts can also reach your own systems as signed events; see
+[docs/WEBHOOKS.md](WEBHOOKS.md).
 
 ## Refunds
 
@@ -511,15 +561,20 @@ webhook body (HMAC-SHA256 under a key derived from the instance session secret, 
 a guessed buyer e-mail against it). An order may also carry review reason codes. The buyer's e-mail (as
 `buyer_email_sha256` or from Stripe) is read in memory for one comparison and kept nowhere; buyer
 names and IP addresses are never read, and webhook bodies are kept nowhere. A subscription record
-stores only the source, subscription id, partner/link/click reference and start time. A referral
+stores only the source, subscription id, partner/link/click reference, start time, whether a link
+or a discount code brought it and the id of that discount code. A referral
 link stores its code, partner, name, page in the shop, who created it and when it was created or
 switched off; link names and pages in the shop are included in a partner's data export and erased
-when the partner is erased. A discount code stores its text, partner, optional Stripe promotion
+when the partner is erased. The export also lists the source of each of the partner's orders and
+subscriptions (see Orders to review). A discount code stores its text, partner, optional Stripe promotion
 code id, and who created and revoked it and when. A click stores a random click id, the link and
 the time: no IP address, browser or referrer. The browser's `User-Agent` header is read in memory
 for one decision (bot or visitor) and kept nowhere. Rate limits use a keyed hash of the visitor's
 address (for IPv6, of its /64 network, which one host usually holds whole) that is discarded within
 two days. Clicks are deleted after 400 days.
+Orders and subscriptions keep the click id as plain text without a foreign key to the click: a
+renewal takes the click id of its subscription for up to 60 months, so it is recorded, and the shop
+gets its success answer, after the click itself was deleted.
 A refund that arrives before its order keeps only the order id (or Stripe payment) and the amounts.
 
 ## Limits and safety

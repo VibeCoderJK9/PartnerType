@@ -17,13 +17,35 @@ from api.agent_tools import execute_tool
 from api.db import get_conn
 from api.postgres import IntegrityError, user_context
 from api.tests.integration.affiliate_helpers import (
-    ORDER, client, enable, link_for, login, post_webhook, set_affiliate_settings,
+    ORDER, click_for, client, enable, flag_order, link_for, login, post_webhook,
+    set_affiliate_settings,
 )
 from api.tests.integration.conftest import lead_payload
 from api.tests.integration.webhook_helpers import endpoint_for, outbox, recording_sender
 
 
 ENVELOPE_KEYS = {"api_version", "created", "data", "id", "type"}
+
+ORDER_LIFECYCLE_EVENTS = (
+    "affiliate.conversion_rejected",
+    "affiliate.conversion_refunded",
+    "affiliate.conversion_flagged",
+)
+
+ACCEPTED_EVENTS = (
+    "lead.created",
+    "lead.stage_changed",
+    "lead.won",
+    "lead.lost",
+    "affiliate.conversion_created",
+    "affiliate.conversion_approved",
+    "affiliate.conversion_reversed",
+    "affiliate.conversion_rejected",
+    "affiliate.conversion_refunded",
+    "affiliate.conversion_flagged",
+    "payout.paid",
+    "partner.activated",
+)
 
 EXPECTED_KEYS = {
     "lead.created": {
@@ -50,6 +72,18 @@ EXPECTED_KEYS = {
     "affiliate.conversion_reversed": {
         "conversion_id", "partner_id", "lead_id", "amount", "currency",
         "commission", "order_id",
+    },
+    "affiliate.conversion_rejected": {
+        "conversion_id", "status", "previous_status", "partner_id",
+        "amount", "currency", "order_id",
+    },
+    "affiliate.conversion_refunded": {
+        "conversion_id", "status", "partner_id", "lead_id", "amount",
+        "refunded_amount", "currency", "is_renewal", "order_id",
+    },
+    "affiliate.conversion_flagged": {
+        "conversion_id", "status", "partner_id", "amount", "currency",
+        "is_renewal", "source", "attribution", "order_id",
     },
     "payout.paid": {
         "payout_id", "partner_id", "period_type", "period_key",
@@ -114,8 +148,10 @@ def test_event_body_length_is_capped_at_16384_chars():
     assert exc.value.diag.constraint_name == "webhook_events_body_check"
 
 
-@pytest.mark.parametrize("bad_type", ["lead.deleted", "payout.reversed", ""])
-def test_event_type_must_be_in_the_allowed_ten(bad_type):
+@pytest.mark.parametrize("bad_type", [
+    "lead.deleted", "payout.reversed", "", "affiliate.conversion_paid",
+])
+def test_event_type_must_be_a_known_event_or_the_test_event(bad_type):
     with pytest.raises(errors.CheckViolation) as exc, get_conn() as conn:
         _insert_event(conn, event_id="evt_" + "3" * 32, event_type=bad_type)
     assert exc.value.diag.constraint_name == "webhook_events_type_check"
@@ -126,17 +162,32 @@ def test_webhook_test_is_an_accepted_event_type():
         _insert_event(conn, event_id="evt_" + "4" * 32, event_type="webhook.test")
 
 
+@pytest.mark.parametrize("event_type", ORDER_LIFECYCLE_EVENTS)
+def test_each_order_lifecycle_event_type_is_accepted(event_type):
+    with get_conn() as conn:
+        _insert_event(conn, event_id="evt_" + "5" * 32, event_type=event_type)
+
+
 @pytest.mark.parametrize("bad_events", [
     [],
     ["lead.deleted"],
     ["webhook.test"],
-    list(webhooks.EVENTS) + ["extra.event"],
-    list(webhooks.EVENTS) + ["lead.created"],
+    list(ACCEPTED_EVENTS) + ["extra.event"],
+    list(ACCEPTED_EVENTS) + ["lead.created"],
 ])
-def test_endpoint_events_must_be_one_to_nine_known_names(bad_events):
+def test_endpoint_events_must_be_one_to_twelve_known_names(bad_events):
     with pytest.raises(errors.CheckViolation) as exc, get_conn() as conn:
         _insert_endpoint(conn, events=bad_events)
     assert exc.value.diag.constraint_name == "webhook_endpoints_events_check"
+
+
+def test_an_endpoint_may_listen_to_all_twelve_events():
+    with get_conn() as conn:
+        endpoint_id = _insert_endpoint(conn, events=ACCEPTED_EVENTS)
+        row = conn.execute(
+            "SELECT events FROM webhook_endpoints WHERE id = ?", (endpoint_id,),
+        ).fetchone()
+    assert row["events"] == list(ACCEPTED_EVENTS)
 
 
 @pytest.mark.parametrize("bad_url", [
@@ -332,6 +383,22 @@ def test_the_outbox_rolls_back_with_its_write(partner_user):
         assert conn.execute(
             "SELECT count(*) FROM leads WHERE id = ?", (new_id,)
         ).fetchone()[0] == 0
+
+
+def test_each_order_lifecycle_event_is_stored_through_the_outbox(caplog):
+    caplog.set_level(logging.WARNING, logger="api.webhooks")
+    endpoint_for(events=ORDER_LIFECYCLE_EVENTS, enabled=True)
+    for name in ORDER_LIFECYCLE_EVENTS:
+        with get_conn() as conn:
+            webhooks.enqueue(conn, name, {"conversion_id": 1})
+            conn.commit()
+
+    assert [event["type"] for event in outbox()] == list(ORDER_LIFECYCLE_EVENTS)
+    assert not [
+        record for record in caplog.records
+        if record.name == "api.webhooks"
+        and record.getMessage().startswith("webhook_enqueue_failed")
+    ]
 
 
 def test_the_outbox_opens_a_transaction_when_none_is_open():
@@ -1356,7 +1423,7 @@ def test_partner_activated_on_active_partner_creation_only():
     assert _assert_event(stored[0]) == {"partner_id": active_partner["id"]}
 
 
-def _exercise_all_nine_events(
+def _exercise_every_event(
     call_api,
     admin_user,
     *,
@@ -1469,20 +1536,57 @@ def _exercise_all_nine_events(
     )
     assert status == 200, reverse_body
 
+    rejected_resp = post_webhook(secret, {**ORDER, "order_id": "reject.buyer@example.test"})
+    assert rejected_resp.status_code == 200, rejected_resp.get_json()
+    rejected_id = rejected_resp.get_json()["conversion_id"]
+    status, reject_body = call_api(
+        "POST",
+        "/api/affiliate/conversions/reject",
+        token=admin_token,
+        body={"ids": [rejected_id]},
+    )
+    assert status == 200, reject_body
+    assert reject_body["results"] == [{"id": rejected_id, "result": "rejected"}]
+
+    click = click_for(link, partner, age_seconds=2)
+    flagged_resp = post_webhook(
+        secret, {**ORDER, "order_id": "flag.buyer@example.test", "ref": click},
+    )
+    assert flagged_resp.status_code == 200, flagged_resp.get_json()
+    assert flagged_resp.get_json()["status"] == "pending"
+    flagged_id = flagged_resp.get_json()["conversion_id"]
+    flag_order(flagged_id, *affiliate.FLAG_CODES)
+    part_refund = post_webhook(
+        secret,
+        {"event": "order.refunded", "order_id": "flag.buyer@example.test",
+         "amount": "100.00"},
+    )
+    assert part_refund.status_code == 200, part_refund.get_json()
+    status, flagged_reject = call_api(
+        "POST",
+        "/api/affiliate/conversions/reject",
+        token=admin_token,
+        body={"ids": [flagged_id]},
+    )
+    assert status == 200, flagged_reject
+    assert flagged_reject["results"] == [{"id": flagged_id, "result": "rejected"}]
+
     return {
         "partner_id": partner["id"],
         "lead_won_id": lead_won["id"],
         "lead_lost_id": lead_lost["id"],
         "conversion_id": conv_id,
+        "rejected_id": rejected_id,
+        "flagged_id": flagged_id,
         "payout_id": payout_body["payout"]["id"],
     }
 
 
-def test_privacy_sweep_keeps_all_personal_data_out_of_all_nine_events(
+def test_privacy_sweep_keeps_all_personal_data_out_of_every_event(
     call_api, admin_user,
 ):
     endpoint_for(events=webhooks.EVENTS, enabled=True)
-    _exercise_all_nine_events(
+    _exercise_every_event(
         call_api, admin_user, partner_email="partner.nazwiskowy@test.pl",
     )
 
@@ -1507,6 +1611,12 @@ def test_privacy_sweep_keeps_all_personal_data_out_of_all_nine_events(
         "Nazwiskowy",
         "partner.nazwiskowy@test.pl",
         "buyer@example.test",
+        "reject.buyer@example.test",
+        "flag.buyer@example.test",
+        *affiliate.FLAG_CODES,
+        "flags",
+        "reason",
+        "fraud",
     )
     for secret_value in forbidden:
         assert secret_value not in combined
@@ -1547,7 +1657,7 @@ def test_never_breaks_any_write_when_network_functions_raise(
         patch("socket.getaddrinfo", side_effect=_guard_global_dns),
         patch("socket.create_connection", conn_mock),
     ):
-        ids = _exercise_all_nine_events(
+        ids = _exercise_every_event(
             call_api,
             admin_user,
             partner_email="partner.netfail@test.pl",
@@ -1569,6 +1679,16 @@ def test_never_breaks_any_write_when_network_functions_raise(
             "SELECT status FROM affiliate_conversions WHERE id = ?", (ids["conversion_id"],),
         ).fetchone()["status"] == "reversed"
         assert conn.execute(
+            "SELECT status FROM affiliate_conversions WHERE id = ?", (ids["rejected_id"],),
+        ).fetchone()["status"] == "rejected"
+        flagged = conn.execute(
+            "SELECT status, refunded_amount, cardinality(flags) AS reasons "
+            "FROM affiliate_conversions WHERE id = ?", (ids["flagged_id"],),
+        ).fetchone()
+        assert flagged["status"] == "rejected"
+        assert flagged["refunded_amount"] == 100
+        assert flagged["reasons"] > 0
+        assert conn.execute(
             "SELECT id FROM commission_payouts WHERE id = ?", (ids["payout_id"],),
         ).fetchone() is not None
 
@@ -1581,7 +1701,7 @@ def test_never_breaks_any_write_when_outbox_fails(call_api, admin_user):
     with patch(
         "api.webhooks.uuid.uuid4", side_effect=RuntimeError("outbox failure"),
     ) as uuid_mock:
-        ids = _exercise_all_nine_events(
+        ids = _exercise_every_event(
             call_api,
             admin_user,
             partner_email="partner.outboxfail@test.pl",
@@ -1601,6 +1721,16 @@ def test_never_breaks_any_write_when_outbox_fails(call_api, admin_user):
         assert conn.execute(
             "SELECT status FROM affiliate_conversions WHERE id = ?", (ids["conversion_id"],),
         ).fetchone()["status"] == "reversed"
+        assert conn.execute(
+            "SELECT status FROM affiliate_conversions WHERE id = ?", (ids["rejected_id"],),
+        ).fetchone()["status"] == "rejected"
+        flagged = conn.execute(
+            "SELECT status, refunded_amount, cardinality(flags) AS reasons "
+            "FROM affiliate_conversions WHERE id = ?", (ids["flagged_id"],),
+        ).fetchone()
+        assert flagged["status"] == "rejected"
+        assert flagged["refunded_amount"] == 100
+        assert flagged["reasons"] > 0
         assert conn.execute(
             "SELECT id FROM commission_payouts WHERE id = ?", (ids["payout_id"],),
         ).fetchone() is not None

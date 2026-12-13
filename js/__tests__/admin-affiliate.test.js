@@ -148,6 +148,70 @@ describe("affiliate sales", () => {
     host.querySelector('tr[data-id="1"] button').click();
     await flush();
     expect(ApiClient.post).toHaveBeenCalledWith("/api/affiliate/conversions/1/assign", { partner_id: 6 });
+    expect(showToast).toHaveBeenCalledWith("success", pl.aff_assigned_toast, "");
+  });
+
+  /** Mount an unassigned order, choose partner 6 and press Assign with the given answer. */
+  async function assignWithAnswer(answer) {
+    const host = await mount([order({ status: "unattributed", partner_id: null, partner_name: null,
+      commission: null })]);
+    ApiClient.post.mockImplementation((url) => (url.endsWith("/assign")
+      ? Promise.resolve(answer) : Promise.resolve({})));
+    host.querySelector('tr[data-id="1"] select').value = "6";
+    host.querySelector('tr[data-id="1"] button').click();
+    await flush();
+    return host;
+  }
+
+  it("tells the administrator why an assigned order waits for review", async () => {
+    ApiClient.get.mockClear();
+    await assignWithAnswer({ id: 1, status: "pending", partner_id: 6, flags: ["refund_share"] });
+    expect(showToast).toHaveBeenCalledWith("warning",
+      App.t("aff_assigned_review", { reasons: pl.aff_flag_refund_share }), "", 8000);
+    expect(showToast).not.toHaveBeenCalledWith("success", pl.aff_assigned_toast, "");
+    // The list is read again after the assignment, as after every decision.
+    expect(ApiClient.get.mock.calls.filter(([url]) => url.startsWith("/api/affiliate/conversions"))
+      .length).toBeGreaterThan(1);
+  });
+
+  it("names each reason once and reads an unknown code as another reason", async () => {
+    await assignWithAnswer({ id: 1, status: "pending", partner_id: 6,
+      flags: ["refund_share", "<img src=x onerror=alert(1)>", "refund_share"] });
+    expect(showToast).toHaveBeenCalledWith("warning", App.t("aff_assigned_review",
+      { reasons: [pl.aff_flag_refund_share, pl.aff_flag_other].join("; ") }), "", 8000);
+  });
+
+  it("does not report a saved assignment as failed when its message cannot be shown", async () => {
+    ApiClient.get.mockClear();
+    const host = await mount([order({ status: "unattributed", partner_id: null, partner_name: null,
+      commission: null })]);
+    ApiClient.post.mockImplementation((url) => Promise.resolve(url.endsWith("/assign")
+      ? { id: 1, status: "pending", partner_id: 6, flags: ["refund_share"] } : {}));
+    showToast.mockImplementationOnce(() => { throw new Error("toast broke"); });
+    host.querySelector('tr[data-id="1"] select').value = "6";
+    host.querySelector('tr[data-id="1"] button').click();
+    await flush();
+    expect(showToast).toHaveBeenCalledWith("success", pl.aff_assigned_toast, "");
+    expect(showToast).not.toHaveBeenCalledWith("error", expect.anything(), expect.anything());
+    expect(ApiClient.get.mock.calls.filter(([url]) => url.startsWith("/api/affiliate/conversions"))
+      .length).toBeGreaterThan(1);
+  });
+
+  it("keeps the success message when the assigned order has no reason", async () => {
+    await assignWithAnswer({ id: 1, status: "pending", partner_id: 6, flags: [] });
+    expect(showToast).toHaveBeenCalledWith("success", pl.aff_assigned_toast, "");
+    expect(showToast).not.toHaveBeenCalledWith("warning", expect.anything(), expect.anything());
+  });
+
+  it("words the assignment message and the refund-share hint as decided in both languages", () => {
+    expect(dictionary("pl").aff_assigned_review).toBe("Zamówienie czeka na sprawdzenie: {reasons}");
+    expect(dictionary("en").aff_assigned_review).toBe("The order waits for review: {reasons}");
+    expect(dictionary("pl").aff_flag_refund_share_hint).toBe("Sprawdza ostatnie zamówienia "
+      + "jednorazowe i pierwsze płatności partnera, gdy przychodzi nowe zamówienie albo "
+      + "administrator przypisuje zamówienie ręcznie.");
+    expect(dictionary("en").aff_flag_refund_share_hint).toBe("Looks at the partner's recent "
+      + "one-time orders and first payments when a new order arrives or an administrator "
+      + "assigns an order by hand.");
   });
 
   it("does not assign until a partner is chosen", async () => {
@@ -544,6 +608,29 @@ describe("affiliate sales", () => {
       expect(linesOf(cell)).toEqual([]);
     });
 
+    it("names the link that brought the order", async () => {
+      const host = await mount([order({ attribution: "link", link_id: 7, link_name: "Newsletter",
+        link_revoked: false })]);
+      const cell = orderCellOf(host, 1);
+      expect(badgesOf(cell)).toEqual([pl.aff_attr_link]);
+      expect(linesOf(cell)).toEqual([App.t("aff_order_link", { name: "Newsletter" })]);
+      expect(linesOf(cell)).toEqual(["Link: Newsletter"]);
+    });
+
+    it("words the source lines as decided in both languages", () => {
+      const en = dictionary("en");
+      expect(en.aff_order_link).toBe("Link: {name}");
+      expect(en.aff_order_link_off).toBe("Link: {name} (switched off)");
+      expect(en.aff_order_main_link_off).toBe("Main link (switched off)");
+      expect(en.aff_order_by_hand).toBe("Assigned by hand");
+      expect(en.aff_default_link_name).toBe("Main link");
+      expect(pl.aff_order_link).toBe("Link: {name}");
+      expect(pl.aff_order_link_off).toBe("Link: {name} (wyłączony)");
+      expect(pl.aff_order_main_link_off).toBe("Link główny (wyłączony)");
+      expect(pl.aff_order_by_hand).toBe("Przypisane ręcznie");
+      expect(pl.aff_default_link_name).toBe("Link główny");
+    });
+
     it("marks a code order with a Code badge and names the code", async () => {
       const host = await mount([order({ attribution: "code", coupon_code: "SUMMER10",
         coupon_ref: "summer10" })]);
@@ -574,11 +661,77 @@ describe("affiliate sales", () => {
       expect(badgesOf(orderCellOf(host, 2))).toEqual([pl.aff_attr_link]);
     });
 
-    it("leaves an order without attribution as plain text", async () => {
-      const host = await mount([order()]);
+    it("leaves an unattributed order as plain text", async () => {
+      const host = await mount([order({ status: "unattributed", partner_id: null,
+        partner_name: null })]);
       const cell = orderCellOf(host, 1);
       expect(cell.textContent).toBe("A-1001");
       expect(cell.children).toHaveLength(0);
+    });
+
+    it("names the main link of the partner", async () => {
+      const host = await mount([order({ attribution: "link", link_id: 3, link_name: null,
+        link_revoked: false })]);
+      expect(linesOf(orderCellOf(host, 1))).toEqual([pl.aff_default_link_name]);
+    });
+
+    it("marks a link switched off since the order", async () => {
+      const host = await mount([
+        order({ attribution: "link", link_id: 7, link_name: "Newsletter", link_revoked: true }),
+        order({ id: 2, order_id: "A-1002", attribution: "link", link_id: 3, link_name: null,
+          link_revoked: true }),
+      ]);
+      expect(linesOf(orderCellOf(host, 1))).toEqual([
+        App.t("aff_order_link_off", { name: "Newsletter" })]);
+      expect(linesOf(orderCellOf(host, 1))).toEqual(["Link: Newsletter (wyłączony)"]);
+      expect(linesOf(orderCellOf(host, 2))).toEqual([pl.aff_order_main_link_off]);
+    });
+
+    it("says an order was assigned by hand", async () => {
+      const host = await mount([order({ attribution: null, link_id: null, link_name: null,
+        link_revoked: false })]);
+      const cell = orderCellOf(host, 1);
+      expect(badgesOf(cell)).toEqual([]);
+      expect(linesOf(cell)).toEqual([pl.aff_order_by_hand]);
+    });
+
+    it("says a renewal of a hand-assigned subscription was assigned by hand", async () => {
+      const host = await mount([order({ is_renewal: true, attribution: null, link_id: 3,
+        link_name: null, link_revoked: false })]);
+      const cell = orderCellOf(host, 1);
+      expect(badgesOf(cell)).toEqual([pl.aff_renewal_badge]);
+      expect(linesOf(cell)).toEqual([pl.aff_order_by_hand]);
+    });
+
+    it("shows the partner's link next to the code that decided the order", async () => {
+      const host = await mount([order({ attribution: "code", coupon_code: "SUMMER10",
+        link_id: 7, link_name: "Newsletter", link_revoked: false })]);
+      const cell = orderCellOf(host, 1);
+      expect(badgesOf(cell)).toEqual([pl.aff_attr_code]);
+      expect(linesOf(cell)).toEqual([
+        App.t("aff_order_link", { name: "Newsletter" }),
+        App.t("aff_code_used", { code: "SUMMER10" }),
+      ]);
+    });
+
+    it("shows no link line for a code order or a link order without a link row", async () => {
+      const host = await mount([
+        order({ attribution: "code", coupon_code: "SUMMER10", link_id: null, link_name: null }),
+        order({ id: 2, order_id: "A-1002", attribution: "link", link_id: null, link_name: null }),
+      ]);
+      expect(linesOf(orderCellOf(host, 1))).toEqual([App.t("aff_code_used", { code: "SUMMER10" })]);
+      expect(linesOf(orderCellOf(host, 2))).toEqual([]);
+    });
+
+    it("keeps hostile and non-ASCII link names as text", async () => {
+      const host = await mount([
+        order({ attribution: "link", link_id: 7, link_name: "<img src=x onerror=alert(1)>" }),
+        order({ id: 2, order_id: "A-1002", attribution: "link", link_id: 8,
+          link_name: "Wiosna – promocja ✓" }),
+      ]);
+      expect(host.querySelector("img, script, b")).toBeNull();
+      expect(linesOf(orderCellOf(host, 1))).toEqual(["Link: <img src=x onerror=alert(1)>"]);
+      expect(linesOf(orderCellOf(host, 2))).toEqual(["Link: Wiosna – promocja ✓"]);
     });
 
     it("gives a renewal both its own badge and the attribution badge", async () => {
@@ -715,7 +868,7 @@ describe("orders to review", () => {
     await flush();
     expect(window.confirm).toHaveBeenCalledWith(App.t("aff_flag_confirm", {
       order: "A-1001",
-      reasons: `${pl.aff_flag_self_referral}, ${pl.aff_flag_fast_purchase}`,
+      reasons: `${pl.aff_flag_self_referral}; ${pl.aff_flag_fast_purchase}`,
     }));
   });
 

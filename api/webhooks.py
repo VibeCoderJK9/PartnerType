@@ -40,9 +40,44 @@ EVENTS = (
     "affiliate.conversion_created",
     "affiliate.conversion_approved",
     "affiliate.conversion_reversed",
+    "affiliate.conversion_rejected",
+    "affiliate.conversion_refunded",
+    "affiliate.conversion_flagged",
     "payout.paid",
     "partner.activated",
 )
+CONVERSION_CREATED_KEYS = (
+    "conversion_id",
+    "status",
+    "partner_id",
+    "amount",
+    "currency",
+    "is_renewal",
+    "source",
+    "attribution",
+    "order_id",
+)
+CONVERSION_REJECTED_KEYS = (
+    "conversion_id",
+    "status",
+    "previous_status",
+    "partner_id",
+    "amount",
+    "currency",
+    "order_id",
+)
+CONVERSION_REFUNDED_KEYS = (
+    "conversion_id",
+    "status",
+    "partner_id",
+    "lead_id",
+    "amount",
+    "refunded_amount",
+    "currency",
+    "is_renewal",
+    "order_id",
+)
+CONVERSION_FLAGGED_KEYS = CONVERSION_CREATED_KEYS
 TEST_EVENT = "webhook.test"
 API_VERSION = 1
 SECRET_PREFIX = "ptwh_"
@@ -275,19 +310,20 @@ def on_conversion_created(conn, conversion_id):
         ).fetchone()
         if row is None:
             return []
+        values = {
+            "conversion_id": row["id"],
+            "status": row["status"],
+            "partner_id": row["partner_id"],
+            "amount": _money(row["amount"]),
+            "currency": row["currency"],
+            "is_renewal": bool(row["is_renewal"]),
+            "source": row["source"],
+            "attribution": row["attribution"],
+            "order_id": _safe_order_id(row["order_id"]),
+        }
         return [(
             "affiliate.conversion_created",
-            {
-                "conversion_id": row["id"],
-                "status": row["status"],
-                "partner_id": row["partner_id"],
-                "amount": _money(row["amount"]),
-                "currency": row["currency"],
-                "is_renewal": bool(row["is_renewal"]),
-                "source": row["source"],
-                "attribution": row["attribution"],
-                "order_id": _safe_order_id(row["order_id"]),
-            },
+            {key: values[key] for key in CONVERSION_CREATED_KEYS},
         )]
 
     emit(conn, ("affiliate.conversion_created",), _build)
@@ -349,6 +385,96 @@ def on_conversion_reversed(conn, conversion_id, commission):
         )]
 
     emit(conn, ("affiliate.conversion_reversed",), _build)
+
+
+def on_conversion_rejected(conn, conversion_id, previous_status):
+    """Append affiliate.conversion_rejected inside the caller's transaction."""
+    def _build(c):
+        row = c.execute(
+            """SELECT id, status, partner_id, amount, currency, order_id
+                 FROM affiliate_conversions
+                WHERE id = ? AND status = 'rejected'""",
+            (conversion_id,),
+        ).fetchone()
+        if row is None:
+            return []
+        values = {
+            "conversion_id": row["id"],
+            "status": row["status"],
+            "previous_status": previous_status,
+            "partner_id": row["partner_id"],
+            "amount": _money(row["amount"]),
+            "currency": row["currency"],
+            "order_id": _safe_order_id(row["order_id"]),
+        }
+        return [(
+            "affiliate.conversion_rejected",
+            {key: values[key] for key in CONVERSION_REJECTED_KEYS},
+        )]
+
+    emit(conn, ("affiliate.conversion_rejected",), _build)
+
+
+def on_conversion_refunded(conn, conversion_id):
+    """Append affiliate.conversion_refunded inside the caller's transaction."""
+    def _build(c):
+        row = c.execute(
+            """SELECT id, status, partner_id, lead_id, amount, refunded_amount,
+                      currency, is_renewal, order_id
+                 FROM affiliate_conversions
+                WHERE id = ? AND refunded_amount > 0""",
+            (conversion_id,),
+        ).fetchone()
+        if row is None:
+            return []
+        values = {
+            "conversion_id": row["id"],
+            "status": row["status"],
+            "partner_id": row["partner_id"],
+            "lead_id": row["lead_id"],
+            "amount": _money(row["amount"]),
+            "refunded_amount": _money(row["refunded_amount"]),
+            "currency": row["currency"],
+            "is_renewal": bool(row["is_renewal"]),
+            "order_id": _safe_order_id(row["order_id"]),
+        }
+        return [(
+            "affiliate.conversion_refunded",
+            {key: values[key] for key in CONVERSION_REFUNDED_KEYS},
+        )]
+
+    emit(conn, ("affiliate.conversion_refunded",), _build)
+
+
+def on_conversion_flagged(conn, conversion_id):
+    """Append affiliate.conversion_flagged inside the caller's transaction; the event names no review reason."""
+    def _build(c):
+        row = c.execute(
+            """SELECT id, status, partner_id, amount, currency, is_renewal,
+                      source, attribution, order_id
+                 FROM affiliate_conversions
+                WHERE id = ? AND status = 'pending' AND cardinality(flags) > 0""",
+            (conversion_id,),
+        ).fetchone()
+        if row is None:
+            return []
+        values = {
+            "conversion_id": row["id"],
+            "status": row["status"],
+            "partner_id": row["partner_id"],
+            "amount": _money(row["amount"]),
+            "currency": row["currency"],
+            "is_renewal": bool(row["is_renewal"]),
+            "source": row["source"],
+            "attribution": row["attribution"],
+            "order_id": _safe_order_id(row["order_id"]),
+        }
+        return [(
+            "affiliate.conversion_flagged",
+            {key: values[key] for key in CONVERSION_FLAGGED_KEYS},
+        )]
+
+    emit(conn, ("affiliate.conversion_flagged",), _build)
 
 
 def on_payout_paid(conn, payout_id):

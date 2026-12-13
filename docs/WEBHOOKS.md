@@ -28,6 +28,9 @@ Every event carries identifiers, stages, amounts and currency only. Lead and pay
 | `affiliate.conversion_created` | A new shop order is recorded from the generic affiliate webhook or Stripe Checkout | `conversion_id`, `status`, `partner_id`, `amount`, `currency`, `is_renewal`, `source`, `attribution`, `order_id` |
 | `affiliate.conversion_approved` | An affiliate order is approved manually (`automatic: false`) or by auto-approval (`automatic: true`) | `conversion_id`, `partner_id`, `lead_id`, `amount`, `currency`, `commission`, `is_renewal`, `order_id`, `automatic` |
 | `affiliate.conversion_reversed` | An administrator reverses an approved affiliate order | `conversion_id`, `partner_id`, `lead_id`, `amount`, `currency`, `commission`, `order_id` |
+| `affiliate.conversion_rejected` | An administrator rejects a pending or unattributed affiliate order (one event per order rejected) | `conversion_id`, `status`, `previous_status`, `partner_id`, `amount`, `currency`, `order_id` |
+| `affiliate.conversion_refunded` | The refunded total of an affiliate order grows: a partial or full refund, a refund after approval, or a refund kept before its order and applied when the order arrives | `conversion_id`, `status`, `partner_id`, `lead_id`, `amount`, `refunded_amount`, `currency`, `is_renewal`, `order_id` |
+| `affiliate.conversion_flagged` | An affiliate order lands in **To review**: it arrives from a shop with a review reason, or an administrator assigns it to a partner and a review reason applies | `conversion_id`, `status`, `partner_id`, `amount`, `currency`, `is_renewal`, `source`, `attribution`, `order_id` |
 | `payout.paid` | An administrator records a commission payout | `payout_id`, `partner_id`, `period_type`, `period_key`, `amount`, `currency`, `lead_count` |
 | `partner.activated` | An account becomes an active partner | `partner_id` |
 
@@ -37,6 +40,40 @@ Event details:
 - **Shop order identifiers (`order_id`):** Conversion payloads carry the shop's `order_id`. When an order identifier contains `@`, PartnerType sends `"order_id": null` so e-mail-like strings stay inside the installation.
 - **Initial stages and repeated wins:** Placing a lead directly into a stage (accepting a submitted lead, assigning a lead as a producer, or approving an affiliate order) emits `lead.stage_changed` with `"from_stage": null`. Every entry into a `win` stage emits `lead.won` again, including when a reopened lead is won a second time.
 - **Partner activation (`partner.activated`):** Fires when an administrator or manager approves a pending partner or restores a suspended partner in Users, when a pending partner accepts an invitation, or when an administrator creates an active partner account directly.
+- **Rejected orders (`affiliate.conversion_rejected`):** `status` is `rejected` and `previous_status` is `pending` or `unattributed`. An administrator rejecting several orders at once sends one event for each order that changed.
+- **Refunds (`affiliate.conversion_refunded`):** `refunded_amount` is the total refunded so far, and it already includes the latest refund. `status` is the order status after the refund (`pending`, `unattributed`, `refunded` or `refund_after_approval`). `partner_id` is `null` for an order without a partner. A refund that adds nothing to the total sends no event.
+- **Orders to review (`affiliate.conversion_flagged`):** The payload has the same fields as `affiliate.conversion_created`. Administrators and managers read the reasons in **Affiliate › Sales from referrals**. An order that arrives with a refund kept for it also sends `affiliate.conversion_refunded`; subscribe to both events to see the refunded total.
+
+## Order lifecycle
+
+Each event is stored in the same database transaction as the change it reports, so a saved change queues its events once, in the order shown.
+
+| What happens to the order | Status afterwards | Events, in this order |
+|---|---|---|
+| An order arrives with a partner | `pending` | `affiliate.conversion_created` |
+| An order arrives with a partner and a review reason | `pending` | `affiliate.conversion_created`, `affiliate.conversion_flagged` |
+| An order arrives without a partner | `unattributed` | `affiliate.conversion_created` |
+| An order arrives after a refund kept for it that covers the whole order | `refunded` | `affiliate.conversion_created`, `affiliate.conversion_refunded` |
+| An order arrives after a partial refund kept for it | `pending` or `unattributed` | `affiliate.conversion_created`, `affiliate.conversion_refunded`, then `affiliate.conversion_flagged` when the order waits for review |
+| An administrator assigns an unattributed order to a partner, and a review reason applies | `pending` | `affiliate.conversion_flagged` |
+| An administrator assigns an unattributed order to a partner, and no review reason applies | `pending` | none |
+| The order is approved, manually or automatically | `approved` | `lead.created`, `lead.stage_changed`, `lead.won`, `affiliate.conversion_approved` |
+| An administrator rejects a pending or unattributed order | `rejected` | `affiliate.conversion_rejected` |
+| A partial refund arrives before approval | unchanged | `affiliate.conversion_refunded` |
+| A full refund arrives before approval | `refunded` | `affiliate.conversion_refunded` |
+| A refund arrives after approval | `refund_after_approval` | `affiliate.conversion_refunded` |
+| A further refund raises the total of an order with a refund after approval | `refund_after_approval` | `affiliate.conversion_refunded` |
+| An administrator reverses a fully refunded approved order | `reversed` | `lead.stage_changed`, `lead.lost`, `affiliate.conversion_reversed` |
+| The same refunded total arrives again, or a refund of `0.00` | unchanged | none |
+| A refund arrives for a `rejected`, `refunded` or `reversed` order | unchanged | none |
+| A refund arrives before its order | none yet | none until the order arrives (see the arrival rows above) |
+
+### Ordering and duplicates
+
+- PartnerType queues the events of one change in the order shown above and delivers them concurrently, so any two events of one change can arrive in a different order, on the first attempt as well as after a retry.
+- For each `conversion_id`, keep the highest `refunded_amount` you have seen and ignore an `affiliate.conversion_refunded` event that carries a lower one. `refunded_amount` is the total refunded so far, so you can read it as it is. Take `status` from the event with the highest `refunded_amount`, and keep the later step of the table when an earlier step arrives after it (for example `affiliate.conversion_created` after `affiliate.conversion_approved`).
+- The envelope `created` field has one-second resolution and every event takes its own timestamp, so the events of one change usually, but not always, carry the same value. Rank them by the sequence in the table above.
+- De-duplicate by `PartnerType-Event-Id`, as for every event.
 
 ## What a delivery looks like
 
@@ -224,7 +261,7 @@ Events carry identifiers, stages, amounts and currency so client and partner per
 - `GET /api/v1/partners` — list partners in the programme.
 - `GET /api/v1/products`, `GET /api/v1/reminders`, `GET /api/v1/stats` — read products, reminders, and statistics.
 
-Affiliate conversion events (`affiliate.conversion_created`, `affiliate.conversion_approved`, `affiliate.conversion_reversed`) and `payout.paid` carry their amounts directly in the webhook payload because `/api/v1` exposes leads, partners, products, reminders and statistics only.
+Affiliate conversion events (`affiliate.conversion_created`, `affiliate.conversion_approved`, `affiliate.conversion_reversed`, `affiliate.conversion_rejected`, `affiliate.conversion_refunded`, `affiliate.conversion_flagged`) and `payout.paid` carry their amounts directly in the webhook payload because `/api/v1` exposes leads, partners, products, reminders and statistics only.
 
 ## History and retention
 

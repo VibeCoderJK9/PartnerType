@@ -1284,6 +1284,17 @@ def _held_by_first_payment_cond(alias):
             " AND cardinality(h.flags) > 0))")
 
 
+def owned_link_join(alias):
+    """SQL join: the link row of an order or subscription, joined only when
+    that link belongs to the same partner, so no reader shows another
+    partner's link. `alias` is the outer table alias, always a literal from
+    code; anything other than a plain SQL identifier is refused."""
+    if not isinstance(alias, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", alias):
+        raise ValueError(f"not a table alias: {alias!r}")
+    return (f"LEFT JOIN affiliate_links al ON al.id = {alias}.link_id"
+            f" AND al.partner_id = {alias}.partner_id")
+
+
 def _first_payment_flags(conn, subscription_id):
     """The review reasons of the subscription's pending first payment, or an
     empty list when that payment is decided or has none."""
@@ -1320,8 +1331,9 @@ def _refund_share_hit(rows, percent, min_orders, window):
 
 
 def _fraud_flags(conn, settings, event, partner_id, click_id, attribution):
-    """The review reasons of an order that has just arrived, in `FLAG_CODES`
-    order; an order with any reason waits for a person.
+    """The review reasons of an order that has just arrived or is being
+    assigned by hand, in `FLAG_CODES` order; an order with any reason waits
+    for a person.
 
     Fast purchase: a link order with a click id whose payment time lies at or
     after its click and less than the configured number of seconds after it
@@ -1337,9 +1349,9 @@ def _fraud_flags(conn, settings, event, partner_id, click_id, attribution):
     the click lock while this counts.
 
     Refund share: when the partner's latest orders (renewals left out, the
-    arriving order not yet among them) ended in a full refund often enough,
-    the new link or code order of that partner is flagged. Nothing about it is
-    stored.
+    order being judged not yet among them) ended in a full refund often
+    enough, the new link or code order of that partner is flagged. Nothing
+    about it is stored.
 
     Self-referral: an order whose buyer e-mail hash (sent by the shop, or made
     in memory from Stripe's own e-mail fields) equals the hash of the
@@ -1384,6 +1396,26 @@ def _fraud_flags(conn, settings, event, partner_id, click_id, attribution):
         if row is not None and 0 <= row["seconds"] < int(settings[KEY_FAST_PURCHASE_SECONDS]):
             flags.append("fast_purchase")
     return [code for code in FLAG_CODES if code in flags]
+
+
+def _review_flags(conn, event, partner_id, click_id, attribution, is_renewal):
+    """The review reasons of an order that is about to wait for a person,
+    whether a shop order that has just arrived or an order an administrator
+    assigns by hand; a renewal gets none.
+
+    Reads through the caller's open `conn` and never commits.
+
+    A caller that already holds conversion row locks passes `click_id=None`:
+    the click lock is taken here and must come after every other lock.
+    """
+    if is_renewal:
+        return []
+    if click_id:
+        # Taken last, and only here: concurrent orders of one click are
+        # counted one after the other.
+        _lock(conn, f"affiliate-click:{click_id}")
+    return _fraud_flags(
+        conn, _read_settings(conn), event, partner_id, click_id, attribution)
 
 
 def record_order(event, body_sha256, source="webhook", payment_ref=None, other_refs=(),
@@ -1506,14 +1538,8 @@ def record_order(event, body_sha256, source="webhook", payment_ref=None, other_r
             event["amount"])
         if refunded is not None and refunded >= event["amount"]:
             status = "refunded"
-        flags = []
-        if status == "pending" and not is_renewal:
-            if click_id:
-                # Taken last, and only here: concurrent orders of one click are
-                # counted one after the other.
-                _lock(conn, f"affiliate-click:{click_id}")
-            flags = _fraud_flags(
-                conn, _read_settings(conn), event, partner_id, click_id, attribution)
+        flags = (_review_flags(conn, event, partner_id, click_id, attribution, is_renewal)
+                 if status == "pending" else [])
         row = conn.execute(
             """INSERT INTO affiliate_conversions
                       (order_id, source, status, amount, currency, occurred_at, ref,
@@ -1530,6 +1556,10 @@ def record_order(event, body_sha256, source="webhook", payment_ref=None, other_r
              external_sub, attribution, coupon_id, coupon_ref, link_partner_id, flags),
         ).fetchone()
         webhooks.on_conversion_created(conn, row["id"])
+        if refunded is not None and refunded > 0:
+            webhooks.on_conversion_refunded(conn, row["id"])
+        if flags:
+            webhooks.on_conversion_flagged(conn, row["id"])
         conn.commit()
         if flags:
             _announce_flags(row["id"], event["order_id"], flags)
@@ -1547,7 +1577,9 @@ def record_refund(event):
     `amount`, when given, is the total refunded so far. A full refund before
     approval ends the conversion (nothing was paid or created); after approval
     it is flagged for the administrator, who decides. A partial refund is only
-    recorded: no integration ever changes an amount on its own.
+    recorded: no integration ever changes an amount on its own. Every growth of
+    the refunded total is announced to subscribed webhook addresses in the same
+    transaction, with the order's status and the total refunded so far.
     """
     conn = get_conn()
     try:
@@ -1584,7 +1616,7 @@ def record_refund(event):
             status = "refunded"
         elif status == "approved":
             status = "refund_after_approval"
-        if status in ("rejected", "refunded") and row["status"] == status:
+        if status in ("rejected", "refunded", "reversed") and row["status"] == status:
             conn.rollback()
             return 200, _conversion_result(row)
         conn.execute(
@@ -1594,6 +1626,7 @@ def record_refund(event):
                 WHERE id = ?""",
             (status, refunded, row["id"]),
         )
+        webhooks.on_conversion_refunded(conn, row["id"])
         conn.commit()
     except Exception:
         conn.rollback()
@@ -1605,16 +1638,19 @@ def record_refund(event):
     return 200, {"status": status, "conversion_id": row["id"]}
 
 
-def _announce_flags(conversion_id, order_id, flags):
+def _announce_flags(conversion_id, order_id, flags, *, skip_admin_id=None):
     """Tell the administrators that an order waits for review; never raises.
 
     One bell notification to every active administrator and one audit entry
-    of the system, both written after the arrival is committed so that a
-    failing side effect cannot undo the order. The bell names the order only;
-    the reasons are read in the order list. The audit detail is the order id
-    and the reason codes.
+    of the system, both written after the order is committed (shop arrival or
+    assignment) so that a failing side effect cannot undo the order. The bell
+    names the order only; the reasons are read in the order list. The audit
+    detail is the order id and the reason codes. The administrator who
+    assigned the order by hand is left out of the bell because the assign
+    answer already told them; the audit entry stays the system's.
     """
     from api import notifications as notif
+    extra = {} if skip_admin_id is None else {"exclude_user_id": skip_admin_id}
     for effect in (
         lambda: notif.notify_all_admins(
             "warning",
@@ -1623,7 +1659,8 @@ def _announce_flags(conversion_id, order_id, flags):
             "affiliate.html?status=review",
             title_key="ntf_affiliate_flagged_title",
             body_key="ntf_affiliate_flagged_body",
-            params={"order": order_id}),
+            params={"order": order_id},
+            **extra),
         lambda: audit.log(None, "affiliate.flag", "affiliate_conversion", conversion_id,
                           f"{order_id} | {','.join(flags)}"),
     ):
@@ -2455,7 +2492,10 @@ def auto_approve():
 
 
 def reject(user, ids):
-    """The administrator rejects pending or unattributed orders."""
+    """The administrator rejects pending or unattributed orders.
+
+    Each order actually rejected is announced to subscribed webhook addresses
+    in the same transaction."""
     _require_decider(user)
     ids = _parse_ids(ids)
     # Pooled connections autocommit, so the row lock only holds inside an
@@ -2472,12 +2512,14 @@ def reject(user, ids):
                 results.append({"id": conversion_id, "result": "skipped",
                                 "status": row["status"] if row else None})
                 continue
-            conn.execute(
+            changed = conn.execute(
                 """UPDATE affiliate_conversions
                       SET status = 'rejected', decided_at = now(), decided_by = ?
                     WHERE id = ? AND status IN ('pending', 'unattributed')""",
                 (user["id"], conversion_id),
-            )
+            ).rowcount
+            if changed == 1:
+                webhooks.on_conversion_rejected(conn, conversion_id, row["status"])
             results.append({"id": conversion_id, "result": "rejected"})
         conn.commit()
     except Exception:
@@ -2492,7 +2534,15 @@ def reject(user, ids):
 
 
 def assign(user, conversion_id, partner_id):
-    """Give an unattributed order to a partner; it then waits for approval."""
+    """Give an unattributed order to a partner; it then waits for approval, or
+    for review when a reason that can be computed at assignment applies.
+
+    The attribution stays empty and no click or buyer data exists for such an
+    order, so only the partner's refund share can give a reason. The answer
+    carries the reasons; the other administrators get the bell. An assignment
+    that leaves the order waiting for review is announced to subscribed
+    webhook addresses in the same transaction, without the reasons.
+    """
     _require_decider(user)
     conversion_id = _parse_id(conversion_id)
     if isinstance(partner_id, bool) or not isinstance(partner_id, int) or partner_id <= 0:
@@ -2580,13 +2630,21 @@ def assign(user, conversion_id, partner_id):
                             WHERE id = ?""",
                         (row["occurred_at"], sub_row_id),
                     )
+        # Computed while the order is still without a partner, so it is not
+        # among the history the refund share reads. No click is passed: no
+        # click lock is ever taken while the row locks above are held.
+        flags = _review_flags(
+            conn, {"occurred_at": row["occurred_at"]}, partner_id, None, None, is_renewal)
         changed = conn.execute(
             """UPDATE affiliate_conversions
-                  SET status = 'pending', partner_id = ?, subscription_id = ?, is_renewal = ?
+                  SET status = 'pending', partner_id = ?, subscription_id = ?, is_renewal = ?,
+                      flags = CAST(? AS text[])
                 WHERE id = ? AND status = 'unattributed'""",
-            (partner_id, sub_row_id, is_renewal, conversion_id)).rowcount
+            (partner_id, sub_row_id, is_renewal, flags, conversion_id)).rowcount
         if changed == 0:
             raise not_unattributed
+        if flags:
+            webhooks.on_conversion_flagged(conn, conversion_id)
         conn.commit()
     except Exception:
         conn.rollback()
@@ -2595,7 +2653,10 @@ def assign(user, conversion_id, partner_id):
         conn.close()
     audit.log(user, "affiliate.assign", "affiliate_conversion", conversion_id,
               f"{row['order_id']} → {partner_id}")
-    return {"id": conversion_id, "status": "pending", "partner_id": partner_id}
+    if flags:
+        _announce_flags(conversion_id, row["order_id"], flags, skip_admin_id=user["id"])
+    return {"id": conversion_id, "status": "pending", "partner_id": partner_id,
+            "flags": flags}
 
 
 def reverse(user, conversion_id):
@@ -2944,10 +3005,13 @@ def list_conversions(user, filters):
                        c.lead_id, c.decided_at,
                        c.attribution, c.coupon_id, c.coupon_ref,
                        k.code AS coupon_code, lp.name AS link_partner_name,
+                       al.id AS link_id, al.name AS link_name,
+                       (al.revoked_at IS NOT NULL) AS link_revoked,
                        l.commission, l.commission_paid_at
                   FROM affiliate_conversions c
                   LEFT JOIN users u ON u.id = c.partner_id
                   LEFT JOIN affiliate_coupons k ON k.id = c.coupon_id
+                  {owned_link_join("c")}
                   LEFT JOIN users lp ON lp.id = c.link_partner_id
                   LEFT JOIN leads l ON l.id = c.lead_id
                   {clause}
@@ -2985,6 +3049,7 @@ def list_conversions(user, filters):
             "commission": None if commission is None else f"{money(commission):.2f}",
             "commission_paid": bool(row["commission_paid_at"]),
             "is_renewal": bool(row["is_renewal"]),
+            "link_revoked": bool(row["link_revoked"]),
             "flags": list(row["flags"] or []),
             "flags_inherited": list(row["flags_inherited"] or []),
             "initial_order_cancelled": bool(row["initial_order_cancelled"]),
@@ -3348,7 +3413,7 @@ def _route_me(user, groups, qs, body):
     return 200, my_summary(user)
 
 
-def _read_orders(user, status=None, limit=20, forecast=None):
+def _read_orders(user, status=None, limit=20, forecast=None, with_link=False):
     from api import leads
     role = (user or {}).get("role")
     if role not in ("admin", "manager", "partner"):
@@ -3365,9 +3430,11 @@ def _read_orders(user, status=None, limit=20, forecast=None):
     try:
         rows = conn.execute(
             f"""SELECT c.id, c.order_id, c.status, c.amount, c.refunded_amount, c.currency,
-                       c.occurred_at, c.is_renewal, c.attribution, l.commission
+                       c.occurred_at, c.is_renewal, c.attribution, l.commission,
+                       al.id AS link_id, al.name AS link_name
                   FROM affiliate_conversions c
                   LEFT JOIN leads l ON l.id = c.lead_id
+                  {owned_link_join("c")}
                   {where}
                  ORDER BY c.received_at DESC, c.id DESC LIMIT ?""",
             params + [limit]).fetchall()
@@ -3380,21 +3447,26 @@ def _read_orders(user, status=None, limit=20, forecast=None):
         net = money(row["amount"]) - money(row["refunded_amount"] or 0)
         commission = (forecast(user["id"], net)
                       if row["status"] == "pending" else row["commission"])
-        items.append({
+        item = {
             "id": row["id"], "order_id": row["order_id"], "status": row["status"],
             "amount": f"{money(row['amount']):.2f}", "currency": row["currency"],
             "occurred_at": _iso(row["occurred_at"]),
             "commission": None if commission is None else f"{money(commission):.2f}",
             "is_renewal": bool(row["is_renewal"]),
             "attribution": row["attribution"],
-        })
+        }
+        if with_link:
+            item["link_id"] = row["link_id"]
+            item["link_name"] = row["link_name"]
+        items.append(item)
     return items
 
 
 def read_orders(user, status=None, limit=20):
     """Orders the user may see, newest first, for the AI assistant and the
-    gateway. Reading only: no decision is ever made through here."""
-    return _read_orders(user, status=status, limit=limit)
+    gateway. Each order carries its link id and name. Reading only: no
+    decision is ever made through here."""
+    return _read_orders(user, status=status, limit=limit, with_link=True)
 
 
 def read_links(user, status=None, partner_id=None, limit=20):

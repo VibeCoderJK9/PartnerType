@@ -108,7 +108,7 @@ Webhook addresses, queued events and delivery history live in `webhook_endpoints
 and `webhook_deliveries`, all under forced row-level security. Every signed-in role appends events
 to `webhook_events` inside its own transaction (checking subscriptions through `webhooks_wanted`),
 while only the administrator and the instance read events or access endpoints and deliveries.
-Signing secrets are stored encrypted with Fernet derived from the session secret.
+Signing secrets are stored encrypted with Fernet derived from the session secret. Migration 0027 widens the two event checks to twelve names; `api/affiliate.py` writes the order lifecycle events `affiliate.conversion_rejected`, `affiliate.conversion_refunded` and `affiliate.conversion_flagged` in the same transaction as the status change, and they carry no review reason.
 
 ## Language
 
