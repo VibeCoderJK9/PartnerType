@@ -15,7 +15,8 @@ import urllib.request
 
 from contextlib import contextmanager
 
-from api import audit
+from api import agent_providers, audit
+from api.agent_providers import ProviderBusyError, ProviderUnavailableError
 from api.agent_tools import TOOL_REGISTRY, execute_tool, tools_for_user
 from api.db import get_conn
 from api.i18n import current_language, language_meta, normalize as normalize_language, t, use_language
@@ -285,11 +286,24 @@ def ai_enabled():
 
 
 def ollama_status():
-    """Return local engine/model readiness without any cloud fallback."""
+    """Return engine/model readiness for the active AI provider."""
+    try:
+        provider = agent_providers.active_provider_name()
+    except ValueError:
+        return {
+            "available": False,
+            "engine": "invalid",
+            "model": "",
+            "message": t("The AI provider is not configured correctly."),
+        }
     if not ai_enabled():
-        return {"available": False, "disabled": True, "engine": "ollama",
-                "model": OLLAMA_MODEL, "message": t("The assistant is not enabled on this "
-                                                    "account.")}
+        return {"available": False, "disabled": True, "engine": provider,
+                "model": OLLAMA_MODEL if provider == "ollama" else "",
+                "message": t("The assistant is not enabled on this account.")}
+    if provider == "vllm":
+        return agent_providers.vllm_status()
+    if provider == "claude":
+        return agent_providers.claude_status()
     try:
         tags = _request_json("/api/tags", timeout=2)
     except OllamaUnavailableError:
@@ -325,6 +339,7 @@ def _parse_tool_arguments(value):
 
 
 def _ollama_chat(user, prompt, lang="en"):
+    provider = agent_providers.active_provider_name()
     messages = _messages_for(user, prompt, lang)
     declarations = tools_for_user(user)
     pending_action = None
@@ -334,34 +349,55 @@ def _ollama_chat(user, prompt, lang="en"):
         remaining = deadline - time.monotonic()
         if remaining <= 1:
             raise AgentBudgetExceededError()
-        result = _request_json("/api/chat", {
-            "model": OLLAMA_MODEL,
-            "messages": messages,
-            "tools": declarations,
-            "stream": False,
-            "think": False,
-            "options": {"temperature": 0.2, "num_ctx": 8192},
-        }, timeout=min(remaining, OLLAMA_TIMEOUT_SECONDS))
+        call_timeout = min(remaining, OLLAMA_TIMEOUT_SECONDS)
+
+        if provider == "ollama":
+            result = _request_json("/api/chat", {
+                "model": OLLAMA_MODEL,
+                "messages": messages,
+                "tools": declarations,
+                "stream": False,
+                "think": False,
+                "options": {"temperature": 0.2, "num_ctx": 8192},
+            }, timeout=call_timeout)
+            message = result.get("message")
+            if not isinstance(message, dict):
+                raise OllamaUnavailableError("Ollama returned no model response.")
+            content = str(message.get("content") or "")
+            raw_calls = message.get("tool_calls")
+            tool_calls = raw_calls if isinstance(raw_calls, list) else []
+            prompt_tokens = result.get("prompt_eval_count")
+            eval_tokens = result.get("eval_count")
+            duration_s = (result.get("total_duration") or 0) / 1e9
+        else:
+            try:
+                turn = (
+                    agent_providers.vllm_chat_round(messages, declarations, call_timeout)
+                    if provider == "vllm"
+                    else agent_providers.claude_chat_round(messages, declarations, call_timeout)
+                )
+            except ProviderBusyError as exc:
+                raise OllamaBusyError("The assistant is busy.") from exc
+            except ProviderUnavailableError as exc:
+                raise OllamaUnavailableError(str(exc)) from exc
+            content = turn.content
+            tool_calls = turn.tool_calls
+            prompt_tokens = turn.prompt_tokens
+            eval_tokens = turn.eval_tokens
+            duration_s = turn.duration_seconds
+
         # Counters only -- never the prompt, the answer or any CRM value. This
         # is how a slow turn gets diagnosed without reading anyone's data.
         logger.info(
-            "agent_generation round=%s prompt_tokens=%s eval_tokens=%s "
+            "agent_generation provider=%s round=%s prompt_tokens=%s eval_tokens=%s "
             "seconds=%.1f user_id=%s",
-            round_number, result.get("prompt_eval_count"),
-            result.get("eval_count"),
-            (result.get("total_duration") or 0) / 1e9, user["id"],
+            provider, round_number, prompt_tokens, eval_tokens, duration_s, user["id"],
         )
-        message = result.get("message")
-        if not isinstance(message, dict):
-            raise OllamaUnavailableError("Ollama returned no model response.")
 
         assistant_message = {
             "role": "assistant",
-            "content": str(message.get("content") or ""),
+            "content": content,
         }
-        tool_calls = message.get("tool_calls")
-        if not isinstance(tool_calls, list):
-            tool_calls = []
         if tool_calls:
             assistant_message["tool_calls"] = tool_calls
         messages.append(assistant_message)
@@ -374,11 +410,16 @@ def _ollama_chat(user, prompt, lang="en"):
                 "action": pending_action,
             }
 
-        for tool_call in tool_calls:
+        for tc_idx, tool_call in enumerate(tool_calls):
             function = tool_call.get("function", {}) if isinstance(tool_call, dict) else {}
             name = function.get("name")
             if not isinstance(name, str):
                 name = ""
+            call_id = (
+                str(tool_call.get("id"))
+                if isinstance(tool_call, dict) and tool_call.get("id")
+                else f"call_{round_number}_{tc_idx}"
+            )
             arguments = _parse_tool_arguments(function.get("arguments", {}))
             spec = TOOL_REGISTRY.get(name)
 
@@ -408,6 +449,7 @@ def _ollama_chat(user, prompt, lang="en"):
 
             messages.append({
                 "role": "tool",
+                "tool_call_id": call_id,
                 "tool_name": str(name or "unknown"),
                 "content": json.dumps(
                     tool_output["result"], ensure_ascii=False, separators=(",", ":")
@@ -495,10 +537,16 @@ def handle_chat(handler, user, body):
         return 403, {"error": t("No access to the assistant.")}
     if not ai_enabled():
         return 404, {"error": t("The assistant is not enabled on this account."), "code": "assistant_disabled"}
-    with _generation_turn_lock() as acquired:
-        if not acquired:
-            return 429, {"error": t("The assistant is busy. Try again in a moment."), "code": "local_model_busy"}
-        return _handle_chat(handler, user, body)
+    try:
+        provider = agent_providers.active_provider_name()
+    except ValueError:
+        return 503, {"error": t("The AI provider is not configured correctly."), "code": "local_model_unavailable"}
+    if provider == "ollama":
+        with _generation_turn_lock() as acquired:
+            if not acquired:
+                return 429, {"error": t("The assistant is busy. Try again in a moment."), "code": "local_model_busy"}
+            return _handle_chat(handler, user, body)
+    return _handle_chat(handler, user, body)
 
 
 def _handle_chat(handler, user, body):
@@ -519,11 +567,13 @@ def _handle_chat(handler, user, body):
     lang = normalize_language(body.get("lang") or current_language())
 
     status = ollama_status()
+    active_model = status.get("model") or OLLAMA_MODEL
+    active_engine = status.get("engine") or "ollama"
     if not status["available"]:
         return 503, {
             "error": status["message"],
             "code": "local_model_unavailable",
-            "model": OLLAMA_MODEL,
+            "model": active_model,
         }
 
     try:
@@ -537,7 +587,7 @@ def _handle_chat(handler, user, body):
                 t("The assistant ran out of time. Try a shorter or simpler instruction.")
             ),
             "code": "local_model_timeout",
-            "model": OLLAMA_MODEL,
+            "model": active_model,
         }
     except OllamaBusyError:
         # The conversation is kept, minus the question that got no answer, so
@@ -551,13 +601,13 @@ def _handle_chat(handler, user, body):
     except OllamaUnavailableError as exc:
         _delete_conversation(user)
         logger.error(
-            "agent_local_error exception=%s user_id=%s",
-            type(exc).__name__, user["id"],
+            "agent_local_error provider=%s exception=%s user_id=%s",
+            active_engine, type(exc).__name__, user["id"],
         )
         return 503, {
             "error": t("The local model is not responding right now."),
             "code": "local_model_unavailable",
-            "model": OLLAMA_MODEL,
+            "model": active_model,
         }
     except Exception as exc:
         _delete_conversation(user)
@@ -567,12 +617,13 @@ def _handle_chat(handler, user, body):
         )
         return 500, {"error": t("The assistant could not prepare an answer.")}
 
-    audit.log(user, "agent.chat", "agent", "", "local model; no conversation content",
+    provider_label = "ollama-local" if active_engine == "ollama" else active_engine
+    audit.log(user, "agent.chat", "agent", "", f"{provider_label}; no conversation content",
               detail_key="audit_detail_agent_chat")
     response = {
         "response": result["response"],
-        "provider": "ollama-local",
-        "model": OLLAMA_MODEL,
+        "provider": provider_label,
+        "model": active_model,
     }
     if result.get("action") is not None:
         response["action"] = result["action"]

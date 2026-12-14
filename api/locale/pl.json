@@ -762,5 +762,9 @@
   "{name} — {inviter} invites you to their partner programme. Set your own password at: {url} (link valid for 7 days).": "{name} — {inviter} zaprasza Cię do swojego programu partnerskiego. Ustaw własne hasło pod adresem: {url} (link ważny 7 dni).",
   "{whole}.{tenth} MB": "{whole},{tenth} MB",
   "Document storage is temporarily unavailable.": "Przechowalnia dokumentów jest chwilowo niedostępna.",
+  "The AI model is ready.": "Model AI jest gotowy.",
+  "The AI model server is not responding right now.": "Serwer modelu AI obecnie nie odpowiada.",
+  "The AI model {model} is not loaded on the model server.": "Model AI {model} nie jest załadowany na serwerze modeli.",
+  "The AI provider is not configured correctly.": "Dostawca AI nie jest poprawnie skonfigurowany.",
   "— (clears the translation)": "— (kasuje tłumaczenie)"
 }
