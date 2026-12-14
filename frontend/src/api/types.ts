@@ -1,0 +1,346 @@
+export type UserRole = "admin" | "manager" | "observer" | "partner";
+export type LoginDoor = "producent" | "partner";
+
+export interface User {
+  id: number;
+  email: string;
+  name: string;
+  role: UserRole;
+  company?: string;
+  phone?: string;
+  bio?: string;
+  level?: string;
+  tier_id?: number | null;
+  active?: number | boolean;
+  mfa_enabled?: boolean;
+  mfa_required?: boolean;
+  created_at?: string;
+}
+
+export interface LoginResponse {
+  user?: User;
+  mfa_required?: boolean;
+  challenge?: string;
+  mfa_setup_required?: boolean;
+}
+
+export interface BrandingInfo {
+  company_name?: string;
+  instance_name?: string;
+  has_logo?: boolean;
+  logo_url?: string | null;
+  logo_updated_at?: string | null;
+}
+
+export interface LeadStage {
+  id: number;
+  key: string;
+  name: string;
+  name_en?: string;
+  color?: string;
+  sort_order: number;
+  active: number | boolean;
+  is_terminal?: number | boolean;
+  kind?: "open" | "win" | "loss" | string;
+}
+
+export interface LeadField {
+  id: number;
+  key?: string;
+  label: string;
+  label_en?: string;
+  field_type: string;
+  required: number | boolean;
+  active: number | boolean;
+  sort_order?: number;
+  options?: string[];
+  options_json?: string;
+}
+
+export interface Product {
+  id: number;
+  name: string;
+  name_en?: string;
+  code?: string;
+  price?: number | null;
+  billing_period?: string;
+  active: number | boolean;
+  offered?: number | boolean;
+  commission_rate?: number | null;
+}
+
+export interface Lead {
+  id: string;
+  client_name: string;
+  client_email: string;
+  client_phone?: string;
+  company: string;
+  sector?: string;
+  nip?: string;
+  website?: string;
+  value: number;
+  quantity?: number;
+  product?: string;
+  product_id?: number | null;
+  status: string;
+  registration_status?: string;
+  notes?: string;
+  partner_id: number;
+  partner_name?: string;
+  partner_company?: string;
+  partner_level?: string;
+  commission?: number;
+  commission_rate?: number;
+  commission_total?: number;
+  revision?: number;
+  win_confirmed?: number | boolean;
+  created_at: string;
+  updated_at?: string;
+  fields?: Record<string, string>;
+}
+
+export interface LeadComment {
+  id: number;
+  lead_id: string;
+  user_id: number;
+  author_name?: string;
+  author_role?: string;
+  body: string;
+  internal?: number | boolean;
+  created_at: string;
+}
+
+export interface CommissionTier {
+  id: number;
+  name: string;
+  name_en?: string;
+  rate: number;
+  min_leads?: number;
+  min_value?: number;
+  color?: string;
+  sort_order?: number;
+  is_default?: number | boolean;
+}
+
+export interface BonusDef {
+  id: number;
+  name: string;
+  name_en?: string;
+  type: "percent" | "cash" | string;
+  value: number;
+  description?: string;
+  active?: number | boolean;
+  sort_order?: number;
+}
+
+export interface BonusAward {
+  id: number;
+  partner_id: number;
+  partner_name?: string;
+  name: string;
+  amount: number;
+  note?: string;
+  granted_at: string;
+  payout_id?: number | null;
+}
+
+export interface Payout {
+  id: number;
+  partner_id: number;
+  partner_name?: string;
+  period_type: string;
+  period_key: string;
+  amount: number;
+  lead_count: number;
+  note?: string;
+  paid_at: string;
+  reversed_at?: string | null;
+  reversal_reason?: string | null;
+}
+
+export interface AffiliateSettings {
+  enabled: boolean;
+  shop_url: string;
+  cookie_days: number;
+  auto_approve_days: number;
+  currency: string;
+  recurring_months: number;
+  max_links: number;
+  has_secret?: boolean;
+  has_stripe_secret?: boolean;
+  flag_self_referral?: boolean;
+  flag_burst_orders?: boolean;
+  flag_high_refund_rate?: boolean;
+  flag_fast_conversion?: boolean;
+  burst_threshold?: number;
+  refund_rate_threshold?: number;
+  fast_conversion_seconds?: number;
+}
+
+export interface AffiliateLink {
+  id: number;
+  partner_id: number;
+  partner_name?: string;
+  code: string;
+  name?: string | null;
+  landing_path?: string | null;
+  url: string;
+  revoked_at?: string | null;
+  clicks?: number;
+  orders?: number;
+  renewals?: number;
+  pending_commission?: number;
+  approved_commission?: number;
+  currency?: string;
+}
+
+export interface AffiliateConversion {
+  id: number;
+  order_id: string;
+  partner_id?: number | null;
+  partner_name?: string | null;
+  amount: number;
+  refunded_amount?: number;
+  commission: number;
+  currency: string;
+  status: string;
+  attribution?: string;
+  link_id?: number | null;
+  link_name?: string | null;
+  coupon_code?: string | null;
+  is_renewal?: boolean;
+  flags?: string[];
+  occurred_at: string;
+  created_at?: string;
+}
+
+export interface AffiliateCoupon {
+  id: number;
+  partner_id: number;
+  partner_name?: string;
+  code: string;
+  stripe_promotion_code_id?: string | null;
+  revoked_at?: string | null;
+  created_at: string;
+}
+
+export interface WebhookEndpoint {
+  id: number;
+  url: string;
+  description?: string;
+  events: string[];
+  enabled: boolean;
+  secret_prefix: string;
+  consecutive_failures?: number;
+  last_delivery_status?: string | null;
+  last_delivery_at?: string | null;
+  created_at?: string;
+}
+
+export interface WebhookDelivery {
+  id: number;
+  event_type: string;
+  status: string;
+  http_status?: number | null;
+  attempt: number;
+  error?: string | null;
+  created_at: string;
+}
+
+export interface KnowledgeDoc {
+  id: number;
+  title: string;
+  description?: string;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  created_at: string;
+  is_new?: boolean;
+}
+
+export interface KnowledgeUsage {
+  used_bytes: number;
+  quota_bytes: number | null;
+  max_file_bytes: number;
+}
+
+export interface NotificationItem {
+  id: number;
+  title: string;
+  body?: string;
+  lead_id?: string | null;
+  read: number | boolean;
+  created_at: string;
+}
+
+export interface AuditEntry {
+  id: number;
+  user_id?: number | null;
+  user_email?: string | null;
+  user_name?: string | null;
+  action: string;
+  detail?: string;
+  created_at: string;
+}
+
+export interface AgentStatus {
+  available: boolean;
+  engine?: string;
+  model?: string;
+  message?: string;
+}
+
+export interface AgentMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface AgentActionProposal {
+  id: string;
+  type?: string;
+  summary: string;
+  details?: Record<string, string | number | boolean | null>;
+  expires_at?: string;
+}
+
+export interface OAuthConsentRequest {
+  client_name: string;
+  redirect_uri: string;
+  scope: string;
+  loopback?: boolean;
+  punycode?: boolean;
+  mfa_required?: boolean;
+  user?: User;
+}
+
+export interface RegistrationField {
+  id: number;
+  key?: string;
+  label: string;
+  label_en?: string;
+  field_type: string;
+  required: number | boolean;
+  active: number | boolean;
+  sort_order?: number;
+  options?: string[];
+}
+
+export interface ApiKeyInfo {
+  id: number;
+  name: string;
+  prefix: string;
+  expires_at: string;
+  revoked_at?: string | null;
+  last_used_at?: string | null;
+  created_at: string;
+}
+
+export interface OAuthConnectionInfo {
+  id: number;
+  client_name: string;
+  scope: string;
+  created_at: string;
+  last_used_at?: string | null;
+  user_email?: string;
+  user_name?: string;
+}
