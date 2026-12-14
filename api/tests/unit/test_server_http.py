@@ -352,3 +352,27 @@ def test_only_the_download_policy_replaces_the_page_policy(policy):
     response = TestClient(app).get('/api/__csp_probe')
     assert response.headers['Content-Security-Policy'].startswith("default-src 'self'")
     assert "frame-ancestors 'none'" in response.headers['Content-Security-Policy']
+
+
+def test_react_foundation_bundle_serves_under_strict_csp_and_blocks_traversal():
+    client = TestClient(server.create_app())
+
+    root_resp = client.get('/app')
+    assert root_resp.status_code == 200
+    assert 'text/html' in root_resp.headers['content-type']
+    assert "script-src 'self'" in root_resp.headers['Content-Security-Policy']
+    assert "script-src 'self' 'unsafe-inline'" not in root_resp.headers['Content-Security-Policy']
+    assert root_resp.headers['X-Content-Type-Options'] == 'nosniff'
+
+    spa_resp = client.get('/app/partner/dashboard')
+    assert spa_resp.status_code == 200
+    assert '<div id="root"></div>' in spa_resp.text
+
+    # Path traversal and source maps / non-allowlisted files stay blocked.
+    assert client.get('/app/%2e%2e/server.py').status_code == 404
+    assert client.get('/app/assets/nonexistent.map').status_code == 404
+
+    # Legacy screens stay reachable alongside the React bundle.
+    legacy = client.get('/index.html')
+    assert legacy.status_code == 200
+    assert 'id="auth-form"' in legacy.text
