@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   BarChart3,
   Bell,
@@ -92,11 +92,17 @@ export function AppShell({
   const { lang, languages, setLang, t } = useI18n();
   const { theme, toggleTheme } = useTheme();
   const location = useLocation();
+  const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [branding, setBranding] = useState<BrandingInfo | null>(null);
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+
+  useEffect(() => {
+    document.documentElement.dataset.nav = collapsed ? "collapsed" : "expanded";
+    document.documentElement.classList.add("nav-ready");
+  }, [collapsed]);
 
   useEffect(() => {
     let active = true;
@@ -142,6 +148,7 @@ export function AppShell({
   async function handleLogout() {
     await logout();
     if (onLoggedOut) onLoggedOut();
+    else navigate("/");
   }
 
   return (
@@ -237,7 +244,7 @@ export function AppShell({
         </div>
       </aside>
 
-      <div className="main-wrapper">
+      <div className="main-area main-wrapper">
         <header className="top-header">
           <div className="header-left">
             <button
@@ -332,7 +339,7 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="main-content">{children}</main>
+        <main className="page-content main-content">{children}</main>
       </div>
 
       <AssistantDock />

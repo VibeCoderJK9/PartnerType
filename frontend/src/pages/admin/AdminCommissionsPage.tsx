@@ -3,7 +3,6 @@ import type { Payout } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import { AppShell } from "../../components/AppShell";
 import { Button, Card } from "../../components/FormControls";
-import { Modal } from "../../components/Modal";
 import { useToast } from "../../components/Toast";
 import { useI18n } from "../../i18n";
 
@@ -249,6 +248,67 @@ export function AdminCommissionsPage() {
             </tbody>
           </table>
         </Card>
+
+        {payoutPartner ? (
+          <Card
+            id="payout-panel"
+            title={`${t("cm_settle")} — ${payoutPartner.name}`}
+            actions={
+              <Button variant="secondary" size="sm" onClick={() => setPayoutPartner(null)}>
+                {t("action_close")}
+              </Button>
+            }
+          >
+            <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+              <div>
+                <h4 className="text-sm">{t("earn_period_month")}</h4>
+                <div id="payout-months" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  {owedMonths.length === 0 ? (
+                    <p className="text-xs text-tertiary">{t("cm_nothing_unsettled")}</p>
+                  ) : (
+                    owedMonths.map((m) => (
+                      <div key={m.period_key} style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                        <span>
+                          {m.period_key} · <strong>{formatCurrency(m.amount)}</strong>
+                        </span>
+                        <Button size="sm" disabled={busy} onClick={() => void markPaid(payoutPartner, m)}>
+                          {t("cm_paid")}
+                        </Button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              {owedQuarters.length > 0 ? (
+                <div id="payout-quarters">
+                  {owedQuarters.map((q) => (
+                    <div key={q.period_key} style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <span>
+                        {q.period_key} · <strong>{formatCurrency(q.amount)}</strong>
+                      </span>
+                      <Button size="sm" disabled={busy} onClick={() => void markPaid(payoutPartner, q)}>
+                        {t("cm_paid")}
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+
+              <div id="payout-history">
+                <h4 className="text-sm">{t("earn_payouts_title")}</h4>
+                {partnerHistory.map((p) => (
+                  <div key={p.id} style={{ display: "flex", justifyContent: "space-between", padding: "4px 0" }}>
+                    <span>
+                      {p.period_key} · {formatCurrency(p.amount)}
+                    </span>
+                    <span className="text-xs text-tertiary">{formatDate(p.paid_at)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </Card>
+        ) : null}
       </section>
 
       <section id="tab-evidence" className={`tab-pane ${activeTab === "tab-evidence" ? "active" : ""}`.trim()} hidden={activeTab !== "tab-evidence"}>
@@ -285,65 +345,6 @@ export function AdminCommissionsPage() {
           </table>
         </Card>
       </section>
-
-      <Modal
-        id="payout-modal"
-        open={Boolean(payoutPartner)}
-        title={payoutPartner ? `${t("cm_settle")} — ${payoutPartner.name}` : ""}
-        onClose={() => setPayoutPartner(null)}
-        size="lg"
-      >
-        {payoutPartner ? (
-          <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-            <div>
-              <h4 className="text-sm">{t("earn_period_month")}</h4>
-              <div id="payout-months" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                {owedMonths.length === 0 ? (
-                  <p className="text-xs text-tertiary">{t("cm_nothing_unsettled")}</p>
-                ) : (
-                  owedMonths.map((m) => (
-                    <div key={m.period_key} style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                      <span>
-                        {m.period_key} · <strong>{formatCurrency(m.amount)}</strong>
-                      </span>
-                      <Button size="sm" disabled={busy} onClick={() => void markPaid(payoutPartner, m)}>
-                        {t("cm_paid")}
-                      </Button>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-
-            {owedQuarters.length > 0 ? (
-              <div id="payout-quarters">
-                {owedQuarters.map((q) => (
-                  <div key={q.period_key} style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <span>
-                      {q.period_key} · <strong>{formatCurrency(q.amount)}</strong>
-                    </span>
-                    <Button size="sm" disabled={busy} onClick={() => void markPaid(payoutPartner, q)}>
-                      {t("cm_paid")}
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-
-            <div id="payout-history">
-              <h4 className="text-sm">{t("earn_payouts_title")}</h4>
-              {partnerHistory.map((p) => (
-                <div key={p.id} style={{ display: "flex", justifyContent: "space-between", padding: "4px 0" }}>
-                  <span>
-                    {p.period_key} · {formatCurrency(p.amount)}
-                  </span>
-                  <span className="text-xs text-tertiary">{formatDate(p.paid_at)}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        ) : null}
-      </Modal>
     </AppShell>
   );
 }

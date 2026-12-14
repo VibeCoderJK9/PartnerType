@@ -57,7 +57,12 @@ export function AdminAffiliatePage() {
   }, [api]);
 
   const loadConversions = useCallback(async () => {
-    const query = statusFilter && statusFilter !== "all" ? `?status=${encodeURIComponent(statusFilter)}` : "";
+    const query =
+      statusFilter === "review"
+        ? "?review=1"
+        : statusFilter && statusFilter !== "all"
+          ? `?status=${encodeURIComponent(statusFilter)}`
+          : "";
     const res = await api
       .get<{ items?: AffiliateConversion[]; conversions?: AffiliateConversion[] }>(
         `/api/affiliate/conversions${query}`,

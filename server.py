@@ -36,14 +36,30 @@ REACT_ASSET_EXTENSIONS = frozenset({
 # Large uploads buffered at the same time per worker process.
 MAX_PARALLEL_LARGE_BODIES = 2
 PUBLIC_ROOT_FILES = frozenset({
-    "index.html", "register.html", "set-password.html", "manifest.json", "sw.js",
+    "manifest.json", "sw.js",
 })
 PUBLIC_ASSET_TYPES = {
-    "pages": frozenset({".html"}),
     "js": frozenset({".js"}),
     "css": frozenset({".css", ".woff", ".woff2", ".ttf", ".otf"}),
     "img": frozenset({".svg", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico"}),
 }
+SPA_EXACT_ROUTES = frozenset({
+    "",
+    "index.html",
+    "register",
+    "register.html",
+    "set-password",
+    "set-password.html",
+    "oauth/consent",
+    "pages/oauth/consent.html",
+})
+SPA_PARTNER_SLUGS = frozenset({
+    "dashboard", "leads", "new-lead", "earnings", "affiliate", "knowledge", "profile",
+})
+SPA_ADMIN_SLUGS = frozenset({
+    "dashboard", "leads", "partners", "commissions", "affiliate",
+    "analytics", "knowledge", "settings", "users", "audit", "profile",
+})
 
 # Scripts must come from this origin and from a file. No 'unsafe-inline':
 # a policy that permits inline scripts permits equally any script an
@@ -73,6 +89,40 @@ def _is_public_path(parts):
     if len(parts) == 1:
         return parts[0] in PUBLIC_ROOT_FILES
     return Path(parts[-1]).suffix in PUBLIC_ASSET_TYPES.get(parts[0], ())
+
+
+def _is_spa_route(parts):
+    if not parts or any(not part or part in (".", "..") or part.startswith((".", "__")) for part in parts):
+        return False
+    joined = "/".join(parts)
+    if joined in SPA_EXACT_ROUTES:
+        return True
+    if len(parts) == 2:
+        if parts[0] == "partner" and parts[1] in SPA_PARTNER_SLUGS:
+            return True
+        if parts[0] == "admin" and parts[1] in SPA_ADMIN_SLUGS:
+            return True
+    if len(parts) == 3 and parts[0] == "pages" and parts[2].endswith(".html"):
+        slug = parts[2][:-5]
+        if parts[1] == "partner" and slug in SPA_PARTNER_SLUGS:
+            return True
+        if parts[1] == "admin" and slug in SPA_ADMIN_SLUGS:
+            return True
+    return False
+
+
+def _resolve_dist_asset(parts):
+    if not parts or any(not part or part in (".", "..") or part.startswith(".") for part in parts):
+        return None
+    if Path(parts[-1]).suffix.lower() not in REACT_ASSET_EXTENSIONS:
+        return None
+    try:
+        resolved_root = DIST_APP_DIR.resolve(strict=True)
+        target = resolved_root.joinpath(*parts).resolve(strict=True)
+        target.relative_to(resolved_root)
+        return target if target.is_file() else None
+    except (ValueError, OSError, RuntimeError):
+        return None
 
 
 def _configure_logging():
@@ -388,15 +438,8 @@ def create_app() -> FastAPI:
             return Response(status_code=404)
         last = parts[-1]
         if parts[0] == "assets" or "." in last:
-            if Path(last).suffix.lower() not in REACT_ASSET_EXTENSIONS:
-                return Response(status_code=404)
-            try:
-                resolved_root = DIST_APP_DIR.resolve(strict=True)
-                target = resolved_root.joinpath(*parts).resolve(strict=True)
-                target.relative_to(resolved_root)
-                if not target.is_file():
-                    return Response(status_code=404)
-            except (ValueError, OSError, RuntimeError):
+            target = _resolve_dist_asset(parts)
+            if target is None:
                 return Response(status_code=404)
             cache = (
                 "public, max-age=31536000, immutable"
@@ -413,10 +456,21 @@ def create_app() -> FastAPI:
         if path == "api" or path.startswith("api/"):
             return JSONResponse({"error": "Not found"}, status_code=404)
         raw_path = request.scope.get("raw_path") or b""
-        if any(token in raw_path for token in _UNSAFE_RAW_TOKENS):
+        if any(token in raw_path for token in _UNSAFE_RAW_TOKENS) or "\\" in path or "\x00" in path:
             return Response(status_code=404)
-        parts = unquote(path).split("/")
-        if not _is_public_path(parts) or "\\" in path or "\x00" in path:
+        cleaned = unquote(path).strip("/")
+        parts = cleaned.split("/") if cleaned else ["index.html"]
+        if parts[0] == "assets":
+            target = _resolve_dist_asset(parts)
+            if target is None:
+                return Response(status_code=404)
+            return FileResponse(target, headers={"Cache-Control": "public, max-age=31536000, immutable"})
+        if _is_spa_route(parts):
+            index_file = DIST_APP_DIR / "index.html"
+            if index_file.is_file():
+                return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
+            return Response(status_code=404)
+        if not _is_public_path(parts):
             return Response(status_code=404)
         try:
             file = STATIC_DIR.joinpath(*parts).resolve(strict=True)

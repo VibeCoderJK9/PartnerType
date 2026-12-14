@@ -27,6 +27,7 @@ export function PartnerNewLeadPage() {
 
   const [products, setProducts] = useState<Product[]>([]);
   const [leadFields, setLeadFields] = useState<LeadField[]>([]);
+  const [leadFieldsVersion, setLeadFieldsVersion] = useState<number | null>(null);
   const [clientName, setClientName] = useState("");
   const [company, setCompany] = useState("");
   const [clientEmail, setClientEmail] = useState("");
@@ -47,12 +48,15 @@ export function PartnerNewLeadPage() {
     let active = true;
     Promise.all([
       api.get<{ products?: Product[] }>("/api/products").catch(() => ({ products: [] })),
-      api.get<{ fields?: LeadField[] }>("/api/lead-fields").catch(() => ({ fields: [] })),
+      api
+        .get<{ fields?: LeadField[]; version?: number }>("/api/lead-fields")
+        .catch((): { fields?: LeadField[]; version?: number } => ({ fields: [] })),
     ]).then(([pRes, fRes]) => {
       if (!active) return;
       const offered = (pRes.products ?? []).filter((p) => Boolean(p.active) && Boolean(p.offered));
       setProducts(offered);
       setLeadFields((fRes.fields ?? []).filter((f) => Boolean(f.active)));
+      setLeadFieldsVersion(typeof fRes.version === "number" ? fRes.version : null);
     });
     return () => {
       active = false;
@@ -82,7 +86,7 @@ export function PartnerNewLeadPage() {
       const chosenProduct = products.find((p) => String(p.id) === productId);
       const numericValue = Number(value) || 0;
       const numericQty = Number(quantity) || 1;
-      await api.post("/api/leads", {
+      const payload: Record<string, unknown> = {
         client_name: clientName.trim(),
         company: company.trim(),
         client_email: clientEmail.trim(),
@@ -90,13 +94,20 @@ export function PartnerNewLeadPage() {
         sector,
         nip: nip.trim(),
         website: website.trim(),
-        product_id: chosenProduct ? chosenProduct.id : undefined,
-        product: chosenProduct ? chosenProduct.name : undefined,
         quantity: numericQty,
         value: numericValue,
         notes: notes.trim(),
-        fields: customFields,
-      });
+      };
+      if (chosenProduct) {
+        payload.product_id = chosenProduct.id;
+      }
+      if (leadFields.length > 0) {
+        payload.lead_field_values = customFields;
+        if (leadFieldsVersion !== null) {
+          payload.lead_fields_version = leadFieldsVersion;
+        }
+      }
+      await api.post("/api/leads", payload);
       showToast("success", t("pt_lead_submitted"), "");
       navigate("/partner/leads");
     } catch (err) {

@@ -9,7 +9,7 @@ import { useI18n } from "../../i18n";
 
 interface AffiliateSummary {
   enabled: boolean;
-  link?: string | null;
+  link?: string | { url: string; code?: string } | null;
   currency?: string;
   clicks?: number;
   purchases?: number;
@@ -115,6 +115,13 @@ export function PartnerAffiliatePage() {
     { key: "status", header: t("aff_col_status"), render: (r) => <StatusBadge tone="brand">{t(`aff_status_${r.status}`)}</StatusBadge> },
   ];
 
+  const mainLinkUrl =
+    typeof summary?.link === "string"
+      ? summary.link
+      : summary?.link && typeof summary.link === "object"
+        ? summary.link.url || null
+        : null;
+
   return (
     <AppShell area="partner" heading={t("nav_affiliate")}>
       {loading ? (
@@ -126,7 +133,7 @@ export function PartnerAffiliatePage() {
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
           <Card id="affiliate-card" title={t("aff_my_link")}>
-            {!summary.link ? (
+            {!mainLinkUrl ? (
               <div>
                 <p className="text-sm text-secondary" style={{ marginBottom: 12 }}>
                   {t("aff_no_link_yet")}
@@ -137,8 +144,8 @@ export function PartnerAffiliatePage() {
               </div>
             ) : (
               <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                <TextInput id="affiliate-link" readOnly value={summary.link} aria-label={t("aff_my_link")} />
-                <Button variant="secondary" size="sm" onClick={() => void copyText(summary.link ?? "", "aff_link_copied")}>
+                <TextInput id="affiliate-link" readOnly value={mainLinkUrl} aria-label={t("aff_my_link")} />
+                <Button variant="secondary" size="sm" onClick={() => void copyText(mainLinkUrl, "aff_link_copied")}>
                   {t("int_copy")}
                 </Button>
               </div>

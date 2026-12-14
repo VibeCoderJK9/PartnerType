@@ -6,7 +6,7 @@ const ROOT = path.resolve(import.meta.dirname);
 
 export default defineConfig({
   root: path.join(ROOT, "frontend"),
-  base: "/app/",
+  base: "/",
   plugins: [react()],
   resolve: {
     alias: {

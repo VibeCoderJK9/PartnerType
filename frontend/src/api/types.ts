@@ -62,7 +62,9 @@ export interface Product {
   name: string;
   name_en?: string;
   code?: string;
+  category?: string;
   price?: number | null;
+  base_price?: number | null;
   billing_period?: string;
   active: number | boolean;
   offered?: number | boolean;
@@ -115,6 +117,7 @@ export interface CommissionTier {
   name: string;
   name_en?: string;
   rate: number;
+  base_rate?: number;
   min_leads?: number;
   min_value?: number;
   color?: string;
