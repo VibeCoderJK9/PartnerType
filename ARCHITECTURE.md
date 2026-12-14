@@ -34,8 +34,9 @@ See `docs/AGENT-LOCAL-SETUP.md`.
   reply such as "yes" is never a confirmation.
 - CRM notes and names are `untrusted_data`. Prompt text, arguments and model transcripts are never
   written to the audit log or the gateway call log.
-- Dynamic chat, model and action-card values are rendered with `textContent`, never interpreted as
-  HTML or Markdown. No `innerHTML` with data (see `security-sink-allowlist.json`).
+- Dynamic chat, model and action-card values are rendered as plain text (React text nodes or
+  `textContent`), never interpreted as HTML or Markdown. No `dangerouslySetInnerHTML` or raw
+  `innerHTML` with data (enforced by `scripts/security-sink-audit.mjs`).
 - `OLLAMA_URL` is restricted to loopback and bypasses system proxies. Changing that is a
   privacy/security decision, not routine configuration.
 - OAuth clients may receive codes only on the hosts in `PARTNERTYPE_OAUTH_REDIRECT_HOSTS`

@@ -13,6 +13,14 @@ address.
 
 ### Added
 
+- React 19 + TypeScript + Vite frontend foundation (`frontend/`, `vite.config.ts`, `tsconfig.json`),
+  built inside a pinned Node 22 multi-stage `Dockerfile` step and served under strict CSP at `/app`
+  while legacy screens remain live during migration. Includes a React i18n layer reading existing
+  `locales/*.json` catalogs (`Intl.PluralRules`, browser language detection, persisted switching),
+  typed `ApiClient`, `AuthProvider` with role-scoped navigation guards, reusable UI primitives
+  (`AppShell`, `DataTable`, `Modal`, `ToastProvider`, form controls, and `AssistantDock` preserving
+  human-confirmed proposals), and extended React/TypeScript XSS sink auditing in
+  `scripts/security-sink-audit.mjs`.
 - Dockerized Playwright end-to-end test suite (`./scripts/test-e2e.sh`, `compose.e2e.yaml`, `e2e/`):
   verifies the core referral funnel (partner sign-in, lead submission, acceptance, win transition,
   commission calculation, win confirmation, payout settlement, and partner earnings), affiliate
