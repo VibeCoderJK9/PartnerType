@@ -135,7 +135,7 @@ export function PartnerLeadsPage() {
     { key: "client", header: t("form_lead_client_name"), render: (r) => r.client_name },
     { key: "value", header: t("form_lead_value"), render: (r) => formatCurrency(r.value), sortValue: (r) => r.value },
     { key: "status", header: t("status"), render: (r) => <StatusBadge tone="brand">{stageLabel(r.status)}</StatusBadge> },
-    { key: "created", header: t("date"), render: (r) => formatDate(r.created_at), sortValue: (r) => r.created_at },
+    { key: "created", header: t("col_date"), render: (r) => formatDate(r.created_at), sortValue: (r) => r.created_at },
   ];
 
   return (
@@ -152,7 +152,7 @@ export function PartnerLeadsPage() {
         <div style={{ display: "flex", gap: 12, marginBottom: 16, flexWrap: "wrap" }}>
           <TextInput
             id="partner-leads-search"
-            placeholder={t("search")}
+            placeholder={t("search_placeholder")}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             style={{ maxWidth: 280 }}
@@ -177,7 +177,7 @@ export function PartnerLeadsPage() {
           rowKey={(r) => r.id}
           tbodyId="leads-tbody"
           loading={loading}
-          emptyText={t("no_leads")}
+          emptyText={t("pt_no_leads")}
           onRowClick={(lead) => void openLead(lead)}
         />
       </Card>
@@ -205,7 +205,7 @@ export function PartnerLeadsPage() {
                 ))}
               </SelectInput>
               <Button size="sm" onClick={() => void handleMoveStage()}>
-                {t("save")}
+                {t("action_save")}
               </Button>
             </div>
 
@@ -226,7 +226,7 @@ export function PartnerLeadsPage() {
             ) : null}
 
             <div>
-              <h4 className="text-sm">{t("comments")}</h4>
+              <h4 className="text-sm">{t("leads_comments")}</h4>
               {comments.map((c) => (
                 <div key={c.id} className="comment-item" style={{ padding: "6px 0", borderBottom: "1px solid var(--border-subtle)" }}>
                   <div className="text-xs text-tertiary">{c.author_name || ""} · {formatDate(c.created_at)}</div>
@@ -237,7 +237,7 @@ export function PartnerLeadsPage() {
                 <TextInput
                   value={commentBody}
                   onChange={(e) => setCommentBody(e.target.value)}
-                  placeholder={t("add_comment")}
+                  placeholder={t("comments_placeholder_partner")}
                 />
                 <Button type="submit" size="sm">
                   {t("agent_send")}

@@ -58,10 +58,10 @@ export function PartnerEarningsPage() {
   const wonLeads = leads.filter((l) => (l.commission ?? l.commission_total ?? 0) > 0);
 
   const payoutCols: Column<Payout>[] = [
-    { key: "period", header: t("period"), render: (r) => r.period_key },
-    { key: "amount", header: t("amount"), render: (r) => formatCurrency(r.amount, currency) },
+    { key: "period", header: t("earn_col_period"), render: (r) => r.period_key },
+    { key: "amount", header: t("aff_col_amount"), render: (r) => formatCurrency(r.amount, currency) },
     { key: "leads", header: t("nav_leads"), render: (r) => String(r.lead_count) },
-    { key: "paid", header: t("date"), render: (r) => formatDate(r.paid_at) },
+    { key: "paid", header: t("col_date"), render: (r) => formatDate(r.paid_at) },
   ];
 
   const leadCols: Column<Lead>[] = [
@@ -99,28 +99,28 @@ export function PartnerEarningsPage() {
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 16 }}>
-              <Card title={t("earn_paid")}>
+              <Card title={t("earn_kpi_paid")}>
                 <div className="kpi-value">{formatCurrency(earnings?.totals?.paid ?? 0, currency)}</div>
               </Card>
-              <Card title={t("earn_payable")}>
+              <Card title={t("cm_payable")}>
                 <div className="kpi-value">{formatCurrency(earnings?.totals?.outstanding ?? 0, currency)}</div>
               </Card>
-              <Card title={t("earn_pending")}>
+              <Card title={t("earn_kpi_awaiting")}>
                 <div className="kpi-value">{formatCurrency(earnings?.totals?.pending_confirmation ?? 0, currency)}</div>
               </Card>
               {tierRate !== null ? (
-                <Card title={t("earn_rate")}>
+                <Card title={t("earn_total_rate")}>
                   <div className="kpi-value">{tierRate}%</div>
                 </Card>
               ) : null}
             </div>
 
             <Card title={t("nav_commissions")}>
-              <DataTable rows={wonLeads} columns={leadCols} rowKey={(r) => r.id} emptyText={t("no_leads")} />
+              <DataTable rows={wonLeads} columns={leadCols} rowKey={(r) => r.id} emptyText={t("pt_no_leads")} />
             </Card>
 
-            <Card title={t("earn_payout_history")}>
-              <DataTable rows={payouts} columns={payoutCols} rowKey={(r) => r.id} emptyText={t("earn_no_payouts")} />
+            <Card title={t("earn_payouts_title")}>
+              <DataTable rows={payouts} columns={payoutCols} rowKey={(r) => r.id} emptyText={t("earn_payouts_empty")} />
             </Card>
           </div>
         )}

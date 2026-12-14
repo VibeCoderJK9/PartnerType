@@ -67,7 +67,7 @@ export function PartnerNewLeadPage() {
         company: company.trim(),
         website: website.trim(),
       });
-      setPrecheckWarning(res.duplicate ? res.message || t("lead_duplicate_warn") : null);
+      setPrecheckWarning(res.duplicate ? res.message || t("pt_duplicate_client") : null);
     } catch {
       // Non-blocking advisory check
     }
@@ -241,7 +241,7 @@ export function PartnerNewLeadPage() {
           </FormField>
 
           <Button id="submit-lead-btn" type="submit" size="lg" disabled={submitting}>
-            {t("form_lead_submit")}
+            {t("action_submit_lead")}
           </Button>
         </form>
       </Card>

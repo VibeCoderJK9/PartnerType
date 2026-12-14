@@ -42,7 +42,7 @@ export function PartnerDashboardPage() {
     { key: "client", header: t("form_lead_client_name"), render: (r) => r.client_name },
     { key: "value", header: t("form_lead_value"), render: (r) => formatCurrency(r.value) },
     { key: "status", header: t("status"), render: (r) => <StatusBadge tone="brand">{r.status}</StatusBadge> },
-    { key: "created", header: t("date"), render: (r) => formatDate(r.created_at) },
+    { key: "created", header: t("col_date"), render: (r) => formatDate(r.created_at) },
   ];
 
   return (
@@ -59,10 +59,10 @@ export function PartnerDashboardPage() {
         <Card title={t("nav_my_leads")}>
           <div className="kpi-value">{stats.total_leads ?? leads.length}</div>
         </Card>
-        <Card title={t("stat_won")}>
+        <Card title={t("cm_won")}>
           <div className="kpi-value">{stats.won_leads ?? 0}</div>
         </Card>
-        <Card title={t("stat_pipeline_value")}>
+        <Card title={t("kpi_channel_revenue")}>
           <div className="kpi-value">{formatCurrency(stats.total_value ?? 0)}</div>
         </Card>
         <Card title={t("nav_earnings")}>
@@ -71,7 +71,7 @@ export function PartnerDashboardPage() {
       </div>
 
       <Card title={t("nav_my_leads")}>
-        <DataTable rows={leads} columns={cols} rowKey={(r) => r.id} loading={loading} emptyText={t("no_leads")} />
+        <DataTable rows={leads} columns={cols} rowKey={(r) => r.id} loading={loading} emptyText={t("pt_no_leads")} />
       </Card>
     </AppShell>
   );
