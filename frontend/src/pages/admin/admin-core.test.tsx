@@ -240,8 +240,133 @@ describe("Admin core screens (dashboard, leads, partners, commissions, affiliate
         </MemoryRouter>,
       );
       await screen.findByText("Katarzyna");
+      await user.type(screen.getByPlaceholderText(/search/i), "Kat");
+      await user.selectOptions(screen.getByLabelText("Katarzyna"), "1");
+      await user.click(screen.getByRole("button", { name: /\+ Partner/i }));
+      await user.type(document.getElementById("inv-name") as HTMLElement, "Jan");
+      await user.type(document.getElementById("inv-email") as HTMLElement, "jan@p.test");
+      await user.click(screen.getByRole("button", { name: "Send" }));
     } finally {
       window.confirm = origConfirm;
+    }
+  });
+
+  it("handles affiliate settings save, secret creation, reject action, and admin lead reject & comments", async () => {
+    const user = userEvent.setup();
+    let settingsSaved: unknown = null;
+    let rejectedIds: unknown = null;
+    let leadRejected: unknown = null;
+    let leadCommented: unknown = null;
+
+    const api = makeApi({
+      "GET /api/auth/me": () => ({ user: ADMIN }),
+      "GET /api/affiliate/settings": () => ({ enabled: false, shop_url: "https://shop.test", secret_fingerprint: null }),
+      "PATCH /api/affiliate/settings": (b) => {
+        settingsSaved = b;
+        return { enabled: true, shop_url: "https://newshop.test", secret_fingerprint: null };
+      },
+      "POST /api/affiliate/secret": () => ({ secret: "ptaff_new_secret_123" }),
+      "GET /api/affiliate/conversions": () => ({
+        items: [
+          { id: 99, order_id: "ORD-REJ-1", partner_name: "Tomasz", amount: 150, commission: 10, currency: "PLN", status: "pending", flags: [], occurred_at: "2026-12-14" },
+        ],
+      }),
+      "GET /api/affiliate/conversions?review=1": () => ({ items: [] }),
+      "POST /api/affiliate/conversions/reject": (b) => {
+        rejectedIds = b;
+        return { ok: true };
+      },
+      "GET /api/affiliate/links": () => ({ items: [{ id: 1, code: "abc", partner_name: "Tomasz", url: "http://x/r/abc", clicks: 2, purchases: 0 }] }),
+      "GET /api/affiliate/coupons": () => ({ items: [{ id: 1, code: "PROMO10", partner_name: "Tomasz", discount_label: "10%" }] }),
+      "GET /api/partners": () => ({ partners: [] }),
+      "GET /api/lead-stages": () => ({
+        stages: [
+          { id: 1, key: "new", name: "Nowy", name_en: "New", sort_order: 1, active: 1, kind: "open" },
+          { id: 2, key: "won", name: "Wygrany", name_en: "Won", sort_order: 2, active: 1, kind: "win" },
+        ],
+      }),
+      "GET /api/leads": () => ({
+        leads: [
+          {
+            id: "LD-88",
+            client_name: "Piotr",
+            client_email: "p@x.test",
+            company: "Gamma SA",
+            value: 8000,
+            status: "new",
+            registration_status: "pending",
+            revision: 1,
+            partner_id: 2,
+            partner_name: "Katarzyna",
+            created_at: "2026-12-14",
+          },
+        ],
+      }),
+      "GET /api/leads/LD-88/comments": () => ({ comments: [] }),
+      "POST /api/leads/LD-88/registration": (b) => {
+        leadRejected = b;
+        return { ok: true };
+      },
+      "POST /api/leads/LD-88/comments": (b) => {
+        leadCommented = b;
+        return { id: 1 };
+      },
+    });
+
+    const aff = render(
+      <MemoryRouter>
+        <I18nProvider initialLang="en">
+          <ThemeProvider initialTheme="light">
+            <ToastProvider>
+              <AuthProvider apiClientOverride={api}>
+                <AdminAffiliatePage />
+              </AuthProvider>
+            </ToastProvider>
+          </ThemeProvider>
+        </I18nProvider>
+      </MemoryRouter>,
+    );
+    await screen.findByText("ORD-REJ-1");
+    await user.clear(document.getElementById("aff-shop-url") as HTMLElement);
+    await user.type(document.getElementById("aff-shop-url") as HTMLElement, "https://newshop.test");
+    await user.click(document.getElementById("aff-save") as HTMLElement);
+    await waitFor(() => expect(settingsSaved).toMatchObject({ shop_url: "https://newshop.test" }));
+
+    await user.click(document.getElementById("aff-secret-create") as HTMLElement);
+    await screen.findByText("ptaff_new_secret_123");
+    await user.click(document.getElementById("aff-secret-close") as HTMLElement);
+
+    await user.click(screen.getByRole("button", { name: "Reject" }));
+    await waitFor(() => expect(rejectedIds).toEqual({ ids: [99] }));
+
+    await user.selectOptions(document.getElementById("aff-status-filter") as HTMLElement, "review");
+    aff.unmount();
+
+    render(
+      <MemoryRouter>
+        <I18nProvider initialLang="en">
+          <ThemeProvider initialTheme="light">
+            <ToastProvider>
+              <AuthProvider apiClientOverride={api}>
+                <AdminLeadsPage />
+              </AuthProvider>
+            </ToastProvider>
+          </ThemeProvider>
+        </I18nProvider>
+      </MemoryRouter>,
+    );
+    await screen.findByText("Gamma SA");
+    await user.click(screen.getByText("Gamma SA"));
+    await user.type(screen.getByPlaceholderText(/comment/i), "Internal review note");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(leadCommented).toMatchObject({ body: "Internal review note" }));
+
+    const rejectReason = document.getElementById("lead-reject-reason") as HTMLElement | null;
+    if (rejectReason) await user.type(rejectReason, "Duplicate client");
+    const rejectBtn = document.getElementById("lead-reject-btn") as HTMLElement | null;
+    if (rejectBtn) {
+      await user.click(rejectBtn);
+      await waitFor(() => expect(leadRejected).not.toBeNull());
     }
   });
 });

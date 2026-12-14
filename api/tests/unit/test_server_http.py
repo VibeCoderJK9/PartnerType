@@ -17,16 +17,18 @@ def http_app(tmp_path, monkeypatch):
     root = tmp_path / "portal"
     root.mkdir()
     public = {
-        "index.html": b"<h1>Portal</h1>",
-        "register.html": b"<h1>Register</h1>",
-        "set-password.html": b"<h1>Password</h1>",
         "manifest.json": b'{}',
         "sw.js": b"// worker",
-        "js/app.js": b"// public script",
+        "js/pt-ref.js": b"// public shop snippet",
         "css/main.css": b"body {}",
         "img/logo.svg": b"<svg></svg>",
-        "pages/admin/settings.html": b"<h1>Settings</h1>",
     }
+    spa_index = b'<!DOCTYPE html><html lang="en"><body><div id="root"></div></body></html>'
+    spa_bundle = b"// compiled react spa bundle"
+    dist_app = root / "dist" / "app"
+    (dist_app / "assets").mkdir(parents=True, exist_ok=True)
+    (dist_app / "index.html").write_bytes(spa_index)
+    (dist_app / "assets" / "index-abc.js").write_bytes(spa_bundle)
     private = [
         "database.db", "database.db-wal", "database.db-shm", ".env",
         ".git/config", ".planning/STATE.md", "backups/customer.db",
@@ -43,28 +45,39 @@ def http_app(tmp_path, monkeypatch):
     (sibling / "secret.js").write_bytes(b"PRIVATE-CANARY")
     (root / "js" / "outside.js").symlink_to(sibling / "secret.js")
     (root / "js" / "inside.js").symlink_to(root / "database.db")
-    (root / "js" / "alias.js").symlink_to(root / "js" / "app.js")
+    (root / "js" / "alias.js").symlink_to(root / "js" / "pt-ref.js")
 
     monkeypatch.setattr(server, "STATIC_DIR", root)
+    monkeypatch.setattr(server, "DIST_APP_DIR", dist_app)
     client = TestClient(server.create_app(), raise_server_exceptions=False)
 
     def request(path):
         response = client.get(path, follow_redirects=False)
-        headers = {k.title(): v for k, v in response.headers.items()}
-        # Preserve original lookup keys used in assertions.
         return response.status_code, response.headers, response.content
 
-    return request, public, None
+    return request, public, spa_index
 
 
 def test_public_pages_and_assets_still_load(http_app):
-    request, public, _ = http_app
+    request, public, spa_index = http_app
     for path, contents in public.items():
         status, headers, body = request("/" + path + "?v=123")
         assert status == 200, path
         assert body == contents
         assert headers["X-Content-Type-Options"] == "nosniff"
-    assert request("/")[2] == public["index.html"]
+    for spa_path in (
+        "/", "/index.html", "/register", "/register.html", "/set-password.html",
+        "/partner/dashboard", "/admin/settings", "/pages/admin/settings.html",
+        "/pages/oauth/consent.html",
+    ):
+        status, headers, body = request(spa_path)
+        assert status == 200, spa_path
+        assert body == spa_index
+        assert headers["X-Content-Type-Options"] == "nosniff"
+    asset_status, asset_headers, asset_body = request("/assets/index-abc.js")
+    assert asset_status == 200
+    assert asset_body == b"// compiled react spa bundle"
+    assert "immutable" in asset_headers["Cache-Control"]
 
 
 @pytest.mark.parametrize("path", [
@@ -90,7 +103,7 @@ def test_missing_files_return_404_instead_of_the_login_page(http_app):
 
 
 def test_symlink_to_a_public_asset_remains_available(http_app):
-    assert http_app[0]("/js/alias.js")[2] == b"// public script"
+    assert http_app[0]("/js/alias.js")[2] == b"// public shop snippet"
 
 
 def test_health_is_public_uncached_json(http_app):
@@ -357,22 +370,21 @@ def test_only_the_download_policy_replaces_the_page_policy(policy):
 def test_react_foundation_bundle_serves_under_strict_csp_and_blocks_traversal():
     client = TestClient(server.create_app())
 
-    root_resp = client.get('/app')
-    assert root_resp.status_code == 200
-    assert 'text/html' in root_resp.headers['content-type']
-    assert "script-src 'self'" in root_resp.headers['Content-Security-Policy']
-    assert "script-src 'self' 'unsafe-inline'" not in root_resp.headers['Content-Security-Policy']
-    assert root_resp.headers['X-Content-Type-Options'] == 'nosniff'
-
-    spa_resp = client.get('/app/partner/dashboard')
-    assert spa_resp.status_code == 200
-    assert '<div id="root"></div>' in spa_resp.text
+    for route in ("/", "/index.html", "/partner/dashboard", "/pages/admin/settings.html", "/app"):
+        resp = client.get(route)
+        assert resp.status_code == 200, route
+        assert 'text/html' in resp.headers['content-type']
+        assert "script-src 'self'" in resp.headers['Content-Security-Policy']
+        assert "script-src 'self' 'unsafe-inline'" not in resp.headers['Content-Security-Policy']
+        assert resp.headers['X-Content-Type-Options'] == 'nosniff'
+        assert '<div id="root"></div>' in resp.text
 
     # Path traversal and source maps / non-allowlisted files stay blocked.
     assert client.get('/app/%2e%2e/server.py').status_code == 404
-    assert client.get('/app/assets/nonexistent.map').status_code == 404
+    assert client.get('/assets/nonexistent.map').status_code == 404
+    assert client.get('/pages/admin/nonexistent.html').status_code == 404
 
-    # Legacy screens stay reachable alongside the React bundle.
-    legacy = client.get('/index.html')
-    assert legacy.status_code == 200
-    assert 'id="auth-form"' in legacy.text
+    # External merchant storefront snippet stays available at /js/pt-ref.js.
+    snippet = client.get('/js/pt-ref.js')
+    assert snippet.status_code == 200
+    assert 'PartnerTypeRef' in snippet.text

@@ -7,6 +7,10 @@ The boundaries every change must respect. Read this before your first contributi
 - PostgreSQL is mandatory in every environment. `server.py` is a FastAPI ASGI factory; Uvicorn runs
   multiple worker processes (`uvicorn_server.py`, default 2). There is no runtime schema creation
   and no demo seeding.
+- The browser UI is a React 19 + TypeScript + Vite single-page application in `frontend/`, compiled
+  inside a pinned Node 22 Docker build stage into `dist/app` and served under strict CSP from the
+  application root (`/`). Legacy `.html` paths redirect/alias cleanly inside the SPA router. The
+  only plain script remaining under `js/` is `js/pt-ref.js`, the external storefront referral snippet.
 - Operator commands live in `tools/instance.py` (see `docs/operations/INSTANCES.md`). Migration
   credentials never reach the application.
 - Never run backend tests against a working database. Use `scripts/test-postgres.sh`.
@@ -118,19 +122,19 @@ The code, comments, docs and the assistant's prompts are English. Languages are 
 `locales/<code>.json` is a language the app offers (see TRANSLATING.md).
 
 - Interface copy lives in `locales/<code>.json` (`{meta, messages}`), English the source and the
-  fallback. The server serves them all as `/locales.js` before `js/app.js` (`App.t`, `data-i18n`).
-  Plural entries are objects keyed by `Intl.PluralRules` categories. No inline
-  `lang === 'en' ? ... : ...` text in controllers (`js/__tests__/i18n-keys.test.js`).
+  fallback. The React i18n provider (`frontend/src/i18n/index.tsx`) bundles every `locales/*.json`
+  catalog with `Intl.PluralRules`. No inline `lang === 'en' ? ... : ...` text in React screens
+  (`js/__tests__/i18n-keys.test.js`).
 - First visit: the first browser language the app speaks, else English; the switch is remembered
-  and wins. HTML ships English text and `<html lang="en">`.
+  and wins. `frontend/index.html` ships `<html lang="en">`.
 - Server text a user reads (errors, e-mails, agent cards) is English in the code, wrapped in `t()`
   (or `N_()` for constants), translated in `api/locale/<code>.json`. `api/i18n.py` negotiates
   `Accept-Language` (first offered language, else English). The agent's reply language comes from
   the locale `meta`.
 - Never hard-code a language list. `tests_operations/test_locale_files.py` and
   `python3 -m tools.i18n_coverage` keep every locale valid; shipped languages stay at 100%.
-- Backend tests run in Polish by default (`api/tests/conftest.py`), the frontend test browser is
-  Polish (`js/__tests__/helpers/setup-locales.js`), because most tests assert Polish copy.
+- Backend tests run in Polish by default (`api/tests/conftest.py`); frontend tests use Vitest +
+  Testing Library (`frontend/src/**/*.test.{ts,tsx}` and `js/__tests__/*.test.js`).
 
 ## Extension points
 

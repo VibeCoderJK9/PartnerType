@@ -13,14 +13,14 @@ address.
 
 ### Added
 
-- React 19 + TypeScript + Vite frontend foundation (`frontend/`, `vite.config.ts`, `tsconfig.json`),
-  built inside a pinned Node 22 multi-stage `Dockerfile` step and served under strict CSP at `/app`
-  while legacy screens remain live during migration. Includes a React i18n layer reading existing
-  `locales/*.json` catalogs (`Intl.PluralRules`, browser language detection, persisted switching),
-  typed `ApiClient`, `AuthProvider` with role-scoped navigation guards, reusable UI primitives
-  (`AppShell`, `DataTable`, `Modal`, `ToastProvider`, form controls, and `AssistantDock` preserving
-  human-confirmed proposals), and extended React/TypeScript XSS sink auditing in
-  `scripts/security-sink-audit.mjs`.
+- Full React 19 + TypeScript + Vite single-page application (`frontend/`, `vite.config.ts`,
+  `tsconfig.json`), migrating all 22 screens (4 auth/OAuth, 7 partner portal, and 11 admin panel
+  screens) onto a shared component library (`AppShell`, `DataTable`, `Modal`, `ToastProvider`,
+  form controls, and `AssistantDock`), compiled in a pinned Node 22 multi-stage `Dockerfile` step
+  and served under strict CSP from `/` with backwards-compatible legacy `.html` URL aliases.
+  Removed legacy `pages/` HTML documents and vanilla `js/` app modules while keeping the external
+  merchant storefront snippet `js/pt-ref.js`. `scripts/security-sink-audit.mjs --mode final` now
+  passes with zero allowlisted or unreviewed XSS findings across the entire frontend.
 - Dockerized Playwright end-to-end test suite (`./scripts/test-e2e.sh`, `compose.e2e.yaml`, `e2e/`):
   verifies the core referral funnel (partner sign-in, lead submission, acceptance, win transition,
   commission calculation, win confirmation, payout settlement, and partner earnings), affiliate

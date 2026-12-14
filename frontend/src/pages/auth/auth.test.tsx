@@ -199,5 +199,66 @@ describe("Auth, registration, password reset, and OAuth consent pages", () => {
 
     await screen.findByText("Claude Desktop");
     expect(screen.getByText(/runs on this computer/i)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Deny" }));
+  });
+
+  it("handles LoginPage forgot password and OAuthConsentPage invalid/mfa states", async () => {
+    const user = userEvent.setup();
+    let forgotEmail: unknown = null;
+    const { api } = buildApi({
+      "POST /api/auth/password-reset": (b) => {
+        forgotEmail = b;
+        return { data: { ok: true } };
+      },
+      [`GET /api/oauth/requests/${"y".repeat(40)}`]: () => ({
+        status: 403,
+        data: { error: "MFA required", code: "mfa_setup_required" },
+      }),
+    });
+
+    const a = render(
+      <MemoryRouter initialEntries={["/"]}>
+        <I18nProvider initialLang="en">
+          <ToastProvider>
+            <AuthProvider apiClientOverride={api} skipInitialLoad>
+              <LoginPage />
+            </AuthProvider>
+          </ToastProvider>
+        </I18nProvider>
+      </MemoryRouter>,
+    );
+    await user.click(screen.getByRole("button", { name: /Forgot password/i }));
+    await screen.findByText(/Enter your e-mail/i);
+    await user.type(document.getElementById("auth-email") as HTMLElement, "user@test.pl");
+    await user.click(screen.getByRole("button", { name: /Forgot password/i }));
+    await waitFor(() => expect(forgotEmail).toMatchObject({ email: "user@test.pl" }));
+    a.unmount();
+
+    const b = render(
+      <MemoryRouter initialEntries={["/oauth/consent?req=bad"]}>
+        <I18nProvider initialLang="en">
+          <ToastProvider>
+            <AuthProvider apiClientOverride={api} skipInitialLoad>
+              <OAuthConsentPage />
+            </AuthProvider>
+          </ToastProvider>
+        </I18nProvider>
+      </MemoryRouter>,
+    );
+    await screen.findByRole("alert");
+    b.unmount();
+
+    render(
+      <MemoryRouter initialEntries={[`/oauth/consent?req=${"y".repeat(40)}`]}>
+        <I18nProvider initialLang="en">
+          <ToastProvider>
+            <AuthProvider apiClientOverride={api} skipInitialLoad>
+              <OAuthConsentPage />
+            </AuthProvider>
+          </ToastProvider>
+        </I18nProvider>
+      </MemoryRouter>,
+    );
+    await screen.findByRole("alert");
   });
 });

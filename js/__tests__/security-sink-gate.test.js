@@ -11,10 +11,11 @@ import { auditRepository, scanRepository } from "../../scripts/security-sink-aud
 const PROJECT_ROOT = path.resolve(import.meta.dirname, "..", "..");
 
 describe("security sink audit", () => {
-  it("passes with no unknown or stale findings", async () => {
+  it("passes final mode with zero findings across the entire frontend", async () => {
     const allowlist = JSON.parse(readFileSync(path.join(PROJECT_ROOT, "security-sink-allowlist.json"), "utf8"));
-    const result = await auditRepository({ root: PROJECT_ROOT, mode: "progress", allowlist });
+    const result = await auditRepository({ root: PROJECT_ROOT, mode: "final", allowlist });
     expect(result.errors).toEqual([]);
+    expect(result.findings).toEqual([]);
     expect(result.ok).toBe(true);
   });
 

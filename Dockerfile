@@ -35,8 +35,7 @@ COPY migrations/ migrations/
 COPY locales/ locales/
 COPY --from=release-source /src/deploy/ deploy/
 COPY server.py uvicorn_server.py alembic.ini Modelfile ./
-COPY index.html register.html set-password.html manifest.json sw.js ./
-COPY pages/ pages/
+COPY manifest.json sw.js ./
 COPY --from=release-source /src/js/ js/
 COPY css/ css/
 COPY img/ img/
@@ -55,8 +54,7 @@ COPY locales/ locales/
 COPY deploy/ deploy/
 COPY server.py uvicorn_server.py alembic.ini pytest.ini .coveragerc ./
 COPY scripts/seed_demo.py scripts/seed_demo.py
-COPY index.html register.html set-password.html manifest.json sw.js ./
-COPY pages/ pages/
+COPY manifest.json sw.js ./
 COPY js/ js/
 COPY css/ css/
 COPY img/ img/

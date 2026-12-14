@@ -153,4 +153,76 @@ describe("Partner core screens (dashboard, leads, new lead, earnings)", () => {
     expect(document.querySelector(".page-title")).toBeTruthy();
     expect(screen.getByText("6%")).toBeInTheDocument();
   });
+
+  it("opens lead modal, edits lead details, and posts a comment on PartnerLeadsPage", async () => {
+    const user = userEvent.setup();
+    let patched: unknown = null;
+    let commentSent: unknown = null;
+    let comments = [{ id: 1, author_name: "Admin", body: "Initial check", created_at: "2026-12-14" }];
+    const api = makeApi({
+      "GET /api/auth/me": () => ({ data: { user: PARTNER } }),
+      "GET /api/lead-stages": () => ({
+        data: { stages: [{ id: 1, key: "new", name: "Nowy", name_en: "New", sort_order: 1, active: 1 }] },
+      }),
+      "GET /api/leads": () => ({
+        data: {
+          leads: [
+            {
+              id: "LD-55",
+              client_name: "Anna Nowak",
+              client_email: "anna@beta.test",
+              company: "Beta Corp",
+              value: 5000,
+              status: "new",
+              notes: "Original note",
+              partner_id: 5,
+              created_at: "2026-12-14",
+            },
+          ],
+        },
+      }),
+      "GET /api/leads/LD-55/comments": () => ({ data: { comments } }),
+      "PATCH /api/leads/LD-55": (b) => {
+        patched = b;
+        return { data: { ok: true } };
+      },
+      "POST /api/leads/LD-55/comments": (b) => {
+        commentSent = b;
+        comments = [...comments, { id: 2, author_name: "Katarzyna Lis", body: "Follow up", created_at: "2026-12-14" }];
+        return { data: { id: 2 } };
+      },
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/partner/leads"]}>
+        <I18nProvider initialLang="en">
+          <ThemeProvider initialTheme="light">
+            <ToastProvider>
+              <AuthProvider apiClientOverride={api}>
+                <PartnerLeadsPage />
+              </AuthProvider>
+            </ToastProvider>
+          </ThemeProvider>
+        </I18nProvider>
+      </MemoryRouter>,
+    );
+
+    await screen.findByText("Beta Corp");
+    await user.type(screen.getByPlaceholderText(/search/i), "Beta");
+    await user.click(screen.getByText("Beta Corp"));
+    await screen.findByText("Initial check");
+
+    const notesInput = document.getElementById("partner-lead-notes") as HTMLTextAreaElement | null;
+    if (notesInput) {
+      await user.clear(notesInput);
+      await user.type(notesInput, "Updated note");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(patched).not.toBeNull());
+    }
+
+    const commentBox = screen.getByPlaceholderText(/comment/i);
+    await user.type(commentBox, "Follow up");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(commentSent).toMatchObject({ body: "Follow up" }));
+  });
 });

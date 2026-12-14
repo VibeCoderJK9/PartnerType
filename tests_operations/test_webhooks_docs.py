@@ -12,7 +12,7 @@ GUIDE = PROJECT_ROOT / "docs" / "WEBHOOKS.md"
 WEBHOOKS_CODE = PROJECT_ROOT / "api" / "webhooks.py"
 OLD_MIGRATION = PROJECT_ROOT / "migrations" / "versions" / "0024_webhooks.py"
 NEW_MIGRATION = PROJECT_ROOT / "migrations" / "versions" / "0027_webhook_order_events.py"
-PANEL = PROJECT_ROOT / "js" / "admin-webhooks.js"
+PANEL = PROJECT_ROOT / "frontend" / "src" / "pages" / "admin" / "AdminWebhooksPanel.tsx"
 LOCALES = PROJECT_ROOT / "locales"
 ORDER_EVENT_KEYS = {
     "affiliate.conversion_rejected": "CONVERSION_REJECTED_KEYS",
@@ -178,8 +178,8 @@ def test_the_panel_offers_every_event_with_a_label_in_both_languages():
     events = _constant(WEBHOOKS_CODE, "EVENTS")
     source = PANEL.read_text(encoding="utf-8")
     block = re.search(r"const DEFAULT_EVENTS = \[(.*?)\];", source, flags=re.DOTALL)
-    assert block is not None, "Missing DEFAULT_EVENTS in js/admin-webhooks.js"
-    assert tuple(re.findall(r"'([a-z_.]+)'", block.group(1))) == tuple(events)
+    assert block is not None, "Missing DEFAULT_EVENTS in AdminWebhooksPanel.tsx"
+    assert tuple(re.findall(r"['\"]([a-z_.]+)['\"]", block.group(1))) == tuple(events)
     for language in ("en", "pl"):
         messages = json.loads(
             (LOCALES / f"{language}.json").read_text(encoding="utf-8")
