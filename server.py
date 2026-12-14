@@ -28,6 +28,11 @@ from api.schemas import format_validation_error
 logger = logging.getLogger(__name__)
 
 STATIC_DIR = Path(__file__).resolve().parent
+DIST_APP_DIR = STATIC_DIR / "dist" / "app"
+REACT_ASSET_EXTENSIONS = frozenset({
+    ".html", ".js", ".css", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico",
+    ".woff", ".woff2", ".ttf", ".otf",
+})
 # Large uploads buffered at the same time per worker process.
 MAX_PARALLEL_LARGE_BODIES = 2
 PUBLIC_ROOT_FILES = frozenset({
@@ -365,6 +370,41 @@ def create_app() -> FastAPI:
             media_type="text/javascript",
             headers={"Cache-Control": "no-cache"},
         )
+
+    @app.get("/app")
+    @app.get("/app/{subpath:path}")
+    def react_app(request: Request, subpath: str = ""):
+        raw_path = request.scope.get("raw_path") or b""
+        if any(token in raw_path for token in _UNSAFE_RAW_TOKENS) or "\\" in subpath or "\x00" in subpath:
+            return Response(status_code=404)
+        index_file = DIST_APP_DIR / "index.html"
+        if not index_file.is_file():
+            return Response(status_code=404)
+        cleaned = unquote(subpath).strip("/")
+        if not cleaned:
+            return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
+        parts = cleaned.split("/")
+        if any(not part or part in (".", "..") or part.startswith(".") for part in parts):
+            return Response(status_code=404)
+        last = parts[-1]
+        if parts[0] == "assets" or "." in last:
+            if Path(last).suffix.lower() not in REACT_ASSET_EXTENSIONS:
+                return Response(status_code=404)
+            try:
+                resolved_root = DIST_APP_DIR.resolve(strict=True)
+                target = resolved_root.joinpath(*parts).resolve(strict=True)
+                target.relative_to(resolved_root)
+                if not target.is_file():
+                    return Response(status_code=404)
+            except (ValueError, OSError, RuntimeError):
+                return Response(status_code=404)
+            cache = (
+                "public, max-age=31536000, immutable"
+                if parts[0] == "assets"
+                else "no-cache"
+            )
+            return FileResponse(target, headers={"Cache-Control": cache})
+        return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
 
     @app.get("/")
     @app.get("/{path:path}")

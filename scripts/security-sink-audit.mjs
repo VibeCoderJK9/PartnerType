@@ -17,6 +17,17 @@ const DETECTORS = [
   ['interpolated-url-style', /(?:(?:href|src|style)\s*=\s*["'][^"']*\$\{|\burl\s*\([^)]*\$\{|(?:location(?:\.href)?|window\.open)\b[^\n]*`[^`]*\$\{)/i],
 ];
 
+const REACT_DETECTORS = [
+  ['react-dangerous-html', /\bdangerouslySetInnerHTML\b/],
+  ['dom-html-sink', /(?:\.innerHTML\s*(?:\+?=)|\.outerHTML\s*=|\binsertAdjacentHTML\s*\(|\bdocument\.write(?:ln)?\s*\()/],
+  ['dynamic-code-exec', /(?:\bnew\s+Function\s*\(|\beval\s*\(|setAttribute\s*\(\s*['"]on[a-z]+['"]|\bon[a-z]+\s*=\s*['"][^'"]*['"])/i],
+  ['unsafe-navigation-scheme', /(?:(?:href|src|action)\s*=\s*(?:['"`]|\{[^}]*['"`])|(?:location(?:\.href)?|window\.open\s*\()\s*)[^\n]*(?:javascript|vbscript|data)\s*:/i],
+];
+
+function isTestFile(name) {
+  return /\.(?:test|spec)\.[a-z]+$/i.test(name);
+}
+
 function normalizeSnippet(line) {
   return line.trim().replace(/\s+/g, ' ').slice(0, 240);
 }
@@ -32,7 +43,8 @@ function isExcluded(relativePath) {
   return relativePath.split('/').some((segment) => EXCLUDED_SEGMENTS.has(segment));
 }
 
-async function walk(root, relativeDirectory, extension, files) {
+async function walk(root, relativeDirectory, extensions, files) {
+  const extList = Array.isArray(extensions) ? extensions : [extensions];
   const absoluteDirectory = path.join(root, relativeDirectory);
   let entries;
   try {
@@ -45,8 +57,14 @@ async function walk(root, relativeDirectory, extension, files) {
   for (const entry of entries) {
     const relativePath = path.posix.join(relativeDirectory, entry.name);
     if (isExcluded(relativePath)) continue;
-    if (entry.isDirectory()) await walk(root, relativePath, extension, files);
-    else if (entry.isFile() && entry.name.endsWith(extension)) files.push(relativePath);
+    if (entry.isDirectory()) await walk(root, relativePath, extList, files);
+    else if (
+      entry.isFile()
+      && !isTestFile(entry.name)
+      && extList.some((ext) => entry.name.endsWith(ext))
+    ) {
+      files.push(relativePath);
+    }
   }
 }
 
@@ -58,14 +76,25 @@ async function productionFiles(root) {
   }
   await walk(root, 'pages', '.html', files);
   await walk(root, 'js', '.js', files);
+  await walk(root, 'frontend/src', ['.ts', '.tsx', '.js', '.jsx'], files);
+  try {
+    await readFile(path.join(root, 'frontend/index.html'), 'utf8');
+    files.push('frontend/index.html');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
   return [...new Set(files)].sort();
+}
+
+function detectorsFor(pathName) {
+  return pathName.startsWith('frontend/src/') ? REACT_DETECTORS : DETECTORS;
 }
 
 function lineFindings(pathName, line, lineNumber) {
   const snippet = normalizeSnippet(line);
   if (!snippet) return [];
   const findings = [];
-  for (const [kind, detector] of DETECTORS) {
+  for (const [kind, detector] of detectorsFor(pathName)) {
     if (!detector.test(line)) continue;
     findings.push({
       path: pathName,

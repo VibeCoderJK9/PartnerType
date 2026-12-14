@@ -1,3 +1,11 @@
+FROM node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS frontend-build
+WORKDIR /build
+COPY package.json package-lock.json tsconfig.json vite.config.ts ./
+RUN npm ci
+COPY frontend/ frontend/
+COPY locales/ locales/
+RUN npm run build
+
 # The application sources as the release ships them: without the test suite,
 # the demo seeders (a fixed, public admin password) and the test-only tools.
 # Pruned in a stage of their own so the files never reach a release layer;
@@ -32,6 +40,7 @@ COPY pages/ pages/
 COPY --from=release-source /src/js/ js/
 COPY css/ css/
 COPY img/ img/
+COPY --from=frontend-build /build/dist/app dist/app
 USER 10001
 CMD ["python", "uvicorn_server.py"]
 
@@ -51,6 +60,7 @@ COPY pages/ pages/
 COPY js/ js/
 COPY css/ css/
 COPY img/ img/
+COPY --from=frontend-build /build/dist/app dist/app
 # The committed OpenAPI description, pinned to the generator by a test.
 COPY docs/openapi.json docs/openapi.json
 CMD ["python", "-m", "pytest"]

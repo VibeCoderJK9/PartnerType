@@ -667,6 +667,11 @@ def test_the_release_image_ships_no_tests_demo_seeds_or_test_tools():
     test=stages['test']
     assert re.search(r'(?m)^COPY api/ api/',test) and re.search(r'(?m)^COPY tools/ tools/',test)
     assert 'COPY scripts/seed_demo.py' in test
+    # Frontend builds in a pinned Node stage; release ships only compiled dist/app assets.
+    assert re.search(r'(?m)^FROM node:22-slim@sha256:[0-9a-f]{64} AS frontend-build',text)
+    assert 'COPY --from=frontend-build /build/dist/app dist/app' in runtime
+    assert 'COPY --from=frontend-build /build/dist/app dist/app' in test
+    assert 'node_modules' not in runtime and 'COPY frontend/' not in runtime
 
 
 def test_the_local_agent_setup_pulls_the_base_model_the_modelfile_names(tmp_path):

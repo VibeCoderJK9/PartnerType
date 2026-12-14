@@ -8,6 +8,7 @@ backups
 **/*.db-*
 **/__pycache__
 node_modules
+dist
 coverage
 htmlcov
 .coverage
