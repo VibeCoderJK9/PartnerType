@@ -761,5 +761,6 @@
   "{name} — {inviter} invites you to the team as a partner channel manager in PartnerType. Set your own password at: {url} (link valid for 7 days).": "{name} — {inviter} zaprasza Cię do zespołu jako Opiekun kanału partnerskiego w PartnerType. Ustaw własne hasło pod adresem: {url} (link ważny 7 dni).",
   "{name} — {inviter} invites you to their partner programme. Set your own password at: {url} (link valid for 7 days).": "{name} — {inviter} zaprasza Cię do swojego programu partnerskiego. Ustaw własne hasło pod adresem: {url} (link ważny 7 dni).",
   "{whole}.{tenth} MB": "{whole},{tenth} MB",
+  "Document storage is temporarily unavailable.": "Przechowalnia dokumentów jest chwilowo niedostępna.",
   "— (clears the translation)": "— (kasuje tłumaczenie)"
 }
