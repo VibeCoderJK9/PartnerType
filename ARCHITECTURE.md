@@ -15,11 +15,26 @@ The boundaries every change must respect. Read this before your first contributi
   credentials never reach the application.
 - Never run backend tests against a working database. Use `scripts/test-postgres.sh`.
 
-## The local AI agent
+## AI assistant providers
 
-The agent runs only through a local Ollama service and the `partnerhub-agent` model, built from the
-base model named in `Modelfile` (do not hardcode its name elsewhere). There is no cloud AI fallback.
-See `docs/AGENT-LOCAL-SETUP.md`.
+By default (`PARTNERTYPE_AI_PROVIDER=ollama`), the assistant runs through a local loopback-only
+Ollama service and the `partnerhub-agent` model built from `Modelfile`. Operators deploying in
+cloud environments may alternatively configure `PARTNERTYPE_AI_PROVIDER=vllm` (shared
+OpenAI-compatible model server) or `PARTNERTYPE_AI_PROVIDER=claude` (Anthropic Messages API) via
+`api/agent_providers.py`. Every provider passes through the exact same tool declarations, role
+guards, `untrusted_data` framing, and human-confirmed action tokens in `api/agent.py`.
+See `docs/AGENT-LOCAL-SETUP.md` and `docs/operations/CLOUD-OPERATIONS.md`.
+
+## Cloud storage and readiness probes
+
+- Knowledge-base files default to PostgreSQL `BYTEA` (`storage_backend = 'db'`). When
+  `PARTNERTYPE_S3_*` variables are configured, `api/storage.py` (pure-stdlib AWS SigV4) stores
+  objects in any S3-compatible bucket (MinIO, R2, S3, Hetzner Object Storage) under migration
+  `0029_knowledge_object_storage` while keeping metadata and forced RLS in PostgreSQL.
+- `GET /healthz` checks process liveness; `GET /readyz` verifies PostgreSQL schema version and
+  optional S3 bucket reachability; `GET /health` remains backwards-compatible.
+- Unified PostgreSQL + S3 backups live in `tools/cloud_backup.py` (`scripts/backup.sh`,
+  `scripts/restore.sh`, `scripts/safe-update.sh`). See `docs/operations/CLOUD-OPERATIONS.md`.
 
 ## Non-negotiable boundaries
 

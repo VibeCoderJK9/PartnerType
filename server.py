@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from api import affiliate, db, fastapi_routes, gateway, webhooks
+from api import affiliate, db, fastapi_routes, gateway, storage, webhooks
 from api.config import Config
 from api.http_security import MAX_JSON_BODY_BYTES, build_cors_headers
 from api.i18n import language_from_header, locales_script, t, use_language
@@ -217,7 +217,7 @@ class SecurityHeadersMiddleware:
                 # any other CSP value is replaced by the strict page policy.
                 if resp_headers.get("Content-Security-Policy") != DOWNLOAD_POLICY:
                     resp_headers["Content-Security-Policy"] = PAGE_POLICY
-                if path.startswith("/api/") or path == "/health":
+                if path.startswith("/api/") or path in ("/health", "/healthz", "/readyz"):
                     resp_headers["Cache-Control"] = "no-store"
                     if "access-control-allow-origin" in resp_headers:
                         del resp_headers["access-control-allow-origin"]
@@ -394,6 +394,44 @@ def create_app() -> FastAPI:
         if request.url.path.startswith("/api/") and exc.status_code in (404, 405):
             return JSONResponse({"error": "Not found"}, status_code=404)
         return Response(status_code=exc.status_code)
+
+    @app.get("/healthz")
+    def healthz():
+        """Fast process liveness probe (no external dependency checks)."""
+        return {"status": "ok"}
+
+    @app.get("/readyz")
+    def readyz():
+        """Deep readiness probe: PostgreSQL schema + optional S3 bucket reachability."""
+        checks = {"database": "ok", "storage": "disabled"}
+        ready = True
+        try:
+            db.check_schema()
+        except Exception:
+            checks["database"] = "unavailable"
+            ready = False
+
+        try:
+            store = storage.storage_from_env()
+        except Exception:
+            checks["storage"] = "unavailable"
+            ready = False
+            store = None
+
+        if store is not None:
+            try:
+                if store.head_bucket(timeout=3):
+                    checks["storage"] = "ok"
+                else:
+                    checks["storage"] = "unavailable"
+                    ready = False
+            except Exception:
+                checks["storage"] = "unavailable"
+                ready = False
+
+        if not ready:
+            return JSONResponse({"status": "unavailable", "checks": checks}, status_code=503)
+        return {"status": "ok", "checks": checks}
 
     @app.get("/health")
     def health():

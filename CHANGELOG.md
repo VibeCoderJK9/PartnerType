@@ -13,6 +13,19 @@ address.
 
 ### Added
 
+- Hosting-agnostic cloud readiness (`docs/operations/CLOUD-OPERATIONS.md`):
+  - S3-compatible object storage for knowledge-base files (`api/storage.py` pure-stdlib AWS SigV4,
+    migration `0029_knowledge_object_storage`, `tools/migrate_knowledge_to_s3.py`, and optional
+    pinned MinIO overlay `compose.cloud.yaml`), preserving legacy `BYTEA` read compatibility and
+    PostgreSQL forced RLS metadata policies.
+  - Configurable AI model providers (`api/agent_providers.py`) selectable via
+    `PARTNERTYPE_AI_PROVIDER` between local loopback `ollama` (default), shared OpenAI-compatible
+    `vllm`, and Anthropic `claude` Messages API, preserving role-scoped tools and human-confirmed
+    actions across every backend.
+  - Cloud liveness/readiness endpoints (`GET /healthz`, `GET /readyz` checking PostgreSQL schema
+    and optional S3 reachability), unified PostgreSQL + S3 backup/verify/restore tooling
+    (`tools/cloud_backup.py`, `scripts/backup.sh`, `scripts/restore.sh`), and safe update script
+    (`scripts/safe-update.sh`).
 - Full React 19 + TypeScript + Vite single-page application (`frontend/`, `vite.config.ts`,
   `tsconfig.json`), migrating all 22 screens (4 auth/OAuth, 7 partner portal, and 11 admin panel
   screens) onto a shared component library (`AppShell`, `DataTable`, `Modal`, `ToastProvider`,
