@@ -1,9 +1,9 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import type { CommissionTier, User } from "../../../api/types";
 import { useAuth } from "../../../auth/AuthContext";
 import { Button, FormField, TextareaInput, TextInput } from "../../../components/FormControls";
+import { InvitationResult } from "../../../components/InvitationResult";
 import { Modal } from "../../../components/Modal";
-import { useToast } from "../../../components/Toast";
 import { useI18n } from "../../../i18n";
 import { messageOf } from "../../../leads/model";
 import { ErrorBox } from "../settings/shared";
@@ -24,13 +24,11 @@ export function InvitePartner({ tiers, onClose, onInvited }: {
 }) {
   const { api } = useAuth();
   const { t } = useI18n();
-  const { showToast } = useToast();
   const [form, setForm] = useState(EMPTY);
   const [tierId, setTierId] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [invitation, setInvitation] = useState<Invitation | null>(null);
-  const link = useRef<HTMLInputElement>(null);
   const bind = (key: keyof typeof EMPTY) => ({
     id: `inv-${key}`,
     value: form[key],
@@ -60,33 +58,15 @@ export function InvitePartner({ tiers, onClose, onInvited }: {
     }
   }
 
-  async function copy() {
-    if (!invitation) return;
-    try {
-      await navigator.clipboard.writeText(invitation.invite_url);
-      showToast("success", t("toast_copied"), t("toast_invite_link_clipboard"));
-    } catch {
-      // Browsers block the clipboard on plain http, so the link is selected for a manual copy.
-      link.current?.select();
-      showToast("info", t("toast_link_selected"), t("ap_copy_manually"));
-    }
-  }
-
   return (
     <Modal id="invite-modal" open title={t("zapros_partnera")} onClose={onClose}>
       {invitation ? (
-        <div id="invite-result">
-          <p className="text-sm">
-            {invitation.sent ? t("ap_invite_sent", { email: invitation.user.email }) : t("ap_smtp_missing")}
-          </p>
-          <FormField label={t("users_invite_link")} htmlFor="invite-link">
-            <div className="copy-row">
-              <input ref={link} id="invite-link" className="form-input" readOnly value={invitation.invite_url} />
-              <Button variant="secondary" onClick={() => void copy()}>{t("action_copy")}</Button>
-            </div>
-          </FormField>
-          <Button onClick={onClose}>{t("st_close")}</Button>
-        </div>
+        <InvitationResult
+          url={invitation.invite_url}
+          mailText={invitation.sent ? t("ap_invite_sent", { email: invitation.user.email }) : t("ap_smtp_missing")}
+          manualText={t("ap_copy_manually")}
+          onClose={onClose}
+        />
       ) : (
         <form id="invite-form" onSubmit={(e) => void send(e)} noValidate>
           <p className="text-sm text-secondary">{t("partner_dostanie_link_ktorym_sam_ustawi_sobie_ha")}</p>

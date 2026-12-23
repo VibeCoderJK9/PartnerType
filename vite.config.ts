@@ -26,7 +26,7 @@ export default defineConfig({
       "/img": "http://127.0.0.1:8000",
       "/oauth": "http://127.0.0.1:8000",
       "/r": "http://127.0.0.1:8000",
-      "/js/pt-ref.js": "http://127.0.0.1:8000",
+      "/js": "http://127.0.0.1:8000",
     },
   },
   build: {

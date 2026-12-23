@@ -277,7 +277,7 @@ describe("Admin operations screens (analytics, knowledge, settings, webhooks, us
 
       const u = render(wrap(api, <AdminUsersPage />));
       await screen.findByText("Marek");
-      await user.selectOptions(screen.getByLabelText("Marek"), "observer");
+      await user.selectOptions(screen.getByLabelText("Role: Marek"), "observer");
       await waitFor(() => expect(roleChanged).toBe(true));
       await user.click(screen.getByRole("button", { name: "Reset login code" }));
       await waitFor(() => expect(mfaReset).toBe(true));
@@ -287,7 +287,7 @@ describe("Admin operations screens (analytics, knowledge, settings, webhooks, us
       await user.type(document.getElementById("invite-name") as HTMLElement, "Ewa");
       await user.type(document.getElementById("invite-email") as HTMLElement, "ewa@test.pl");
       await user.click(document.getElementById("invite-submit-btn") as HTMLElement);
-      await waitFor(() => expect(document.getElementById("invite-link-box")).toHaveTextContent("set-password?token=abc"));
+      await waitFor(() => expect(document.getElementById("invite-link")).toHaveValue("https://app.test/set-password?token=abc"));
       u.unmount();
 
       const au = render(wrap(api, <AdminAuditPage />));

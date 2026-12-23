@@ -300,7 +300,7 @@ def accept_invitation(raw_token, password):
                 "success",
                 t("The invited partner activated the account"),
                 t("{name} ({email}) set a password and can sign in now.", name=name, email=email),
-                "users.html",
+                "partners.html" if role == "partner" else "users.html",
                 title_key="ntf_invite_redeemed_title",
                 body_key="ntf_invite_redeemed_body",
                 params={"name": name, "email": email},

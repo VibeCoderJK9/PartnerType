@@ -109,7 +109,7 @@ describe("Auth, registration, password reset, and OAuth consent pages", () => {
     let posted: unknown = null;
     const { api } = buildApi({
       "GET /api/registration-fields/public": () => ({
-        data: { fields: [{ id: 10, label: "Region", field_type: "text", required: 1, active: 1 }] },
+        data: { fields: [{ id: 10, label: "Region", label_en: "", max_length: 80 }] },
       }),
       "POST /api/auth/register": (body) => {
         posted = body;
@@ -136,13 +136,15 @@ describe("Auth, registration, password reset, and OAuth consent pages", () => {
     await user.type(document.getElementById("reg-name") as HTMLElement, "Jan Kowalski");
     await user.type(document.getElementById("reg-email") as HTMLElement, "jan@partner.test");
     await user.type(document.getElementById("reg-company") as HTMLElement, "Partner Sp.");
+    await user.type(document.getElementById("reg-phone") as HTMLElement, "+48 600 100 200");
     await user.type(document.getElementById("reg-field-10") as HTMLElement, "EU");
     await user.type(document.getElementById("reg-password") as HTMLElement, "LongSecure123!");
     await user.type(document.getElementById("reg-password-confirm") as HTMLElement, "LongSecure123!");
     await user.click(document.getElementById("reg-terms") as HTMLElement);
     await user.click(screen.getByRole("button", { name: /Create account/i }));
 
-    await waitFor(() => expect(screen.getByText("Back to login")).toBeInTheDocument());
+    await user.click(await screen.findByRole("link", { name: "Go to sign in" }));
+    expect(screen.getByText("Back to login")).toBeInTheDocument();
     expect(posted).toMatchObject({ email: "jan@partner.test", custom_fields: { "10": "EU" } });
   });
 
@@ -150,7 +152,7 @@ describe("Auth, registration, password reset, and OAuth consent pages", () => {
     const user = userEvent.setup();
     const { api } = buildApi({
       "GET /api/invitations/tok1234567890123456": () => ({
-        data: { email: "new@test.pl", name: "New Partner" },
+        data: { invitation: { email: "new@test.pl", name: "New Partner" } },
       }),
       "POST /api/invitations/tok1234567890123456/accept": () => ({ data: { ok: true } }),
       [`GET /api/oauth/requests/${"x".repeat(40)}`]: () => ({

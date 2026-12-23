@@ -163,6 +163,11 @@ address.
   the partner's address keeps another partner's order, id and commission out of the export. In
   notification texts and in the details of affiliate audit entries, every e-mail address other than
   the partner's own reads `[e-mail]`.
+- The page frame of the React panels has its phone menu, remembered menu width, grouped entries and
+  saved theme from the first paint again. Notifications open translated and lead to the right screen,
+  the assistant shows its proposals as confirmation cards, and registration, invitation, password
+  reset and team screens check, explain and report every step. The new-partner notification leads to
+  Partners. Dates and ages read the server's times as UTC on every screen.
 
 ## [0.2.0] - 2026-12-01
 

@@ -15,6 +15,7 @@ export interface User {
   tier_name_en?: string | null;
   tier_color?: string | null;
   active?: number | boolean;
+  account_status?: string;
   mfa_enabled?: boolean;
   mfa_required?: boolean;
   created_at?: string;
@@ -343,10 +344,15 @@ export interface KnowledgeUsage {
 
 export interface NotificationItem {
   id: number;
+  type?: string;
+  /** The sentence as it was written; the keys below translate it. */
   title: string;
   body?: string;
-  lead_id?: string | null;
-  read: number | boolean;
+  title_key?: string;
+  body_key?: string;
+  params?: Record<string, string> | null;
+  link?: string | null;
+  is_read: number | boolean;
   created_at: string;
 }
 
@@ -362,6 +368,8 @@ export interface AuditEntry {
 
 export interface AgentStatus {
   available: boolean;
+  /** The assistant is switched off on this installation. */
+  disabled?: boolean;
   engine?: string;
   model?: string;
   message?: string;
@@ -374,10 +382,26 @@ export interface AgentMessage {
 
 export interface AgentActionProposal {
   id: string;
-  type?: string;
-  summary: string;
-  details?: Record<string, string | number | boolean | null>;
-  expires_at?: string;
+  title: string;
+  summary: { label: string; value: string | number | null }[];
+  risk: string;
+  confirm_label?: string;
+  expires_in?: number;
+}
+
+export interface TranslationItem {
+  id?: number | string;
+  polish?: string;
+  english?: string;
+  message?: string;
+}
+
+export interface TranslationOutcome {
+  partial: boolean;
+  written: TranslationItem[];
+  failed: TranslationItem | null;
+  outcome_unknown: TranslationItem | null;
+  not_attempted: TranslationItem[];
 }
 
 export interface OAuthConsentRequest {
@@ -388,6 +412,14 @@ export interface OAuthConsentRequest {
   punycode?: boolean;
   mfa_required?: boolean;
   user?: User;
+}
+
+/** A question on the public sign-up form. */
+export interface PublicRegistrationField {
+  id: number;
+  label: string;
+  label_en?: string;
+  max_length?: number;
 }
 
 export interface RegistrationField {

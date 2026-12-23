@@ -56,7 +56,7 @@ export function PartnerBulkBar({ partners, tiers, bonuses, onClear, onDone }: {
         const { awards } = await api.post<{ awards: BonusAward[] }>("/api/bonus-awards", { partner_ids, bonus_def_id: id });
         showToast("success", t("toast_granted"), t("cm_bonuses_granted", {
           bonuses: pluralize(awards.length, "unit_bonus"),
-          amount: awards.reduce((sum, award) => sum + award.amount, 0),
+          amount: formatCurrency(awards.reduce((sum, award) => sum + award.amount, 0)),
         }));
       } else {
         const data = await api.post<BulkResult>("/api/partner-bonuses/bulk", {

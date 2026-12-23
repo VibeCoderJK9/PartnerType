@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { serverDate } from "./serverDate";
 
 export interface LocaleMeta {
   name: string;
@@ -185,8 +186,8 @@ export function I18nProvider({
       },
       formatDate: (input, options) => {
         if (!input) return "—";
-        const date = input instanceof Date ? input : new Date(input);
-        if (Number.isNaN(date.getTime())) return String(input);
+        const date = input instanceof Date ? input : serverDate(input);
+        if (!date || Number.isNaN(date.getTime())) return String(input);
         return new Intl.DateTimeFormat(locale, options ?? { dateStyle: "medium" }).format(date);
       },
     };

@@ -125,7 +125,7 @@ describe("Shared UI components", () => {
     const { api } = makeMockApi({
       "GET /api/auth/me": () => ({ user: { id: 4, email: "mgr@test.pl", name: "Marek Nowak", role: "manager" } }),
       "GET /api/branding": () => ({ company_name: "Demo Vendor", logo_version: null }),
-      "GET /api/notifications": () => ({ notifications: [{ id: 1, title: "New lead", read: 0, created_at: "2026-12-14" }] }),
+      "GET /api/notifications": () => ({ unread: 1, notifications: [{ id: 1, title: "New lead", is_read: 0, created_at: "2026-12-14" }] }),
       "POST /api/auth/logout": () => ({ ok: true }),
     });
 
@@ -173,13 +173,14 @@ describe("Shared UI components", () => {
         response: "<img src=x onerror=alert(1)> Prepared stage move.",
         action: {
           id: "act_123",
-          summary: "Move LD-1 to won",
-          details: { lead: "LD-1", stage: "won" },
+          title: "Confirm the stage change",
+          risk: "write",
+          summary: [{ label: "Lead", value: "<b>LD-1</b>" }, { label: "Stage", value: "won" }],
         },
       }),
       "POST /api/agent/actions/act_123/confirm": () => {
         confirmed.push("act_123");
-        return { message: "Stage updated." };
+        return { response: "Stage updated.", result: {} };
       },
     });
 
@@ -198,18 +199,18 @@ describe("Shared UI components", () => {
     await user.click(screen.getByRole("button", { name: "Local AI assistant" }));
     const input = await screen.findByLabelText("Message to the assistant");
     await user.type(input, "Move LD-1 to won");
-    await user.click(screen.getByRole("button", { name: "Send" }));
+    await user.click(screen.getByRole("button", { name: "Send message" }));
 
     // Model text containing raw HTML markup is escaped strictly as plain text.
     const card = await screen.findByTestId("agent-action-card");
-    expect(card).toHaveTextContent("Move LD-1 to won");
+    expect(card).toHaveTextContent("<b>LD-1</b>");
     expect(document.querySelector("img[src='x']")).toBeNull();
     expect(confirmed).toEqual([]);
 
     // Confirming via explicit click triggers the confirmation endpoint.
     await user.click(screen.getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(confirmed).toEqual(["act_123"]));
-    expect(card).toHaveTextContent("Stage updated.");
+    expect(await screen.findByText("Stage updated.")).toBeInTheDocument();
   });
 
   it("renders the root App shell cleanly for unauthenticated visitors", async () => {

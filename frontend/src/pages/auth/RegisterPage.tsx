@@ -1,192 +1,167 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import type { RegistrationField } from "../../api/types";
+import { ArrowLeft, Check } from "lucide-react";
+import { Link } from "react-router-dom";
+import type { BrandingInfo, PublicRegistrationField } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
-import { Button, Card, FormField, SelectInput, TextInput } from "../../components/FormControls";
-import { useToast } from "../../components/Toast";
+import { Button, FormField, TextareaInput, TextInput } from "../../components/FormControls";
 import { useI18n } from "../../i18n";
+import { useLeadLabels } from "../../leads/labels";
+import { messageOf } from "../../leads/model";
+import { AccountPage } from "./AccountPage";
+import { MIN_PASSWORD, NewPassword } from "./NewPassword";
+
+const EMPTY = { name: "", company: "", email: "", phone: "", bio: "" };
+type Field = keyof typeof EMPTY;
+
+/** The vendor's terms address, when it is one a browser may safely open. */
+function safeAddress(value: string | null | undefined): string | undefined {
+  try {
+    const url = new URL(value ?? "");
+    return url.protocol === "https:" || url.protocol === "http:" ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export function RegisterPage() {
   const { api } = useAuth();
-  const { lang, languages, setLang, t } = useI18n();
-  const { showToast } = useToast();
-  const navigate = useNavigate();
-
-  const [fields, setFields] = useState<RegistrationField[]>([]);
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [company, setCompany] = useState("");
-  const [phone, setPhone] = useState("");
+  const { t } = useI18n();
+  const { own } = useLeadLabels();
+  const [branding, setBranding] = useState<BrandingInfo | null>(null);
+  const [questions, setQuestions] = useState<PublicRegistrationField[]>([]);
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [form, setForm] = useState(EMPTY);
   const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
+  const [repeat, setRepeat] = useState("");
   const [terms, setTerms] = useState(false);
-  const [customValues, setCustomValues] = useState<Record<string, string>>({});
-  const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState(false);
 
   useEffect(() => {
-    let active = true;
+    api.get<BrandingInfo>("/api/branding").then(setBranding).catch(() => undefined);
+    // Without the vendor's extra questions the form still registers.
     api
-      .get<{ fields?: RegistrationField[] }>("/api/registration-fields/public")
-      .then((res) => {
-        if (active && Array.isArray(res.fields)) {
-          setFields(res.fields.filter((f) => f.active));
-        }
-      })
+      .get<{ fields?: PublicRegistrationField[] }>("/api/registration-fields/public")
+      .then((data) => setQuestions(Array.isArray(data.fields) ? data.fields : []))
       .catch(() => undefined);
-    return () => {
-      active = false;
-    };
   }, [api]);
 
-  async function handleSubmit(event: FormEvent) {
-    event.preventDefault();
-    setError(null);
-    if (!name.trim() || !email.trim() || !company.trim()) {
-      setError(t("reg_fill_required"));
-      return;
-    }
-    if (password.length < 10) {
-      setError(t("reg_password_min"));
-      return;
-    }
-    if (password !== confirmPassword) {
-      setError(t("setpw_mismatch_sentence"));
-      return;
-    }
-    if (!terms) {
-      setError(t("reg_accept_terms"));
-      return;
-    }
+  const bind = (field: Field) => ({
+    id: `reg-${field}`,
+    value: form[field],
+    onChange: (event: { target: { value: string } }) => setForm({ ...form, [field]: event.target.value }),
+  });
 
-    setSubmitting(true);
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const name = form.name.trim();
+    const company = form.company.trim();
+    const email = form.email.trim();
+    const phone = form.phone.trim();
+    const problem = !name || !company || !email || !phone || !password ? "reg_fill_required"
+      : password.length < MIN_PASSWORD ? "reg_password_min"
+      : password !== repeat ? "setpw_mismatch_sentence"
+      : !terms ? "reg_accept_terms"
+      : null;
+    if (problem) {
+      setError(t(problem));
+      return;
+    }
+    setError("");
+    setBusy(true);
     try {
       await api.post("/api/auth/register", {
-        name: name.trim(),
-        email: email.trim(),
-        company: company.trim(),
-        phone: phone.trim(),
-        password,
-        custom_fields: customValues,
+        name, company, email, phone, bio: form.bio.trim(), password,
+        custom_fields: Object.fromEntries(
+          Object.entries(answers).map(([id, value]) => [id, value.trim()]).filter(([, value]) => value),
+        ),
       });
-      showToast("success", t("reg_create_account"), "");
-      navigate("/", { replace: true });
+      setSent(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("err_generic_title"));
+      setError(messageOf(err) || t("err_generic_title"));
     } finally {
-      setSubmitting(false);
+      setBusy(false);
     }
   }
 
-  return (
-    <main className="main-content" style={{ maxWidth: 640, margin: "32px auto" }}>
-      <Card
-        title={t("auth_register_partner")}
-        actions={
-          <div className="lang-switcher">
-            {languages.map((code) => (
-              <button
-                key={code}
-                type="button"
-                className={`lang-btn lang-switcher-btn ${lang === code ? "active" : ""}`.trim()}
-                data-lang={code}
-                onClick={() => setLang(code)}
-              >
-                {code.toUpperCase()}
-              </button>
-            ))}
-          </div>
-        }
-      >
-        <form onSubmit={(e) => void handleSubmit(e)} noValidate>
-          {error ? (
-            <div className="auth-error show" role="alert" style={{ marginBottom: 16 }}>
-              <span>{error}</span>
-            </div>
-          ) : null}
+  const pitch = (
+    <>
+      <h2 className="account-pitch-title">{t("reg_earn_heading")}</h2>
+      <p className="account-pitch">{t("dolacz_do_naszego_programu_partnerskiego_zglasza")}</p>
+    </>
+  );
 
-          <FormField label={t("form_lead_client_name")} htmlFor="reg-name" required>
-            <TextInput id="reg-name" value={name} onChange={(e) => setName(e.target.value)} required />
+  if (sent) {
+    return (
+      <AccountPage branding={branding} pitch={pitch}>
+        <div className="success-screen" role="status">
+          <div className="success-icon"><Check size={36} aria-hidden="true" /></div>
+          <h1 className="account-title">{t("rejestracja_wyslana")}</h1>
+          <p className="text-secondary">{t("twoje_konto_zostalo_zarejestrowane_oczekuj_na_ak")}</p>
+          <div className="account-owner">
+            <strong>{t("reg_next_steps")}</strong>
+            <p>{t("reg_next_steps_body")}</p>
+          </div>
+          <Link to="/" className="btn btn-primary btn-lg">{t("przejdz_do_logowania")}</Link>
+        </div>
+      </AccountPage>
+    );
+  }
+
+  const termsUrl = safeAddress(branding?.partner_terms_url);
+  const termsName = t("regulamin_programu_partnerskiego");
+  return (
+    <AccountPage branding={branding} pitch={pitch}>
+      <Link to="/" className="auth-back-link"><ArrowLeft size={14} aria-hidden="true" /> {t("reg_back_login")}</Link>
+      <h1 className="account-title">{t("utworz_konto_partnera")}</h1>
+      <p className="account-lead">{t("wypelnij_formularz_administrator_zweryfikuje_i_a")}</p>
+      <form onSubmit={(event) => void submit(event)} noValidate>
+        <div className="lead-form-grid">
+          <FormField label={t("reg_full_name")} htmlFor="reg-name" required>
+            <TextInput autoComplete="name" placeholder={t("ph_full_name")} {...bind("name")} />
+          </FormField>
+          <FormField label={t("reg_company_name")} htmlFor="reg-company" required>
+            <TextInput autoComplete="organization" placeholder={t("ph_company")} {...bind("company")} />
           </FormField>
           <FormField label={t("email_label")} htmlFor="reg-email" required>
-            <TextInput id="reg-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+            <TextInput type="email" autoComplete="email" placeholder={t("jan_firma_pl")} {...bind("email")} />
           </FormField>
-          <FormField label={t("form_lead_company")} htmlFor="reg-company" required>
-            <TextInput id="reg-company" value={company} onChange={(e) => setCompany(e.target.value)} required />
+          <FormField label={t("reg_phone")} htmlFor="reg-phone" required>
+            <TextInput type="tel" autoComplete="tel" placeholder="+48 600 100 200" {...bind("phone")} />
           </FormField>
-          <FormField label={t("form_lead_client_phone")} htmlFor="reg-phone">
-            <TextInput id="reg-phone" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
-          </FormField>
-
-          {fields.map((field) => {
-            const label = lang === "en" && field.label_en ? field.label_en : field.label;
-            const fid = String(field.id);
-            const opts = Array.isArray(field.options) ? field.options : [];
-            return (
-              <FormField key={field.id} label={label} htmlFor={`reg-field-${field.id}`} required={Boolean(field.required)}>
-                {field.field_type === "select" && opts.length > 0 ? (
-                  <SelectInput
-                    id={`reg-field-${field.id}`}
-                    value={customValues[fid] ?? ""}
-                    onChange={(e) => setCustomValues((prev) => ({ ...prev, [fid]: e.target.value }))}
-                  >
-                    <option value="">—</option>
-                    {opts.map((opt) => (
-                      <option key={opt} value={opt}>
-                        {opt}
-                      </option>
-                    ))}
-                  </SelectInput>
-                ) : (
-                  <TextInput
-                    id={`reg-field-${field.id}`}
-                    value={customValues[fid] ?? ""}
-                    onChange={(e) => setCustomValues((prev) => ({ ...prev, [fid]: e.target.value }))}
-                  />
-                )}
-              </FormField>
-            );
-          })}
-
-          <FormField label={t("password_label")} htmlFor="reg-password" required>
-            <TextInput
-              id="reg-password"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-            />
-          </FormField>
-          <FormField label={t("password_label")} htmlFor="reg-password-confirm" required>
-            <TextInput
-              id="reg-password-confirm"
-              type="password"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              required
-            />
-          </FormField>
-
-          <div className="form-group">
-            <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
-              <input
-                type="checkbox"
-                id="reg-terms"
-                checked={terms}
-                onChange={(e) => setTerms(e.target.checked)}
+          {questions.map((question) => (
+            <FormField key={question.id} label={own(question.label, question.label_en)} htmlFor={`reg-field-${question.id}`}>
+              <TextInput
+                id={`reg-field-${question.id}`}
+                maxLength={question.max_length || 200}
+                value={answers[question.id] ?? ""}
+                onChange={(event) => setAnswers({ ...answers, [question.id]: event.target.value })}
               />
-              <span className="text-sm">{t("reg_accept_terms")}</span>
-            </label>
-          </div>
-
-          <Button type="submit" fullWidth size="lg" disabled={submitting}>
-            {submitting ? t("reg_registering") : t("reg_create_account")}
-          </Button>
-          <p className="text-sm text-tertiary" style={{ marginTop: 12, textAlign: "center" }}>
-            <Link to="/">{t("login_btn")}</Link>
-          </p>
-        </form>
-      </Card>
-    </main>
+            </FormField>
+          ))}
+        </div>
+        <FormField label={`${t("reg_about")} ${t("reg_optional")}`} htmlFor="reg-bio">
+          <TextareaInput rows={3} placeholder={t("np_konsultant_it_z_10_letnim_doswiadczeniem_spec")} {...bind("bio")} />
+        </FormField>
+        <NewPassword
+          id="reg-password" repeatId="reg-password-confirm"
+          password={password} repeat={repeat} onPassword={setPassword} onRepeat={setRepeat}
+        />
+        <label className="account-terms">
+          <input type="checkbox" id="reg-terms" checked={terms} onChange={(event) => setTerms(event.target.checked)} />
+          <span>
+            {t("reg_terms_prefix")}{" "}
+            {termsUrl ? <a href={termsUrl} target="_blank" rel="noopener noreferrer">{termsName}</a> : <span>{termsName}</span>}{" "}
+            {t("reg_terms_suffix")}
+          </span>
+        </label>
+        {error ? <div className="auth-error show" role="alert">{error}</div> : null}
+        <Button type="submit" id="register-btn" size="lg" fullWidth disabled={busy}>
+          {t(busy ? "reg_registering" : "reg_create_account")}
+        </Button>
+        <p className="account-foot">{t("reg_have_account")} <Link to="/">{t("zaloguj_sie")}</Link></p>
+      </form>
+    </AccountPage>
   );
 }

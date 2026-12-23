@@ -1,5 +1,7 @@
 import type { Lead, LeadStage } from "../api/types";
 
+export { serverDate } from "../i18n/serverDate";
+
 export const REGISTRATION_STATUSES = ["pending", "needs_info", "accepted", "rejected"] as const;
 
 /** Values stored on the lead; the visible names come from the locale files. */
@@ -52,12 +54,6 @@ export function envelope(lead: Lead, action: string) {
 
 export function randomId(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-/** The API writes UTC times with no zone marker. */
-export function serverDate(value: string | null | undefined): Date | null {
-  if (!value) return null;
-  return new Date(/(?:Z|[+-]\d{2}:?\d{2})$/.test(value) || !value.includes("T") ? value : `${value}Z`);
 }
 
 /** Whether a closed lead may be reopened, by the server's own rule. */

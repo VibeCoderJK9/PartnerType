@@ -68,7 +68,7 @@ export function LoginPage() {
     }
 
     if (!email.trim() || !password) {
-      setErrorMsg(t("login_error"));
+      setErrorMsg(t("err_fill_all_fields"));
       return;
     }
 

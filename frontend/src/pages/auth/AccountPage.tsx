@@ -1,0 +1,42 @@
+import type { ReactNode } from "react";
+import type { BrandingInfo } from "../../api/types";
+import { LanguageSwitch } from "../../components/LanguageSwitch";
+import { useI18n } from "../../i18n";
+
+/** Frame of the pages somebody opens before having an account. */
+export function AccountPage({ branding, pitch, children }: {
+  branding: BrandingInfo | null;
+  /** What the programme offers, beside the form on a wide screen. */
+  pitch?: ReactNode;
+  children: ReactNode;
+}) {
+  const { t } = useI18n();
+  const name = branding?.company_name || t("partner_center");
+  const brand = (
+    <div className="account-brand">
+      {branding?.logo_version ? (
+        <img src={`/api/branding/logo?v=${encodeURIComponent(branding.logo_version)}`} alt="" width={36} height={36} />
+      ) : (
+        <>
+          <img className="brand-logo brand-logo-light" src="/img/logo-light-128.png" alt="" width={36} height={36} />
+          <img className="brand-logo brand-logo-dark" src="/img/logo-dark-128.png" alt="" width={36} height={36} />
+        </>
+      )}
+      <span>{name}</span>
+    </div>
+  );
+  return (
+    <div className="register-page">
+      {pitch ? <div className="register-brand"><div>{brand}{pitch}</div></div> : null}
+      <main className="register-form-area">
+        <div className={`register-form-wrap${pitch ? "" : " account-narrow"}`}>
+          <div className="account-top">
+            <div className={pitch ? "account-brand-small" : undefined}>{brand}</div>
+            <LanguageSwitch />
+          </div>
+          {children}
+        </div>
+      </main>
+    </div>
+  );
+}

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import type { Product } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import { AppShell } from "../../components/AppShell";
@@ -36,12 +37,23 @@ const TABS = [
 ] as const;
 type SettingsTab = (typeof TABS)[number]["id"];
 
+/** The Plugins entry of the menu opens this tab. */
+const PLUGINS = "#plugins";
+
 export function AdminSettingsPage() {
   const { api } = useAuth();
   const { lang, t, formatCurrency } = useI18n();
   const { showToast } = useToast();
 
-  const [activeTab, setActiveTab] = useState<SettingsTab>("tab-general");
+  const { hash } = useLocation();
+  const navigate = useNavigate();
+  const [chosenTab, setChosenTab] = useState<SettingsTab>("tab-general");
+  const activeTab = hash === PLUGINS ? "tab-blocks" : chosenTab;
+
+  function openTab(tab: SettingsTab) {
+    setChosenTab(tab === "tab-blocks" ? "tab-general" : tab);
+    navigate({ hash: tab === "tab-blocks" ? PLUGINS : "" }, { replace: true });
+  }
 
   const [settings, setSettings] = useState<StoredSettings | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -186,7 +198,7 @@ export function AdminSettingsPage() {
             id={tab.id === "tab-integrations" ? "integrations-tile" : undefined}
             className={`tab-btn${activeTab === tab.id ? " active" : ""}`}
             data-tab={tab.id}
-            onClick={() => setActiveTab(tab.id)}
+            onClick={() => openTab(tab.id)}
           >
             {t(tab.label)}
           </button>
