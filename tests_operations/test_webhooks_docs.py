@@ -176,10 +176,10 @@ def test_the_database_accepts_exactly_the_events_the_server_offers():
 
 def test_the_panel_offers_every_event_with_a_label_in_both_languages():
     events = _constant(WEBHOOKS_CODE, "EVENTS")
+    # The panel offers the list the server sends and keeps none of its own.
     source = PANEL.read_text(encoding="utf-8")
-    block = re.search(r"const DEFAULT_EVENTS = \[(.*?)\];", source, flags=re.DOTALL)
-    assert block is not None, "Missing DEFAULT_EVENTS in AdminWebhooksPanel.tsx"
-    assert tuple(re.findall(r"['\"]([a-z_.]+)['\"]", block.group(1))) == tuple(events)
+    assert "events: string[];" in source
+    assert "events={events}" in source
     for language in ("en", "pl"):
         messages = json.loads(
             (LOCALES / f"{language}.json").read_text(encoding="utf-8")
