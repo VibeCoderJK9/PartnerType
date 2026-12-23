@@ -33,11 +33,14 @@ export function QueueSettings({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    if (!settings) return;
-    setPolicy(settings.lead_duplicate_policy || "queue");
-    setShares(String(settings.lead_queue_shares ?? "").split(",").map((v) => v.trim()).filter(Boolean));
-  }, [settings]);
+  // Saving another tab replaces the settings too; only a change to these fields may refill the form.
+  const storedPolicy = settings?.lead_duplicate_policy || "queue";
+  const storedShares = String(settings?.lead_queue_shares ?? "");
+  useEffect(() => setPolicy(storedPolicy), [storedPolicy]);
+  useEffect(
+    () => setShares(storedShares.split(",").map((v) => v.trim()).filter(Boolean)),
+    [storedShares],
+  );
 
   function resize(depth: number) {
     setShares((prev) =>

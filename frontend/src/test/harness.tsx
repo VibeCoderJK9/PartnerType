@@ -25,8 +25,8 @@ function Address() {
 
 /**
  * Shows one screen against a list of answers ("GET /api/…" → body). A function
- * is called with the sent body. An address ending in "*" answers for every
- * address that starts that way.
+ * is called with the sent body and may answer later. An address ending in "*"
+ * answers for every address that starts that way.
  */
 export function show(page: ReactElement, { role = "admin", url = "/", lang = "en", routes = {} }: {
   role?: string; url?: string; lang?: string; routes?: Record<string, unknown>;
@@ -49,7 +49,7 @@ export function show(page: ReactElement, { role = "admin", url = "/", lang = "en
     const address = `${entry.method} ${entry.url}`;
     const start = Object.keys(answers).find((key) => key.endsWith("*") && address.startsWith(key.slice(0, -1)));
     const kept = answers[address] ?? (start ? answers[start] : undefined);
-    const answer = typeof kept === "function" ? kept(entry.body) : kept;
+    const answer = typeof kept === "function" ? await kept(entry.body) : kept;
     if (answer instanceof Refusal) {
       return new Response(JSON.stringify({ error: answer.error, code: answer.code }), { status: answer.status });
     }

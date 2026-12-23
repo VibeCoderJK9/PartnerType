@@ -527,6 +527,34 @@ describe("Profile", () => {
     expect(written()[0]?.body).toEqual(writes.password);
   });
 
+  it("fills the form from the account, so saving keeps the stored phone and note", async () => {
+    const session = { id: 1, email: "a@test.pl", name: "Ada", role: "manager", company: "Acme", level: null };
+    const { user, written } = show(<AdminProfilePage />, {
+      routes: {
+        "GET /api/auth/me": { user: session },
+        "GET /api/users/1": { user: { ...session, phone: "+48 600 100 200", bio: "On call" } },
+      },
+    });
+    await waitFor(() => expect(el("prof-name")).toHaveValue("Ada"));
+    await user.type(el("prof-name"), " Nowak");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() =>
+      expect(written()[0]?.body).toEqual({ name: "Ada Nowak", company: "Acme", phone: "+48 600 100 200", bio: "On call" }));
+  });
+
+  it("offers another try when the account cannot be read", async () => {
+    let up = false;
+    const account = { id: 1, email: "a@test.pl", name: "Ada", role: "admin", company: "Acme", phone: "123", bio: "" };
+    const { user } = show(<AdminProfilePage />, {
+      routes: { "GET /api/users/1": () => (up ? { user: account } : new Refusal(500)) },
+    });
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(document.getElementById("prof-name")).toBeNull();
+    up = true;
+    await user.click(retry);
+    await waitFor(() => expect(el("prof-phone")).toHaveValue("123"));
+  });
+
   it("staff can keep a note, a partner's form has none", async () => {
     const { user, written } = show(<AdminProfilePage />);
     await screen.findByDisplayValue("Gold Partner");

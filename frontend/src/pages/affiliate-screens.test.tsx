@@ -108,6 +108,26 @@ describe("Affiliate sales", () => {
     expect(await screen.findByText(/Not changed: 1 order/)).toBeInTheDocument();
   });
 
+  it("counts and approves only selected orders that are on screen", async () => {
+    let listed = sales([clean]);
+    let release = () => undefined as void;
+    let held: Promise<void> | null = null;
+    const { user, answers } = open({ "GET /api/affiliate/conversions*": () => listed });
+    const real = answers["GET /api/affiliate/conversions*"] as () => unknown;
+    answers["GET /api/affiliate/conversions*"] = () => (held ? held.then(real) : real());
+    await row("aff-table", "A-2");
+    held = new Promise((resolve) => {
+      release = resolve;
+    });
+    listed = sales([{ ...clean, id: 7, order_id: "A-7" }]);
+    await user.selectOptions(el("aff-status-filter"), "");
+    await user.click(within(await row("aff-table", "A-2")).getByRole("checkbox"));
+    expect(el("aff-approve-selected")).not.toBeNull();
+    release();
+    await row("aff-table", "A-7");
+    expect(el("aff-approve-selected")).toBeNull();
+  });
+
   it.each([
     ["a removed partner", { partner_id: null, partner_active: false }, "The partner's account no longer exists"],
     ["erased data", { partner_active: false, partner_state: "erased" }, "The partner's data was erased"],

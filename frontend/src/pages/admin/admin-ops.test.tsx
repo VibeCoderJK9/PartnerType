@@ -143,6 +143,7 @@ describe("Admin operations screens (settings, users, profile)", () => {
 
     const api = makeApi({
       "GET /api/auth/me": () => ({ user: ADMIN }),
+      [`GET /api/users/${ADMIN.id}`]: () => ({ user: ADMIN }),
       "GET /api/users?scope=team": () => ({
         users: [ADMIN, { id: 5, email: "mgr@test.pl", name: "Marek", role: "manager" }],
       }),

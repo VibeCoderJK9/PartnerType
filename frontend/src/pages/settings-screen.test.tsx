@@ -117,6 +117,27 @@ describe("Settings screen matches the API", () => {
     expect(document.querySelector("img.brand-logo, .sidebar img")).toHaveAttribute("src", "/api/branding/logo?v=abc123");
   });
 
+  it("keeps what is typed on one tab while another tab is saved", async () => {
+    const user = userEvent.setup();
+    const sent = show();
+    const queue = await open(user, "tab-duplicates");
+    await retype(user, await queue.findByLabelText("submission 2"), "40");
+    const general = await open(user, "tab-general");
+    await retype(user, general.getByDisplayValue("Demo Co"), "New Co");
+    await open(user, "tab-duplicates");
+    await user.click(queue.getByRole("button", { name: "Save queueing" }));
+    await waitFor(() => expect(bodies(sent, "PATCH /api/settings")).toHaveLength(1));
+    await screen.findByText("Saved", { selector: ".toast *" });
+    expect(general.getByLabelText("Platform name")).toHaveValue("New Co");
+
+    await retype(user, queue.getByLabelText("submission 2"), "30");
+    await open(user, "tab-general");
+    await user.click(general.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(bodies(sent, "PATCH /api/settings")).toHaveLength(2));
+    await waitFor(() => expect(general.getByRole("button", { name: "Save settings" })).toBeEnabled());
+    expect(queue.getByLabelText("submission 2")).toHaveValue(30);
+  });
+
   it("saves the duplicate queue, one share per position", async () => {
     const user = userEvent.setup();
     const sent = show();

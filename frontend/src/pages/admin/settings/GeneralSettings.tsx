@@ -34,12 +34,13 @@ export function GeneralSettings({
   const [values, setValues] = useState<Values>(FIELDS);
   const [busy, setBusy] = useState(false);
 
+  // Saving another tab replaces the settings too; only a change to these fields may refill the form.
+  const stored = settings
+    ? JSON.stringify(Object.fromEntries(Object.entries(FIELDS).map(([key, empty]) => [key, settings[key] || empty])))
+    : "";
   useEffect(() => {
-    if (!settings) return;
-    const next = { ...FIELDS };
-    for (const key of Object.keys(FIELDS) as (keyof Values)[]) next[key] = settings[key] || FIELDS[key];
-    setValues(next);
-  }, [settings]);
+    if (stored) setValues(JSON.parse(stored) as Values);
+  }, [stored]);
 
   const set = (key: keyof Values) => (value: string) => setValues((prev) => ({ ...prev, [key]: value }));
 

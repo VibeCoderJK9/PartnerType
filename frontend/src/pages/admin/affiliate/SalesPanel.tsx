@@ -154,6 +154,8 @@ export function SalesPanel({ partners, isAdmin, reads }: { partners: PartnerOpti
     !blockedBy(order, recurring) &&
     order.flags.length === 0 &&
     order.flags_inherited.length === 0;
+  // An order ticked while the next list was loading may be gone by now.
+  const chosen = (data?.items ?? []).filter((order) => selected.includes(order.id) && canSelect(order)).map((order) => order.id);
 
   function actions(order: Order) {
     if (order.status === "refund_after_approval") {
@@ -204,9 +206,9 @@ export function SalesPanel({ partners, isAdmin, reads }: { partners: PartnerOpti
             </option>
           ))}
         </SelectInput>
-        {selected.length > 0 ? (
-          <Button id="aff-approve-selected" size="sm" disabled={busy} onClick={() => void approve(selected)}>
-            {t("aff_approve_selected", { count: selected.length })}
+        {chosen.length > 0 ? (
+          <Button id="aff-approve-selected" size="sm" disabled={busy} onClick={() => void approve(chosen)}>
+            {t("aff_approve_selected", { count: chosen.length })}
           </Button>
         ) : null}
       </div>

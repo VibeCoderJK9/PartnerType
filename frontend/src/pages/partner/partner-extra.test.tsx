@@ -46,6 +46,7 @@ describe("Partner profile screen", () => {
 
     const api = makeApi({
       "GET /api/auth/me": () => ({ user: PARTNER }),
+      "GET /api/users/8": () => ({ user: PARTNER }),
       "PATCH /api/users/8": (b) => {
         profileSaved = b;
         return { ok: true };
