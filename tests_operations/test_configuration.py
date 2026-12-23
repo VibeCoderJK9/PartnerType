@@ -215,7 +215,10 @@ def test_a_pilot_instance_sits_behind_the_edge_without_the_assistant(tmp_path):
     assert services['app']['environment']['PARTNERTYPE_AI']=='off'
     assert services['ollama']['mem_limit']=='256m'
     caddy=(tmp_path/'a/Caddyfile').read_text()
-    assert 'http://firma.inpartner.test:80' in caddy and 'tls internal' not in caddy
+    # The first block holds the global options, the second is the one site served.
+    sites=[line for line in caddy.splitlines() if line.endswith(' {') and not line.startswith(' ')]
+    assert sites==['http://firma.inpartner.test:80 {']
+    assert 'tls internal' not in caddy
     assert 'trusted_proxies static private_ranges' in caddy
 
 

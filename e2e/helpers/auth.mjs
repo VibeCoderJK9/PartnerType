@@ -1,3 +1,5 @@
+import { randomInt } from 'node:crypto';
+
 import { expect } from '@playwright/test';
 
 const DEMO_DOMAIN = 'demo.partnertype.test';
@@ -47,7 +49,7 @@ export function makeValidNip(seedNum) {
 
 export function uniqueToken(prefix = 'e2e') {
   const ts = Date.now().toString(36);
-  const rand = Math.floor(Math.random() * 36 ** 4).toString(36).padStart(4, '0');
+  const rand = randomInt(36 ** 4).toString(36).padStart(4, '0');
   return `${prefix}-${ts}-${rand}`;
 }
 
