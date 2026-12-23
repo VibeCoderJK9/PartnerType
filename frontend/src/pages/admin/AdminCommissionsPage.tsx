@@ -21,7 +21,7 @@ interface OutstandingPartner {
   partner_id: number;
   name: string;
   company?: string;
-  outstanding: number;
+  amount: number;
   lead_count?: number;
 }
 
@@ -32,16 +32,29 @@ interface OwedPeriod {
   lead_count?: number;
 }
 
+interface EvidenceEntry {
+  kind: "commission" | "bonus";
+  lead_id: string | null;
+  bonus_id?: number;
+  company: string;
+  company_en?: string;
+  partner_name?: string;
+  partner_id: number;
+  period_key: string;
+  amount: number;
+  paid_at: string;
+}
+
 export function AdminCommissionsPage() {
   const { api } = useAuth();
-  const { t, formatCurrency, formatDate } = useI18n();
+  const { lang, t, formatCurrency, formatDate } = useI18n();
   const { showToast } = useToast();
 
   const [activeTab, setActiveTab] = useState<"tab-wins" | "tab-settle" | "tab-evidence">("tab-wins");
   const [wins, setWins] = useState<PendingWin[]>([]);
   const [selectedWins, setSelectedWins] = useState<Set<string>>(new Set());
   const [settlement, setSettlement] = useState<OutstandingPartner[]>([]);
-  const [evidence, setEvidence] = useState<Payout[]>([]);
+  const [evidence, setEvidence] = useState<EvidenceEntry[]>([]);
   const [payoutPartner, setPayoutPartner] = useState<OutstandingPartner | null>(null);
   const [owedMonths, setOwedMonths] = useState<OwedPeriod[]>([]);
   const [owedQuarters, setOwedQuarters] = useState<OwedPeriod[]>([]);
@@ -52,11 +65,11 @@ export function AdminCommissionsPage() {
     const [winsRes, outRes, evRes] = await Promise.all([
       api.get<{ wins?: PendingWin[] }>("/api/payouts/pending-wins").catch(() => ({ wins: [] })),
       api.get<{ partners?: OutstandingPartner[] }>("/api/payouts/outstanding").catch(() => ({ partners: [] })),
-      api.get<{ payouts?: Payout[] }>("/api/payouts/evidence").catch(() => ({ payouts: [] })),
+      api.get<{ entries?: EvidenceEntry[] }>("/api/payouts/evidence").catch(() => ({ entries: [] })),
     ]);
     setWins(Array.isArray(winsRes.wins) ? winsRes.wins : []);
     setSettlement(Array.isArray(outRes.partners) ? outRes.partners : []);
-    setEvidence(Array.isArray(evRes.payouts) ? evRes.payouts : []);
+    setEvidence(Array.isArray(evRes.entries) ? evRes.entries : []);
   }, [api]);
 
   useEffect(() => {
@@ -129,11 +142,20 @@ export function AdminCommissionsPage() {
     }
   }
 
-  async function reversePayout(payoutId: number) {
-    if (!window.confirm(t("cm_undo"))) return;
-    await api.post(`/api/payouts/${payoutId}/reverse`, {});
-    await loadAll();
-    if (payoutPartner) await openPayoutPanel(payoutPartner);
+  async function reversePayout(partner: OutstandingPartner, payout: Payout) {
+    const question = t("cm_reverse_q", { amount: formatCurrency(payout.amount), period: payout.period_key });
+    if (busy || !window.confirm(question + t("cm_reverse_hint"))) return;
+    setBusy(true);
+    try {
+      await api.post(`/api/payouts/${payout.id}/reverse`, {});
+      showToast("success", t("cm_payout_reversed"), payout.period_key);
+      await loadAll();
+      await openPayoutPanel(partner);
+    } catch (err) {
+      showToast("error", t("cm_payout_not_reversed"), err instanceof Error ? err.message : "");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -237,7 +259,7 @@ export function AdminCommissionsPage() {
                     <div>{row.name}</div>
                     <div className="text-xs text-tertiary">{row.company}</div>
                   </td>
-                  <td>{formatCurrency(row.outstanding)}</td>
+                  <td>{formatCurrency(row.amount)}</td>
                   <td>
                     <Button size="sm" onClick={() => void openPayoutPanel(row)}>
                       {t("cm_settle")}
@@ -302,7 +324,16 @@ export function AdminCommissionsPage() {
                     <span>
                       {p.period_key} · {formatCurrency(p.amount)}
                     </span>
-                    <span className="text-xs text-tertiary">{formatDate(p.paid_at)}</span>
+                    {p.reversed_at ? (
+                      <span className="text-xs text-tertiary">{t("cm_reversed_on", { date: formatDate(p.reversed_at) })}</span>
+                    ) : (
+                      <span>
+                        <span className="text-xs text-tertiary">{formatDate(p.paid_at)}</span>
+                        <Button variant="ghost" size="sm" disabled={busy} onClick={() => void reversePayout(payoutPartner, p)}>
+                          {t("cm_undo")}
+                        </Button>
+                      </span>
+                    )}
                   </div>
                 ))}
               </div>
@@ -317,28 +348,20 @@ export function AdminCommissionsPage() {
             <thead>
               <tr>
                 <th>{t("tab_partner")}</th>
+                <th>{t("form_lead_company")}</th>
                 <th>{t("earn_col_period")}</th>
                 <th>{t("aff_col_amount")}</th>
                 <th>{t("col_date")}</th>
-                <th />
               </tr>
             </thead>
             <tbody>
               {evidence.map((p) => (
-                <tr key={p.id}>
+                <tr key={p.kind === "bonus" ? `bonus-${p.bonus_id}` : `lead-${p.lead_id}`}>
                   <td>{p.partner_name || `#${p.partner_id}`}</td>
+                  <td>{lang === "en" && p.company_en ? p.company_en : p.company}</td>
                   <td>{p.period_key}</td>
                   <td>{formatCurrency(p.amount)}</td>
                   <td>{formatDate(p.paid_at)}</td>
-                  <td>
-                    {!p.reversed_at ? (
-                      <Button variant="ghost" size="sm" onClick={() => void reversePayout(p.id)}>
-                        {t("cm_undo")}
-                      </Button>
-                    ) : (
-                      <span className="text-xs text-tertiary">{t("cm_reversed_on", { date: formatDate(p.reversed_at) })}</span>
-                    )}
-                  </td>
                 </tr>
               ))}
             </tbody>

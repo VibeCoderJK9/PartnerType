@@ -2,6 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
+import contract from "../../../../api/tests/contracts/panel_figures.json";
 import { createApiClient } from "../../api/client";
 import { AuthProvider } from "../../auth/AuthContext";
 import { ToastProvider } from "../../components/Toast";
@@ -112,12 +113,9 @@ describe("Partner core screens (dashboard, leads, new lead, earnings)", () => {
   it("renders PartnerDashboardPage and PartnerEarningsPage", async () => {
     const api = makeApi({
       "GET /api/auth/me": () => ({ data: { user: PARTNER } }),
-      "GET /api/stats": () => ({ data: { total_leads: 3, won_leads: 1, total_value: 20000, total_commission: 1200 } }),
       "GET /api/leads": () => ({ data: { leads: [] } }),
-      "GET /api/partner-bonuses/5": () => ({ data: { partner: { effective_rate: 6 } } }),
-      "GET /api/my-earnings": () => ({
-        data: { totals: { paid: 600, outstanding: 600, pending_confirmation: 0 }, payouts: [], currency: "PLN" },
-      }),
+      "GET /api/partner-bonuses/5": () => ({ data: { partner: { base_rate: 6, total_percent: 6 } } }),
+      "GET /api/my-earnings": () => ({ data: contract.partner_earnings }),
     });
 
     const { unmount } = render(
@@ -133,7 +131,7 @@ describe("Partner core screens (dashboard, leads, new lead, earnings)", () => {
         </I18nProvider>
       </MemoryRouter>,
     );
-    await screen.findByText("3");
+    await screen.findByText(/800/);
     unmount();
 
     render(

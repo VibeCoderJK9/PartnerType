@@ -7,16 +7,14 @@ import { Button, Card, StatusBadge } from "../../components/FormControls";
 import { useI18n } from "../../i18n";
 
 interface EarningsTotals {
-  paid?: number;
-  outstanding?: number;
-  pending_confirmation?: number;
-  total_earned?: number;
+  paid: number;
+  due: number;
+  awaiting: number;
 }
 
 interface EarningsPayload {
   totals?: EarningsTotals;
   payouts?: Payout[];
-  currency?: string;
 }
 
 export function PartnerEarningsPage() {
@@ -34,12 +32,12 @@ export function PartnerEarningsPage() {
     setError(null);
     try {
       const [bonusRes, leadsRes, earnRes] = await Promise.all([
-        api.get<{ partner?: { effective_rate?: number; tier_rate?: number } }>(`/api/partner-bonuses/${user.id}`).catch(() => ({})),
+        api.get<{ partner?: { total_percent?: number } }>(`/api/partner-bonuses/${user.id}`).catch(() => ({})),
         api.get<{ leads?: Lead[] }>("/api/leads"),
         api.get<EarningsPayload>("/api/my-earnings").catch(() => null),
       ]);
-      const partnerInfo = (bonusRes as { partner?: { effective_rate?: number; tier_rate?: number } }).partner;
-      setTierRate(partnerInfo?.effective_rate ?? partnerInfo?.tier_rate ?? null);
+      const partnerInfo = (bonusRes as { partner?: { total_percent?: number } }).partner;
+      setTierRate(partnerInfo?.total_percent ?? null);
       setLeads(Array.isArray(leadsRes.leads) ? leadsRes.leads : []);
       setEarnings(earnRes);
     } catch (err) {
@@ -53,24 +51,24 @@ export function PartnerEarningsPage() {
     void load();
   }, [load]);
 
-  const currency = earnings?.currency || "PLN";
+  const totals = earnings?.totals;
   const payouts = earnings?.payouts ?? [];
   const wonLeads = leads.filter((l) => (l.commission ?? l.commission_total ?? 0) > 0);
 
   const payoutCols: Column<Payout>[] = [
     { key: "period", header: t("earn_col_period"), render: (r) => r.period_key },
-    { key: "amount", header: t("aff_col_amount"), render: (r) => formatCurrency(r.amount, currency) },
+    { key: "amount", header: t("aff_col_amount"), render: (r) => formatCurrency(r.amount) },
     { key: "leads", header: t("nav_leads"), render: (r) => String(r.lead_count) },
     { key: "paid", header: t("col_date"), render: (r) => formatDate(r.paid_at) },
   ];
 
   const leadCols: Column<Lead>[] = [
     { key: "company", header: t("form_lead_company"), render: (r) => r.company },
-    { key: "value", header: t("form_lead_value"), render: (r) => formatCurrency(r.value, currency) },
+    { key: "value", header: t("form_lead_value"), render: (r) => formatCurrency(r.value) },
     {
       key: "commission",
       header: t("nav_commissions"),
-      render: (r) => formatCurrency(r.commission ?? r.commission_total ?? 0, currency),
+      render: (r) => formatCurrency(r.commission ?? r.commission_total ?? 0),
     },
     { key: "status", header: t("status"), render: (r) => <StatusBadge tone="success">{r.status}</StatusBadge> },
   ];
@@ -100,13 +98,13 @@ export function PartnerEarningsPage() {
           <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 16 }}>
               <Card title={t("earn_kpi_paid")}>
-                <div className="kpi-value">{formatCurrency(earnings?.totals?.paid ?? 0, currency)}</div>
+                <div className="kpi-value">{totals ? formatCurrency(totals.paid) : "—"}</div>
               </Card>
-              <Card title={t("cm_payable")}>
-                <div className="kpi-value">{formatCurrency(earnings?.totals?.outstanding ?? 0, currency)}</div>
+              <Card title={t("earn_kpi_due")}>
+                <div className="kpi-value">{totals ? formatCurrency(totals.due) : "—"}</div>
               </Card>
               <Card title={t("earn_kpi_awaiting")}>
-                <div className="kpi-value">{formatCurrency(earnings?.totals?.pending_confirmation ?? 0, currency)}</div>
+                <div className="kpi-value">{totals ? formatCurrency(totals.awaiting) : "—"}</div>
               </Card>
               {tierRate !== null ? (
                 <Card title={t("earn_total_rate")}>
@@ -120,7 +118,7 @@ export function PartnerEarningsPage() {
             </Card>
 
             <Card title={t("earn_payouts_title")}>
-              <DataTable rows={payouts} columns={payoutCols} rowKey={(r) => r.id} emptyText={t("earn_payouts_empty")} />
+              <DataTable rows={payouts} columns={payoutCols} rowKey={(r) => `${r.period_key}-${r.paid_at}`} emptyText={t("earn_payouts_empty")} />
             </Card>
           </div>
         )}

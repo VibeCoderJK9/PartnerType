@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import contract from "../../api/tests/contracts/panel_figures.json";
 import { App } from "./App";
 
 describe("App SPA router and role guards", () => {
@@ -52,7 +53,7 @@ describe("App SPA router and role guards", () => {
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
-      return new Response(JSON.stringify({ leads: [], stages: [], notifications: [], total_leads: 3 }), {
+      return new Response(JSON.stringify({ leads: [], stages: [], notifications: [], ...contract.admin_stats }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       });

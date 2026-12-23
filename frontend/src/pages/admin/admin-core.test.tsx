@@ -2,6 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
+import contract from "../../../../api/tests/contracts/panel_figures.json";
 import { createApiClient } from "../../api/client";
 import { AuthProvider } from "../../auth/AuthContext";
 import { ToastProvider } from "../../components/Toast";
@@ -102,14 +103,14 @@ describe("Admin core screens (dashboard, leads, partners, commissions, affiliate
       }),
       "POST /api/payouts/confirm-wins": () => ({ confirmed: 1 }),
       "GET /api/payouts/outstanding": () => ({
-        partners: [{ partner_id: 2, name: "Katarzyna Lis", outstanding: 600 }],
+        partners: [{ ...contract.outstanding_partner, amount: 600 }],
       }),
       "GET /api/payouts/partner/2": () => ({
         months: [{ period_type: "month", period_key: "2026-12", amount: 600 }],
         quarters: [],
       }),
       "GET /api/payouts/partner/2/history": () => ({ payouts: [] }),
-      "GET /api/payouts/evidence": () => ({ payouts: [] }),
+      "GET /api/payouts/evidence": () => contract.evidence,
       "POST /api/payouts": (body) => {
         payoutSent = body;
         return { id: 1 };
@@ -185,7 +186,7 @@ describe("Admin core screens (dashboard, leads, partners, commissions, affiliate
       "GET /api/affiliate/coupons": () => ({ items: [] }),
       "GET /api/partners": () => ({ partners: [{ id: 2, name: "Katarzyna", email: "k@p.test", role: "partner", active: 1 }] }),
       "GET /api/tiers": () => ({ tiers: [{ id: 1, name: "Silver", rate: 6 }] }),
-      "GET /api/stats": () => ({ total_leads: 5, won_leads: 2, active_partners: 4, total_value: 50000 }),
+      "GET /api/stats": () => ({ ...contract.admin_stats, total_leads: 5 }),
       "GET /api/leads": () => ({ leads: [] }),
     });
 

@@ -8,24 +8,23 @@ import { Button, Card, StatusBadge } from "../../components/FormControls";
 import { useI18n } from "../../i18n";
 
 interface AdminStats {
-  total_leads?: number;
-  won_leads?: number;
-  active_partners?: number;
-  total_value?: number;
-  total_commission?: number;
+  total_leads: number;
+  total_partners: number;
+  total_commissions: number;
+  channel: { won_value: number };
 }
 
 export function AdminDashboardPage() {
   const { api } = useAuth();
   const { t, formatCurrency, formatDate } = useI18n();
-  const [stats, setStats] = useState<AdminStats>({});
+  const [stats, setStats] = useState<AdminStats | null>(null);
   const [leads, setLeads] = useState<Lead[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let active = true;
     Promise.all([
-      api.get<AdminStats>("/api/stats").catch(() => ({})),
+      api.get<AdminStats>("/api/stats").catch(() => null),
       api.get<{ leads?: Lead[] }>("/api/leads").catch(() => ({ leads: [] })),
     ]).then(([st, ld]) => {
       if (!active) return;
@@ -59,16 +58,16 @@ export function AdminDashboardPage() {
     >
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 16, marginBottom: 20 }}>
         <Card title={t("nav_leads")}>
-          <div className="kpi-value">{stats.total_leads ?? leads.length}</div>
+          <div className="kpi-value">{stats ? stats.total_leads : "—"}</div>
         </Card>
-        <Card title={t("cm_won")}>
-          <div className="kpi-value">{stats.won_leads ?? 0}</div>
+        <Card title={t("kpi_commissions")}>
+          <div className="kpi-value">{stats ? formatCurrency(stats.total_commissions) : "—"}</div>
         </Card>
-        <Card title={t("nav_partners")}>
-          <div className="kpi-value">{stats.active_partners ?? 0}</div>
+        <Card title={t("kpi_total_partners")}>
+          <div className="kpi-value">{stats ? stats.total_partners : "—"}</div>
         </Card>
         <Card title={t("kpi_channel_revenue")}>
-          <div className="kpi-value">{formatCurrency(stats.total_value ?? 0)}</div>
+          <div className="kpi-value">{stats ? formatCurrency(stats.channel.won_value) : "—"}</div>
         </Card>
       </div>
 

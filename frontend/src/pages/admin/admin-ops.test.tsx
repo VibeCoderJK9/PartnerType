@@ -2,6 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
+import contract from "../../../../api/tests/contracts/panel_figures.json";
 import { createApiClient } from "../../api/client";
 import { AuthProvider } from "../../auth/AuthContext";
 import { ToastProvider } from "../../components/Toast";
@@ -218,17 +219,7 @@ describe("Admin operations screens (analytics, knowledge, settings, webhooks, us
 
     const api = makeApi({
       "GET /api/auth/me": () => ({ user: ADMIN }),
-      "GET /api/stats": () => ({
-        active_partners: 4,
-        partners_with_leads: 2,
-        decided_leads: 4,
-        accepted_leads: 3,
-        won_leads: 2,
-        closed_leads: 4,
-        won_value: 20000,
-        by_stage: [{ key: "won", name: "Won", count: 2 }],
-        top_partners: [{ id: 2, name: "Katarzyna", value: 20000 }],
-      }),
+      "GET /api/stats": () => contract.admin_stats,
       "GET /api/knowledge": () => ({ documents: docs, used_bytes: 4096, quota_bytes: 10485760 }),
       "PATCH /api/knowledge/1": (b) => {
         docs = docs.map((d) => (d.id === 1 ? { ...d, ...(b as object) } : d));
@@ -267,7 +258,7 @@ describe("Admin operations screens (analytics, knowledge, settings, webhooks, us
 
     try {
       const a = render(wrap(api, <AdminAnalyticsPage />));
-      await screen.findByText("Katarzyna");
+      await screen.findByText("Katarzyna Lis");
       a.unmount();
 
       const k = render(wrap(api, <AdminKnowledgePage />));

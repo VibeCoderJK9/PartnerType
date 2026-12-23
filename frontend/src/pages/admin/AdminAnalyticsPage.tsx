@@ -4,26 +4,34 @@ import { AppShell } from "../../components/AppShell";
 import { Card } from "../../components/FormControls";
 import { useI18n } from "../../i18n";
 
+interface ChannelMetrics {
+  partners_signed: number;
+  partners_activated: number;
+  activation_rate: number | null;
+  registrations_decided: number;
+  approval_rate: number | null;
+  deals_closed: number;
+  deals_won: number;
+  win_rate: number | null;
+  won_value: number;
+  avg_deal_value: number | null;
+  revenue_per_active_partner: number | null;
+  commission_recorded: number;
+  channel_cost_rate: number | null;
+  median_days_to_first_lead: number | null;
+  open_pipeline_deals: number;
+  open_pipeline_value: number;
+}
+
 interface StatsResponse {
-  total_leads?: number;
-  won_leads?: number;
-  lost_leads?: number;
-  closed_leads?: number;
-  decided_leads?: number;
-  accepted_leads?: number;
-  total_value?: number;
-  won_value?: number;
-  active_partners?: number;
-  total_partners?: number;
-  partners_with_leads?: number;
-  by_status?: Record<string, number>;
-  by_stage?: { key: string; name?: string; count: number; value?: number }[];
-  top_partners?: { id?: number; name: string; leads?: number; won?: number; value?: number }[];
+  channel: ChannelMetrics;
+  pipeline_dist: { key: string; name: string; name_en?: string; count: number }[];
+  partner_ranking: { id: number; name: string; revenue: number }[];
 }
 
 export function AdminAnalyticsPage() {
   const { api } = useAuth();
-  const { t, formatCurrency } = useI18n();
+  const { lang, t, pluralize, formatCurrency, formatNumber } = useI18n();
 
   const [stats, setStats] = useState<StatsResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -46,29 +54,80 @@ export function AdminAnalyticsPage() {
     void load();
   }, [load]);
 
-  const activePartners = stats?.active_partners ?? 0;
-  const partnersWithLeads = stats?.partners_with_leads ?? 0;
-  const activationPct = activePartners > 0 ? Math.round((partnersWithLeads / activePartners) * 100) : null;
+  const percent = (value: number | null) =>
+    value == null ? null : `${formatNumber(value, { maximumFractionDigits: 1 })}%`;
+  const money = (value: number | null) => (value == null ? null : formatCurrency(value));
 
-  const decided = stats?.decided_leads ?? 0;
-  const accepted = stats?.accepted_leads ?? 0;
-  const approvalPct = decided > 0 ? Math.round((accepted / decided) * 100) : null;
+  // A null from the API means "cannot be computed yet": a dash and the reason, never a zero.
+  const channel = stats?.channel;
+  const metrics = channel
+    ? [
+        {
+          label: t("an_activation"),
+          value: percent(channel.activation_rate),
+          note: t("an_activation_count", { active: channel.partners_activated, signed: channel.partners_signed }),
+          empty: t("an_activation_empty"),
+        },
+        {
+          label: t("an_approval"),
+          value: percent(channel.approval_rate),
+          note: t("an_approval_note", { decided: channel.registrations_decided }),
+          empty: t("an_approval_empty"),
+        },
+        {
+          label: t("an_win_rate"),
+          value: percent(channel.win_rate),
+          note: t("an_win_rate_note", { won: channel.deals_won, closed: channel.deals_closed }),
+          empty: t("an_win_rate_empty"),
+        },
+        {
+          label: t("an_avg_deal"),
+          value: money(channel.avg_deal_value),
+          note: t("an_avg_deal_note") + t("an_avg_deal_note2"),
+          empty: t("an_avg_deal_empty"),
+        },
+        {
+          label: t("an_rev_per_partner"),
+          value: money(channel.revenue_per_active_partner),
+          note: t("an_rev_per_partner_note") + t("an_rev_per_partner_note2"),
+          empty: t("an_rev_per_partner_empty"),
+        },
+        {
+          label: t("an_channel_cost"),
+          value: percent(channel.channel_cost_rate),
+          note: t("an_channel_cost_note", {
+            commission: formatCurrency(channel.commission_recorded),
+            revenue: formatCurrency(channel.won_value),
+          }),
+          empty: t("an_channel_cost_empty"),
+        },
+        {
+          label: t("an_time_to_first"),
+          value:
+            channel.median_days_to_first_lead == null
+              ? null
+              : pluralize(channel.median_days_to_first_lead, "unit_day"),
+          note: t("an_time_to_first_note") + t("an_time_to_first_note2"),
+          empty: t("an_time_to_first_empty"),
+        },
+        {
+          label: t("an_open_pipeline"),
+          value: money(channel.open_pipeline_value),
+          note: t("an_pipeline_note", { deals: pluralize(channel.open_pipeline_deals, "unit_deal") }),
+          empty: t("an_pipeline_empty"),
+        },
+      ]
+    : [];
 
-  const won = stats?.won_leads ?? 0;
-  const closed = stats?.closed_leads ?? won + (stats?.lost_leads ?? 0);
-  const winRatePct = closed > 0 ? Math.round((won / closed) * 100) : null;
-
-  const wonValue = stats?.won_value ?? stats?.total_value ?? 0;
-  const avgDeal = won > 0 ? wonValue / won : null;
-  const revPerPartner = partnersWithLeads > 0 && won > 0 ? wonValue / partnersWithLeads : null;
-
-  const stageBars: { label: string; count: number }[] = Array.isArray(stats?.by_stage) && stats.by_stage.length > 0
-    ? stats.by_stage.map((s) => ({ label: s.name || s.key, count: Number(s.count || 0) }))
-    : Object.entries(stats?.by_status || {}).map(([key, count]) => ({ label: key, count: Number(count || 0) }));
+  const stageBars = (stats?.pipeline_dist ?? []).map((stage) => ({
+    key: stage.key,
+    label: lang === "en" && stage.name_en ? stage.name_en : stage.name,
+    count: stage.count,
+  }));
   const maxStage = Math.max(1, ...stageBars.map((b) => b.count));
 
-  const topPartners = Array.isArray(stats?.top_partners) ? stats.top_partners : [];
-  const maxPartnerVal = Math.max(1, ...topPartners.map((p) => Number(p.value ?? p.leads ?? 0)));
+  const topPartners = (stats?.partner_ranking ?? []).slice(0, 5);
+  const maxPartnerVal = Math.max(1, ...topPartners.map((p) => p.revenue));
 
   return (
     <AppShell area="admin" heading={t("nav_analytics")}>
@@ -81,39 +140,13 @@ export function AdminAnalyticsPage() {
       ) : (
         <>
           <div className="kpi-grid">
-            <div className="kpi-card">
-              <div className="kpi-label">{t("an_activation")}</div>
-              <div className="kpi-value">{activationPct == null ? "—" : `${activationPct}%`}</div>
-              <div className="kpi-sub text-xs text-muted">
-                {activationPct == null ? t("an_activation_empty") : t("an_activation_note")}
+            {metrics.map((metric) => (
+              <div className="kpi-card" key={metric.label}>
+                <div className="kpi-label">{metric.label}</div>
+                <div className="kpi-value">{metric.value ?? "—"}</div>
+                <div className="kpi-sub text-xs text-muted">{metric.value == null ? metric.empty : metric.note}</div>
               </div>
-            </div>
-            <div className="kpi-card">
-              <div className="kpi-label">{t("an_approval")}</div>
-              <div className="kpi-value">{approvalPct == null ? "—" : `${approvalPct}%`}</div>
-              <div className="kpi-sub text-xs text-muted">
-                {approvalPct == null ? t("an_approval_empty") : t("an_approval_note", { decided })}
-              </div>
-            </div>
-            <div className="kpi-card">
-              <div className="kpi-label">{t("an_win_rate")}</div>
-              <div className="kpi-value">{winRatePct == null ? "—" : `${winRatePct}%`}</div>
-              <div className="kpi-sub text-xs text-muted">
-                {winRatePct == null ? t("an_win_rate_empty") : t("an_win_rate_note", { won, closed })}
-              </div>
-            </div>
-            <div className="kpi-card">
-              <div className="kpi-label">{t("an_avg_deal")}</div>
-              <div className="kpi-value">{avgDeal == null ? "—" : formatCurrency(avgDeal)}</div>
-              <div className="kpi-sub text-xs text-muted">{t("an_avg_deal_note")}</div>
-            </div>
-            <div className="kpi-card">
-              <div className="kpi-label">{t("an_rev_per_partner")}</div>
-              <div className="kpi-value">{revPerPartner == null ? "—" : formatCurrency(revPerPartner)}</div>
-              <div className="kpi-sub text-xs text-muted">
-                {revPerPartner == null ? t("an_rev_per_partner_empty") : t("an_rev_per_partner_note")}
-              </div>
-            </div>
+            ))}
           </div>
 
           <div className="analytics-grid">
@@ -132,7 +165,7 @@ export function AdminAnalyticsPage() {
                     const y = idx * 36 + 8;
                     const barW = Math.max(4, Math.round((bar.count / maxStage) * 220));
                     return (
-                      <g key={bar.label} transform={`translate(0, ${y})`}>
+                      <g key={bar.key} transform={`translate(0, ${y})`}>
                         <text x="0" y="16" fill="currentColor" fontSize="12">
                           {bar.label.slice(0, 22)}
                         </text>
@@ -167,10 +200,9 @@ export function AdminAnalyticsPage() {
                 >
                   {topPartners.map((partner, idx) => {
                     const y = idx * 36 + 8;
-                    const metric = Number(partner.value ?? partner.leads ?? 0);
-                    const barW = Math.max(4, Math.round((metric / maxPartnerVal) * 200));
+                                        const barW = Math.max(4, Math.round((partner.revenue / maxPartnerVal) * 200));
                     return (
-                      <g key={partner.id ?? partner.name} transform={`translate(0, ${y})`}>
+                      <g key={partner.id} transform={`translate(0, ${y})`}>
                         <text x="0" y="16" fill="currentColor" fontSize="12">
                           {partner.name.slice(0, 22)}
                         </text>
@@ -183,7 +215,7 @@ export function AdminAnalyticsPage() {
                           fill="var(--success-500, #16a34a)"
                         />
                         <text x={152 + barW} y="16" fill="currentColor" fontSize="12">
-                          {partner.value != null ? formatCurrency(partner.value) : metric}
+                          {formatCurrency(partner.revenue)}
                         </text>
                       </g>
                     );

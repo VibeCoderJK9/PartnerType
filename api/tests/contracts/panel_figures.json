@@ -1,0 +1,164 @@
+{
+  "admin_stats": {
+    "total_leads": 7,
+    "new_leads": 1,
+    "pending_leads": 1,
+    "accepted_leads": 5,
+    "rejected_leads": 1,
+    "overdue_leads": 0,
+    "total_commissions": 1300,
+    "total_partners": 4,
+    "trends": {
+      "leads": {
+        "pct": 0,
+        "dir": "neutral"
+      },
+      "accepted": {
+        "pct": 0,
+        "dir": "neutral"
+      },
+      "commissions": {
+        "pct": 0,
+        "dir": "neutral"
+      }
+    },
+    "monthly": [],
+    "status_dist": {
+      "won": 2
+    },
+    "pipeline_dist": [
+      {
+        "key": "negotiation",
+        "name": "Negocjacje",
+        "name_en": "Negotiation",
+        "color": "#123456",
+        "kind": "open",
+        "is_terminal": 0,
+        "count": 3
+      }
+    ],
+    "partner_ranking": [
+      {
+        "id": 2,
+        "name": "Katarzyna Lis",
+        "company": "Lis IT",
+        "tier_name": "Srebro",
+        "tier_name_en": "Silver",
+        "tier_color": "#999999",
+        "tier_rate": 6,
+        "total": 5,
+        "accepted": 4,
+        "revenue": 21000,
+        "commission": 1300
+      }
+    ],
+    "registration_dist": {
+      "accepted": 5
+    },
+    "channel": {
+      "partners_signed": 4,
+      "partners_activated": 2,
+      "activation_rate": 50,
+      "registrations_decided": 6,
+      "approval_rate": 83.3,
+      "deals_closed": 3,
+      "deals_won": 2,
+      "win_rate": 66.7,
+      "won_value": 21000,
+      "avg_deal_value": 10500,
+      "revenue_per_active_partner": 10500,
+      "commission_recorded": 1300,
+      "channel_cost_rate": 6.2,
+      "median_days_to_first_lead": 3,
+      "open_pipeline_deals": 3,
+      "open_pipeline_value": 45000
+    },
+    "top_partners": []
+  },
+  "partner_earnings": {
+    "partner_id": 5,
+    "totals": {
+      "paid": 700,
+      "paid_lead_count": 1,
+      "paid_bonus": 0,
+      "paid_bonus_count": 0,
+      "due": 800,
+      "due_lead_count": 1,
+      "due_bonus": 0,
+      "due_bonus_count": 0,
+      "awaiting": 900,
+      "awaiting_lead_count": 1,
+      "pipeline": 0,
+      "pipeline_lead_count": 0
+    },
+    "periods": {
+      "month": [],
+      "quarter": [],
+      "year": []
+    },
+    "payouts": [
+      {
+        "period_type": "month",
+        "period_key": "2026-11",
+        "amount": 700,
+        "lead_count": 1,
+        "paid_at": "2026-12-01T10:00:00",
+        "note": ""
+      }
+    ]
+  },
+  "outstanding_partner": {
+    "partner_id": 2,
+    "name": "Katarzyna Lis",
+    "company": "Lis IT",
+    "lead_count": 1,
+    "commission_amount": 800,
+    "bonus_amount": 0,
+    "bonus_count": 0,
+    "oldest_won_at": "2026-12-02T10:00:00",
+    "amount": 800
+  },
+  "evidence": {
+    "years": [
+      "2026"
+    ],
+    "year": null,
+    "total": 700,
+    "entries": [
+      {
+        "kind": "commission",
+        "lead_id": "LD-7",
+        "company": "PaidCorp",
+        "client_name": "Jan",
+        "value": 10000,
+        "amount": 700,
+        "won_at": "2026-11-02T10:00:00",
+        "paid_at": "2026-12-01T10:00:00",
+        "period_key": "2026-12",
+        "partner_id": 2,
+        "partner_name": "Katarzyna Lis",
+        "partner_company": "Lis IT"
+      }
+    ],
+    "months": [],
+    "quarters": [],
+    "partners": []
+  },
+  "partner_history": {
+    "partner_id": 2,
+    "payouts": [
+      {
+        "id": 31,
+        "period_type": "month",
+        "period_key": "2026-11",
+        "amount": 700,
+        "lead_count": 1,
+        "note": "",
+        "paid_at": "2026-12-01T10:00:00",
+        "paid_by_name": "Admin",
+        "reversed_at": null
+      }
+    ],
+    "years": []
+  }
+}
