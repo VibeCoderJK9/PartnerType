@@ -1,250 +1,117 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import type { Lead, LeadComment, LeadStage } from "../../api/types";
+import type { Lead, LeadStage } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import { AppShell } from "../../components/AppShell";
-import { DataTable, type Column } from "../../components/DataTable";
-import { Button, Card, FormField, SelectInput, StatusBadge, TextInput, TextareaInput } from "../../components/FormControls";
+import { Button, Card, EmptyState } from "../../components/FormControls";
 import { Modal } from "../../components/Modal";
-import { useToast } from "../../components/Toast";
 import { useI18n } from "../../i18n";
+import { orderStages } from "../../leads/model";
+import { AnswerForm } from "./leads/AnswerForm";
+import { PartnerLeadDetail } from "./leads/PartnerLeadDetail";
+import { RegistrationTable } from "./leads/RegistrationTable";
+import { SalesBoard } from "./leads/SalesBoard";
+
+type View = "sales" | "registration";
 
 export function PartnerLeadsPage() {
   const { api } = useAuth();
-  const { lang, t, formatCurrency, formatDate } = useI18n();
-  const { showToast } = useToast();
-
-  const [leads, setLeads] = useState<Lead[]>([]);
+  const { t } = useI18n();
+  const [leads, setLeads] = useState<Lead[] | null>(null);
   const [stages, setStages] = useState<LeadStage[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState("");
-  const [stageFilter, setStageFilter] = useState("");
-  const [selected, setSelected] = useState<Lead | null>(null);
-  const [comments, setComments] = useState<LeadComment[]>([]);
-  const [commentBody, setCommentBody] = useState("");
-  const [infoReply, setInfoReply] = useState("");
-  const [nextStage, setNextStage] = useState("");
+  const [failed, setFailed] = useState(false);
+  const [view, setView] = useState<View>("sales");
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [answerId, setAnswerId] = useState<string | null>(null);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async () => {
     try {
-      const [leadsRes, stagesRes] = await Promise.all([
+      const [leadData, stageData] = await Promise.all([
         api.get<{ leads?: Lead[] }>("/api/leads"),
         api.get<{ stages?: LeadStage[] }>("/api/lead-stages"),
       ]);
-      setLeads(Array.isArray(leadsRes.leads) ? leadsRes.leads : []);
-      setStages(Array.isArray(stagesRes.stages) ? stagesRes.stages.filter((s) => s.active) : []);
-    } finally {
-      setLoading(false);
+      setLeads(leadData.leads ?? []);
+      setStages(orderStages(stageData.stages));
+      setFailed(false);
+    } catch {
+      setFailed(true);
     }
   }, [api]);
 
   useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    void load();
+  }, [load]);
 
-  const stageLabel = useCallback(
-    (key: string) => {
-      const st = stages.find((s) => s.key === key);
-      if (!st) return key;
-      return lang === "en" && st.name_en ? st.name_en : st.name;
-    },
-    [lang, stages],
-  );
+  const replace = useCallback((saved: Lead) => {
+    setLeads((prev) => (prev ?? []).map((lead) => (lead.id === saved.id ? { ...lead, ...saved } : lead)));
+  }, []);
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return leads.filter((lead) => {
-      if (stageFilter && lead.status !== stageFilter) return false;
-      if (!q) return true;
-      return (
-        lead.company.toLowerCase().includes(q) ||
-        lead.client_name.toLowerCase().includes(q) ||
-        lead.id.toLowerCase().includes(q)
-      );
-    });
-  }, [leads, search, stageFilter]);
+  // An accepted lead is in the sale until its commission is paid out. Every
+  // other lead is still a submission.
+  const groups = useMemo(() => {
+    const accepted = (leads ?? []).filter((lead) => lead.registration_status === "accepted");
+    return {
+      submissions: (leads ?? []).filter((lead) => lead.registration_status !== "accepted"),
+      sales: accepted.filter((lead) => !lead.commission_paid_at),
+      settled: accepted.filter((lead) => lead.commission_paid_at).length,
+    };
+  }, [leads]);
+  const answering = leads?.find((lead) => lead.id === answerId);
 
-  async function openLead(lead: Lead) {
-    setSelected(lead);
-    setNextStage(lead.status);
-    setComments([]);
-    try {
-      const [detail, comm] = await Promise.all([
-        api.get<{ lead?: Lead }>(`/api/leads/${encodeURIComponent(lead.id)}`),
-        api.get<{ comments?: LeadComment[] }>(`/api/leads/${encodeURIComponent(lead.id)}/comments`),
-      ]);
-      if (detail.lead) setSelected(detail.lead);
-      setComments(Array.isArray(comm.comments) ? comm.comments : []);
-    } catch {
-      // Keep summary lead open
-    }
+  let body;
+  if (failed) {
+    body = (
+      <EmptyState title={t("nie_udalo_sie_zaladowac_danych_sprobuj_ponownie")}
+        action={<Button variant="secondary" size="sm" onClick={() => void load()}>{t("sprobuj_ponownie")}</Button>} />
+    );
+  } else if (leads === null) {
+    body = <div className="comments-loading"><span className="spinner" aria-label={t("ladowanie_leadow")} /></div>;
+  } else {
+    body = (
+      <>
+        <div id="leads-sales-view" hidden={view !== "sales"}>
+          {groups.settled ? (
+            <p className="kanban-settled-note" id="kanban-settled-note">
+              <span>{t("pt_settled_moved", { count: groups.settled })}</span>
+              <Link to="/partner/earnings">{t("pt_settled_go")}</Link>
+            </p>
+          ) : null}
+          <SalesBoard leads={groups.sales} stages={stages} onOpen={setOpenId} onSaved={replace} onReload={load} />
+        </div>
+        <div id="leads-registration-view" hidden={view !== "registration"}>
+          <RegistrationTable leads={groups.submissions} hasOthers={leads.length > groups.submissions.length}
+            onOpen={setOpenId} onAnswer={setAnswerId} />
+        </div>
+      </>
+    );
   }
-
-  async function handleMoveStage() {
-    if (!selected || !nextStage || nextStage === selected.status) return;
-    const target = stages.find((s) => s.key === nextStage);
-    const confirmedTerminal = Boolean(target?.is_terminal);
-    try {
-      await api.patch(`/api/leads/${encodeURIComponent(selected.id)}/stage`, {
-        status: nextStage,
-        confirmed_terminal: confirmedTerminal,
-      });
-      showToast("success", t("al_lead_moved"), "");
-      await loadData();
-      setSelected(null);
-    } catch (err) {
-      showToast("error", t("err_generic_title"), err instanceof Error ? err.message : "");
-    }
-  }
-
-  async function handleSendInfo(e: FormEvent) {
-    e.preventDefault();
-    if (!selected || !infoReply.trim()) return;
-    try {
-      await api.post(`/api/leads/${encodeURIComponent(selected.id)}/information`, {
-        message: infoReply.trim(),
-        expected_revision: selected.revision ?? 1,
-      });
-      setInfoReply("");
-      showToast("success", t("int_saved"), "");
-      await loadData();
-    } catch (err) {
-      showToast("error", t("err_generic_title"), err instanceof Error ? err.message : "");
-    }
-  }
-
-  async function handleAddComment(e: FormEvent) {
-    e.preventDefault();
-    if (!selected || !commentBody.trim()) return;
-    try {
-      await api.post(`/api/leads/${encodeURIComponent(selected.id)}/comments`, { body: commentBody.trim() });
-      setCommentBody("");
-      const comm = await api.get<{ comments?: LeadComment[] }>(
-        `/api/leads/${encodeURIComponent(selected.id)}/comments`,
-      );
-      setComments(Array.isArray(comm.comments) ? comm.comments : []);
-    } catch (err) {
-      showToast("error", t("err_generic_title"), err instanceof Error ? err.message : "");
-    }
-  }
-
-  const cols: Column<Lead>[] = [
-    { key: "id", header: "ID", render: (r) => <code>{r.id}</code>, sortValue: (r) => r.id },
-    { key: "company", header: t("form_lead_company"), render: (r) => r.company, sortValue: (r) => r.company },
-    { key: "client", header: t("form_lead_client_name"), render: (r) => r.client_name },
-    { key: "value", header: t("form_lead_value"), render: (r) => formatCurrency(r.value), sortValue: (r) => r.value },
-    { key: "status", header: t("status"), render: (r) => <StatusBadge tone="brand">{stageLabel(r.status)}</StatusBadge> },
-    { key: "created", header: t("col_date"), render: (r) => formatDate(r.created_at), sortValue: (r) => r.created_at },
-  ];
 
   return (
     <AppShell
       area="partner"
       heading={t("nav_my_leads")}
-      headerActions={
-        <Link to="/partner/new-lead">
-          <Button size="sm">{t("nav_new_lead")}</Button>
-        </Link>
-      }
+      headerActions={<Link className="btn btn-primary btn-sm" to="/partner/new-lead">{t("nav_new_lead")}</Link>}
     >
       <Card>
-        <div style={{ display: "flex", gap: 12, marginBottom: 16, flexWrap: "wrap" }}>
-          <TextInput
-            id="partner-leads-search"
-            placeholder={t("search_placeholder")}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            style={{ maxWidth: 280 }}
-          />
-          <SelectInput
-            value={stageFilter}
-            onChange={(e) => setStageFilter(e.target.value)}
-            style={{ maxWidth: 220 }}
-          >
-            <option value="">{t("all_statuses")}</option>
-            {stages.map((st) => (
-              <option key={st.key} value={st.key}>
-                {lang === "en" && st.name_en ? st.name_en : st.name}
-              </option>
-            ))}
-          </SelectInput>
+        <div className="view-toggle lead-views">
+          {(["sales", "registration"] as const).map((name) => (
+            <button key={name} type="button" className="view-toggle-btn" aria-pressed={view === name} onClick={() => setView(name)}>
+              {t(`pt_${name}_view`)}
+            </button>
+          ))}
         </div>
-
-        <DataTable
-          rows={filtered}
-          columns={cols}
-          rowKey={(r) => r.id}
-          tbodyId="leads-tbody"
-          loading={loading}
-          emptyText={t("pt_no_leads")}
-          onRowClick={(lead) => void openLead(lead)}
-        />
+        {body}
       </Card>
 
-      <Modal
-        id="partner-lead-modal"
-        open={Boolean(selected)}
-        title={selected ? `${selected.company} (${selected.id})` : ""}
-        onClose={() => setSelected(null)}
-        size="lg"
-      >
-        {selected ? (
-          <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-            <div>
-              <strong>{selected.client_name}</strong> · {selected.client_email} · {formatCurrency(selected.value)}
-            </div>
-            {selected.notes ? <p className="text-sm">{selected.notes}</p> : null}
-
-            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-              <SelectInput value={nextStage} onChange={(e) => setNextStage(e.target.value)}>
-                {stages.map((st) => (
-                  <option key={st.key} value={st.key}>
-                    {lang === "en" && st.name_en ? st.name_en : st.name}
-                  </option>
-                ))}
-              </SelectInput>
-              <Button size="sm" onClick={() => void handleMoveStage()}>
-                {t("action_save")}
-              </Button>
-            </div>
-
-            {selected.registration_status === "info_requested" ? (
-              <form onSubmit={(e) => void handleSendInfo(e)}>
-                <FormField label={t("lead_notes")} htmlFor="partner-info-reply">
-                  <TextareaInput
-                    id="partner-info-reply"
-                    value={infoReply}
-                    onChange={(e) => setInfoReply(e.target.value)}
-                    rows={2}
-                  />
-                </FormField>
-                <Button type="submit" size="sm">
-                  {t("agent_send")}
-                </Button>
-              </form>
-            ) : null}
-
-            <div>
-              <h4 className="text-sm">{t("leads_comments")}</h4>
-              {comments.map((c) => (
-                <div key={c.id} className="comment-item" style={{ padding: "6px 0", borderBottom: "1px solid var(--border-subtle)" }}>
-                  <div className="text-xs text-tertiary">{c.author_name || ""} · {formatDate(c.created_at)}</div>
-                  <div className="text-sm">{c.body}</div>
-                </div>
-              ))}
-              <form onSubmit={(e) => void handleAddComment(e)} style={{ display: "flex", gap: 8, marginTop: 8 }}>
-                <TextInput
-                  value={commentBody}
-                  onChange={(e) => setCommentBody(e.target.value)}
-                  placeholder={t("comments_placeholder_partner")}
-                />
-                <Button type="submit" size="sm">
-                  {t("agent_send")}
-                </Button>
-              </form>
-            </div>
-          </div>
+      {openId ? (
+        <PartnerLeadDetail key={openId} leadId={openId} stages={stages} onSaved={replace} onClose={() => setOpenId(null)} />
+      ) : null}
+      <Modal id="answer-modal" open={Boolean(answering)} title={t("pk_answer_title")} onClose={() => setAnswerId(null)}>
+        {answering ? (
+          <AnswerForm lead={answering} onConflict={load} onSent={(lead) => {
+            replace(lead);
+            setAnswerId(null);
+          }} />
         ) : null}
       </Modal>
     </AppShell>

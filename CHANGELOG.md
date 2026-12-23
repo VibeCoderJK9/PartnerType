@@ -134,6 +134,15 @@ address.
   definitions again, and shows company details, partner links, the company logo and plugin options.
   The second-factor requirement, the review deadline and the duplicate queue are saved under the
   names the API reads.
+- The leads screens work in full again. Producers page, sort and filter the list on the server, open
+  it from dashboard and notification links, decide from the row or for many leads at once, ask for
+  named missing details, correct the commission rate or amount, review a settlement and reopen a
+  closed lead, and assign a lead with every field the API needs.
+- Partners get back the sales board with drag and drop, the registration table with answers to the
+  producer, and lead details with editing, commission state and queue position.
+- The new-lead form warns about duplicates, previews the commission with the queue share, and sends
+  number and yes/no answers to the producer's own questions as such.
+- Comments support internal notes and deleting, in both panels.
 - The second-factor hint in Settings says that the requirement covers administrators too.
 - Pages become visible once the React application has mounted, and shared cards, buttons and logos
   follow the product stylesheet.

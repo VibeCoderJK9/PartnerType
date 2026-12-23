@@ -1,0 +1,314 @@
+{
+  "list_query": {
+    "sort": "attention",
+    "dir": "asc",
+    "page": "1",
+    "per_page": "25"
+  },
+  "filters": {
+    "q": "acme",
+    "registration_status": "pending",
+    "partner_id": "2",
+    "date_from": "2026-01-01",
+    "date_to": "2026-12-31",
+    "min_value": "100",
+    "overdue": "1"
+  },
+  "sort_columns": [
+    "company",
+    "partner_company",
+    "created_at",
+    "value",
+    "commission",
+    "registration_status",
+    "status"
+  ],
+  "row": {
+    "id": "LD-001",
+    "client_name": "Jan Test",
+    "client_email": "jan@client.test",
+    "client_phone": "+48 600 111 222",
+    "company": "Acme Cloud",
+    "value": 10000.0,
+    "notes": "First call done",
+    "sector": "IT",
+    "nip": "5260250274",
+    "website": "acme-cloud.test",
+    "product": "ERP",
+    "product_id": 1,
+    "quantity": 2,
+    "queue_position": 1,
+    "status": null,
+    "partner_id": 2,
+    "commission": null,
+    "created_at": "2026-12-23T10:09:29.739058",
+    "updated_at": "2026-12-23T10:09:29.739058",
+    "registration_status": "pending",
+    "commission_override_pct": null,
+    "won_at": null,
+    "revision": 0,
+    "settlement_status": null,
+    "settlement_reviewed_by": null,
+    "settlement_reviewed_at": null,
+    "settlement_review_reason": null,
+    "commission_paid_at": null,
+    "win_confirmed_at": null,
+    "win_confirmed_by": null,
+    "source": "partner",
+    "external_order_id": null,
+    "partner_name": "Test Gold Partner",
+    "partner_company": "",
+    "product_en": "",
+    "commission_projected": 700.0,
+    "commission_rate": 7.0,
+    "tier_name": "Gold",
+    "tier_name_en": "",
+    "queue_share": 100.0,
+    "commission_breakdown": {
+      "tier": 700.0,
+      "recurring": 0.0,
+      "cash": 0.0
+    },
+    "tier_commission": 700.0,
+    "recurring_bonus": 0.0,
+    "cash_bonus": 0.0
+  },
+  "list": {
+    "total": 1,
+    "page": 1,
+    "per_page": 25,
+    "pages": 1,
+    "leads": []
+  },
+  "detail": {
+    "id": "LD-001",
+    "client_name": "Jan Test",
+    "client_email": "jan@client.test",
+    "client_phone": "+48 600 111 222",
+    "company": "Acme Cloud",
+    "value": 10000.0,
+    "notes": "First call done",
+    "sector": "IT",
+    "nip": "5260250274",
+    "website": "acme-cloud.test",
+    "product": "ERP",
+    "product_id": 1,
+    "quantity": 2,
+    "queue_position": 1,
+    "status": null,
+    "partner_id": 2,
+    "commission": null,
+    "created_at": "2026-12-23T10:09:29.739058",
+    "updated_at": "2026-12-23T10:09:29.739058",
+    "registration_status": "pending",
+    "commission_override_pct": null,
+    "won_at": null,
+    "revision": 0,
+    "settlement_status": null,
+    "settlement_reviewed_by": null,
+    "settlement_reviewed_at": null,
+    "settlement_review_reason": null,
+    "commission_paid_at": null,
+    "win_confirmed_at": null,
+    "win_confirmed_by": null,
+    "source": "partner",
+    "external_order_id": null,
+    "partner_name": "Test Gold Partner",
+    "partner_company": "",
+    "product_en": "",
+    "commission_projected": 700.0,
+    "commission_rate": 7.0,
+    "tier_name": "Gold",
+    "tier_name_en": "",
+    "queue_share": 100.0,
+    "commission_breakdown": {
+      "tier": 700.0,
+      "recurring": 0.0,
+      "cash": 0.0
+    },
+    "tier_commission": 700.0,
+    "recurring_bonus": 0.0,
+    "cash_bonus": 0.0,
+    "stage_name": null,
+    "permissions": {
+      "edit_details": true
+    },
+    "field_values": [
+      {
+        "field_id": 1,
+        "label": "Budżet",
+        "field_type": "text",
+        "value": "tak",
+        "active": true,
+        "partner_editable": true
+      }
+    ],
+    "field_schema": [
+      {
+        "id": 1,
+        "label": "Budżet",
+        "label_en": "",
+        "field_type": "text",
+        "required": false,
+        "partner_editable": true,
+        "active": true,
+        "sort_order": 0,
+        "revision": 0
+      }
+    ],
+    "schema_revision": "1-0"
+  },
+  "lead_fields": {
+    "fields": [
+      {
+        "id": 1,
+        "label": "Budżet",
+        "label_en": "",
+        "field_type": "text",
+        "required": false,
+        "partner_editable": true,
+        "active": true,
+        "sort_order": 0,
+        "revision": 0
+      }
+    ],
+    "version": "1-0"
+  },
+  "precheck": {
+    "duplicate": true,
+    "queue_position": 2,
+    "share": 50.0,
+    "policy": "queue"
+  },
+  "precheck_own": {
+    "duplicate": true,
+    "own_lead_id": "LD-001",
+    "queue_position": null,
+    "share": null,
+    "policy": "queue"
+  },
+  "bulk": {
+    "ok": [
+      {
+        "id": "LD-001",
+        "status": 200
+      }
+    ],
+    "error": [
+      {
+        "id": "LD-001",
+        "status": 409,
+        "reason": "Lead LD-001 zmienił się w międzyczasie (oczekiwano wersji 0, jest 1).",
+        "code": "stale_revision"
+      }
+    ]
+  },
+  "comment": {
+    "id": 2,
+    "lead_id": "LD-001",
+    "user_id": 1,
+    "body": "Call them on Monday",
+    "is_internal": 1,
+    "created_at": "2026-12-23T10:09:29.763540",
+    "author_name": "Test Admin",
+    "author_role": "admin",
+    "author_company": ""
+  },
+  "writes": {
+    "create": {
+      "client_name": "Jan Test",
+      "client_email": "jan@client.test",
+      "client_phone": "+48 600 111 222",
+      "company": "Acme Cloud",
+      "value": 10000,
+      "notes": "First call done",
+      "sector": "IT",
+      "nip": "5260250274",
+      "website": "acme-cloud.test",
+      "product_id": 1,
+      "quantity": 2,
+      "lead_field_values": {
+        "1": "tak"
+      },
+      "lead_fields_version": "v1"
+    },
+    "precheck": {
+      "nip": "5260250274",
+      "website": "acme-cloud.test"
+    },
+    "accept": {
+      "action": "accept"
+    },
+    "reject": {
+      "action": "reject",
+      "message": "Duplicate client"
+    },
+    "undo_reject": {
+      "action": "undo_reject"
+    },
+    "request_info": {
+      "action": "request_info",
+      "message": "Information requested: NIP. Please check"
+    },
+    "information": {
+      "message": "The number is 5260250274"
+    },
+    "details": {
+      "client_name": "Jan Test",
+      "client_email": "jan@client.test",
+      "client_phone": "+48 600 111 222",
+      "notes": "Updated note",
+      "lead_field_values": {
+        "1": null
+      },
+      "schema_revision": "v1"
+    },
+    "stage": {
+      "target_stage": "won",
+      "confirmed_terminal": true
+    },
+    "rate": {
+      "commission_override_pct": 8.5
+    },
+    "rate_clear": {
+      "commission_override_pct": null
+    },
+    "commission": {
+      "commission": 750
+    },
+    "settlement_review": {
+      "result": "unpaid",
+      "reason": "Checked the bank account",
+      "confirmed": true
+    },
+    "reopen": {
+      "target_stage": "new",
+      "reason": "Closed by mistake",
+      "confirmed": true
+    },
+    "assign": {
+      "partner_id": 2,
+      "client_name": "Ewa Nowa",
+      "client_email": "ewa@client.test",
+      "client_phone": "",
+      "company": "Nowa Firma",
+      "value": 5000,
+      "notes": "",
+      "sector": "",
+      "nip": "7740001454",
+      "website": "nowa-firma.test",
+      "product_id": 1,
+      "quantity": 1,
+      "lead_field_values": {
+        "1": "tak"
+      },
+      "schema_revision": "v1",
+      "confirm_accept": true,
+      "operation_id": "assign-1"
+    },
+    "comment": {
+      "body": "Call them on Monday",
+      "is_internal": true
+    }
+  }
+}

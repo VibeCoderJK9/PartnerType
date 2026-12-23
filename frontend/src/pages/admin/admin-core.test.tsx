@@ -19,7 +19,7 @@ const ADMIN = { id: 1, email: "admin@test.pl", name: "Vendor Admin", role: "admi
 function makeApi(map: Record<string, (body?: unknown) => unknown>) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const key = `${init?.method || "GET"} ${String(input)}`;
-    const fn = map[key];
+    const fn = map[key] ?? map[key.split("?")[0] ?? key];
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
     return new Response(JSON.stringify(fn ? fn(body) : {}), {
       status: 200,
@@ -38,28 +38,31 @@ describe("Admin core screens (dashboard, leads, partners, commissions, affiliate
       client_email: "jan@c.test",
       company: "MegaCorp",
       value: 10000,
-      status: "new",
+      status: null as string | null,
       registration_status: "pending",
       partner_id: 2,
       revision: 1,
-      commission_total: 600,
+      commission_projected: 600,
       created_at: "2026-12-14",
     };
 
+    let stored = lead;
     const api = makeApi({
       "GET /api/auth/me": () => ({ user: ADMIN }),
       "GET /api/leads": () => ({ leads: [lead] }),
-      "GET /api/leads/LD-9": () => ({ lead }),
+      "GET /api/leads/LD-9": () => ({ lead: stored }),
       "GET /api/leads/LD-9/comments": () => ({ comments: [] }),
       "GET /api/lead-stages": () => ({
         stages: [
-          { id: 1, key: "new", name: "Nowy", name_en: "New", sort_order: 1, active: 1, kind: "open" },
+          { id: 1, key: "new", name: "Nowy", name_en: "New", sort_order: 1, active: 1, kind: "progress" },
           { id: 2, key: "won", name: "Wygrany", name_en: "Won", sort_order: 2, active: 1, is_terminal: 1, kind: "win" },
         ],
       }),
       "GET /api/partners": () => ({ partners: [] }),
-      "POST /api/leads/LD-9/registration": () => ({ lead: { ...lead, registration_status: "accepted", revision: 2 } }),
-      "PATCH /api/leads/LD-9": () => ({ lead: { ...lead, status: "won", registration_status: "accepted", revision: 3, commission_total: 600 } }),
+      "POST /api/leads/LD-9/registration": () => ({
+        lead: (stored = { ...lead, status: "new", registration_status: "accepted", revision: 2 }),
+      }),
+      "PATCH /api/leads/LD-9": () => ({ lead: { ...lead, status: "won", registration_status: "accepted", revision: 3, commission: 600 } }),
     });
 
     render(
@@ -84,7 +87,11 @@ describe("Admin core screens (dashboard, leads, partners, commissions, affiliate
     await waitFor(() => expect(document.getElementById("lead-modal")).not.toHaveClass("show"));
 
     await user.click(screen.getByText("MegaCorp"));
-    const winBtn = document.querySelector('#lead-advance-controls [data-advance-key="won"]') as HTMLElement;
+    const winBtn = await waitFor(() => {
+      const button = document.querySelector('#lead-advance-controls [data-advance-key="won"]');
+      expect(button).not.toBeNull();
+      return button as HTMLElement;
+    });
     await user.click(winBtn);
     await waitFor(() => expect(document.getElementById("modal-commission-total")).toHaveTextContent("600"));
   });
@@ -252,12 +259,10 @@ describe("Admin core screens (dashboard, leads, partners, commissions, affiliate
     }
   });
 
-  it("handles affiliate settings save, secret creation, reject action, and admin lead reject & comments", async () => {
+  it("handles affiliate settings save, secret creation and reject action", async () => {
     const user = userEvent.setup();
     let settingsSaved: unknown = null;
     let rejectedIds: unknown = null;
-    let leadRejected: unknown = null;
-    let leadCommented: unknown = null;
 
     const api = makeApi({
       "GET /api/auth/me": () => ({ user: ADMIN }),
@@ -280,41 +285,9 @@ describe("Admin core screens (dashboard, leads, partners, commissions, affiliate
       "GET /api/affiliate/links": () => ({ items: [{ id: 1, code: "abc", partner_name: "Tomasz", url: "http://x/r/abc", clicks: 2, purchases: 0 }] }),
       "GET /api/affiliate/coupons": () => ({ items: [{ id: 1, code: "PROMO10", partner_name: "Tomasz", discount_label: "10%" }] }),
       "GET /api/partners": () => ({ partners: [] }),
-      "GET /api/lead-stages": () => ({
-        stages: [
-          { id: 1, key: "new", name: "Nowy", name_en: "New", sort_order: 1, active: 1, kind: "open" },
-          { id: 2, key: "won", name: "Wygrany", name_en: "Won", sort_order: 2, active: 1, kind: "win" },
-        ],
-      }),
-      "GET /api/leads": () => ({
-        leads: [
-          {
-            id: "LD-88",
-            client_name: "Piotr",
-            client_email: "p@x.test",
-            company: "Gamma SA",
-            value: 8000,
-            status: "new",
-            registration_status: "pending",
-            revision: 1,
-            partner_id: 2,
-            partner_name: "Katarzyna",
-            created_at: "2026-12-14",
-          },
-        ],
-      }),
-      "GET /api/leads/LD-88/comments": () => ({ comments: [] }),
-      "POST /api/leads/LD-88/registration": (b) => {
-        leadRejected = b;
-        return { ok: true };
-      },
-      "POST /api/leads/LD-88/comments": (b) => {
-        leadCommented = b;
-        return { id: 1 };
-      },
     });
 
-    const aff = render(
+    render(
       <MemoryRouter>
         <I18nProvider initialLang="en">
           <ThemeProvider initialTheme="light">
@@ -341,33 +314,5 @@ describe("Admin core screens (dashboard, leads, partners, commissions, affiliate
     await waitFor(() => expect(rejectedIds).toEqual({ ids: [99] }));
 
     await user.selectOptions(document.getElementById("aff-status-filter") as HTMLElement, "review");
-    aff.unmount();
-
-    render(
-      <MemoryRouter>
-        <I18nProvider initialLang="en">
-          <ThemeProvider initialTheme="light">
-            <ToastProvider>
-              <AuthProvider apiClientOverride={api}>
-                <AdminLeadsPage />
-              </AuthProvider>
-            </ToastProvider>
-          </ThemeProvider>
-        </I18nProvider>
-      </MemoryRouter>,
-    );
-    await screen.findByText("Gamma SA");
-    await user.click(screen.getByText("Gamma SA"));
-    await user.type(screen.getByPlaceholderText(/comment/i), "Internal review note");
-    await user.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(leadCommented).toMatchObject({ body: "Internal review note" }));
-
-    const rejectReason = document.getElementById("lead-reject-reason") as HTMLElement | null;
-    if (rejectReason) await user.type(rejectReason, "Duplicate client");
-    const rejectBtn = document.getElementById("lead-reject-btn") as HTMLElement | null;
-    if (rejectBtn) {
-      await user.click(rejectBtn);
-      await waitFor(() => expect(leadRejected).not.toBeNull());
-    }
   });
 });

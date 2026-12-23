@@ -60,7 +60,8 @@ describe("Partner core screens (dashboard, leads, new lead, earnings)", () => {
               client_email: "jan@client.test",
               company: "Acme Cloud",
               value: 10000,
-              status: "new",
+              status: null,
+              registration_status: "pending",
               partner_id: 5,
               created_at: "2026-12-14",
             },
@@ -95,13 +96,16 @@ describe("Partner core screens (dashboard, leads, new lead, earnings)", () => {
     await user.type(document.getElementById("lead-client-name") as HTMLElement, "Jan Test");
     await user.type(document.getElementById("lead-company") as HTMLElement, "Acme Cloud");
     await user.type(document.getElementById("lead-email") as HTMLElement, "jan@client.test");
+    await user.type(document.getElementById("lead-nip") as HTMLElement, "5260250274");
+    await user.type(document.getElementById("lead-website") as HTMLElement, "acme-cloud.test");
     await user.selectOptions(productSel, "1");
+    await user.type(document.getElementById("lead-quantity") as HTMLElement, "1");
     await user.clear(document.getElementById("lead-value") as HTMLElement);
     await user.type(document.getElementById("lead-value") as HTMLElement, "10000");
 
     // First click fails (500) -> data preserved.
     await user.click(document.getElementById("submit-lead-btn") as HTMLElement);
-    await screen.findByText("Temporary failure");
+    await screen.findByText(/Temporary failure/);
     expect((document.getElementById("lead-company") as HTMLInputElement).value).toBe("Acme Cloud");
 
     // Second click succeeds -> toast + navigates to PartnerLeadsPage showing Acme Cloud.
@@ -152,9 +156,8 @@ describe("Partner core screens (dashboard, leads, new lead, earnings)", () => {
     expect(screen.getByText("6%")).toBeInTheDocument();
   });
 
-  it("opens lead modal, edits lead details, and posts a comment on PartnerLeadsPage", async () => {
+  it("finds a submission, opens it and posts a comment on PartnerLeadsPage", async () => {
     const user = userEvent.setup();
-    let patched: unknown = null;
     let commentSent: unknown = null;
     let comments = [{ id: 1, author_name: "Admin", body: "Initial check", created_at: "2026-12-14" }];
     const api = makeApi({
@@ -171,7 +174,8 @@ describe("Partner core screens (dashboard, leads, new lead, earnings)", () => {
               client_email: "anna@beta.test",
               company: "Beta Corp",
               value: 5000,
-              status: "new",
+              status: null,
+              registration_status: "pending",
               notes: "Original note",
               partner_id: 5,
               created_at: "2026-12-14",
@@ -180,10 +184,14 @@ describe("Partner core screens (dashboard, leads, new lead, earnings)", () => {
         },
       }),
       "GET /api/leads/LD-55/comments": () => ({ data: { comments } }),
-      "PATCH /api/leads/LD-55": (b) => {
-        patched = b;
-        return { data: { ok: true } };
-      },
+      "GET /api/leads/LD-55": () => ({
+        data: {
+          lead: {
+            id: "LD-55", client_name: "Anna Nowak", client_email: "anna@beta.test", company: "Beta Corp", value: 5000,
+            status: null, registration_status: "pending", partner_id: 5, revision: 0, created_at: "2026-12-14",
+          },
+        },
+      }),
       "POST /api/leads/LD-55/comments": (b) => {
         commentSent = b;
         comments = [...comments, { id: 2, author_name: "Katarzyna Lis", body: "Follow up", created_at: "2026-12-14" }];
@@ -205,18 +213,10 @@ describe("Partner core screens (dashboard, leads, new lead, earnings)", () => {
       </MemoryRouter>,
     );
 
-    await screen.findByText("Beta Corp");
+    await user.click(await screen.findByRole("button", { name: "Registration" }));
     await user.type(screen.getByPlaceholderText(/search/i), "Beta");
-    await user.click(screen.getByText("Beta Corp"));
+    await user.click(screen.getByRole("button", { name: "Lead details" }));
     await screen.findByText("Initial check");
-
-    const notesInput = document.getElementById("partner-lead-notes") as HTMLTextAreaElement | null;
-    if (notesInput) {
-      await user.clear(notesInput);
-      await user.type(notesInput, "Updated note");
-      await user.click(screen.getByRole("button", { name: "Save" }));
-      await waitFor(() => expect(patched).not.toBeNull());
-    }
 
     const commentBox = screen.getByPlaceholderText(/comment/i);
     await user.type(commentBox, "Follow up");

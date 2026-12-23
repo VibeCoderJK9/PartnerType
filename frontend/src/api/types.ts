@@ -51,8 +51,7 @@ export interface LeadField {
   required: number | boolean;
   active: number | boolean;
   sort_order?: number;
-  options?: string[];
-  options_json?: string;
+  partner_editable?: number | boolean;
 }
 
 export interface Product {
@@ -69,34 +68,59 @@ export interface Product {
   commission_rate?: number | null;
 }
 
+export type RegistrationStatus = "pending" | "needs_info" | "accepted" | "rejected";
+
 export interface Lead {
   id: string;
   client_name: string;
   client_email: string;
-  client_phone?: string;
+  client_phone?: string | null;
   company: string;
-  sector?: string;
-  nip?: string;
-  website?: string;
+  sector?: string | null;
+  nip?: string | null;
+  website?: string | null;
   value: number;
   quantity?: number;
-  product?: string;
+  product?: string | null;
+  product_en?: string;
   product_id?: number | null;
-  status: string;
+  /** The sales stage; empty until the producer accepts the lead. */
+  status: string | null;
   registration_status?: string;
-  notes?: string;
+  notes?: string | null;
   partner_id: number;
   partner_name?: string;
   partner_company?: string;
-  partner_level?: string;
-  commission?: number;
+  /** The amount recorded on the lead; the forecast is commission_projected. */
+  commission?: number | null;
+  commission_projected?: number;
   commission_rate?: number;
-  commission_total?: number;
+  commission_override_pct?: number | null;
+  commission_breakdown?: { tier: number; recurring: number; cash: number };
+  commission_paid_at?: string | null;
+  tier_name?: string;
+  tier_name_en?: string;
+  queue_position?: number;
+  queue_share?: number;
+  won_at?: string | null;
+  win_confirmed_at?: string | null;
+  settlement_status?: string | null;
+  settlement_reviewed_by?: number | null;
+  settlement_reviewed_at?: string | null;
   revision?: number;
-  win_confirmed?: number | boolean;
   created_at: string;
   updated_at?: string;
-  fields?: Record<string, string>;
+}
+
+export type LeadFieldValue = string | number | boolean | null;
+
+/** One lead with the answers to the producer's own questions. */
+export interface LeadDetail extends Lead {
+  stage_name?: string | null;
+  permissions?: { edit_details: boolean };
+  field_values?: { field_id: number; label: string; value: LeadFieldValue }[];
+  field_schema?: LeadField[];
+  schema_revision?: string;
 }
 
 export interface LeadComment {
@@ -105,8 +129,9 @@ export interface LeadComment {
   user_id: number;
   author_name?: string;
   author_role?: string;
+  author_company?: string;
   body: string;
-  internal?: number | boolean;
+  is_internal?: number | boolean;
   created_at: string;
 }
 

@@ -53,7 +53,7 @@ export function PartnerEarningsPage() {
 
   const totals = earnings?.totals;
   const payouts = earnings?.payouts ?? [];
-  const wonLeads = leads.filter((l) => (l.commission ?? l.commission_total ?? 0) > 0);
+  const wonLeads = leads.filter((l) => (l.commission ?? 0) > 0);
 
   const payoutCols: Column<Payout>[] = [
     { key: "period", header: t("earn_col_period"), render: (r) => r.period_key },
@@ -68,7 +68,7 @@ export function PartnerEarningsPage() {
     {
       key: "commission",
       header: t("nav_commissions"),
-      render: (r) => formatCurrency(r.commission ?? r.commission_total ?? 0),
+      render: (r) => formatCurrency(r.commission ?? 0),
     },
     { key: "status", header: t("status"), render: (r) => <StatusBadge tone="success">{r.status}</StatusBadge> },
   ];

@@ -261,3 +261,92 @@
   object-fit: contain;
   border-radius: 4px;
 }
+
+.lead-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 0 20px;
+}
+
+.lead-correction {
+  display: flex;
+  gap: 10px;
+}
+
+.lead-fieldset {
+  margin: 0 0 12px;
+  padding: 0;
+  border: 0;
+}
+
+.lead-notice {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+}
+
+.lead-views {
+  margin-bottom: 16px;
+}
+
+.comments-container .action-row {
+  margin-top: 8px;
+}
+
+/* A sortable heading reads like the plain headings beside it. */
+.table-sort-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+
+.table-sort-btn:hover {
+  color: var(--text-primary);
+}
+
+/* The pair wraps a label and its value; the grid lays both out itself. */
+.detail-pair {
+  display: contents;
+}
+
+.lead-form-grid > .form-group.form-group,
+#new-lead-form > .form-group,
+#assign-lead-form > .form-group,
+.partner-detail .form-group {
+  margin-bottom: 16px;
+}
+
+.partner-detail .commission-breakdown {
+  margin: 20px 0;
+}
+
+#lead-reject-form,
+#lead-more-info-form {
+  margin-bottom: 24px;
+}
+
+.lead-correction .btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* Side by side, fields start on one line. */
+.lead-form-grid > .form-group.form-group {
+  margin-top: 0;
+}
+
+#new-lead-form .lead-notice .badge {
+  margin-top: 8px;
+}
+
+#submit-lead-btn {
+  margin-top: 12px;
+}

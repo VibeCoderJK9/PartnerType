@@ -78,11 +78,13 @@ export function AutosaveInput({
 }
 
 export function Check({
+  id,
   label,
   checked,
   onChange,
   disabled,
 }: {
+  id?: string;
   label: string;
   checked: boolean;
   onChange: (next: boolean) => void;
@@ -90,7 +92,7 @@ export function Check({
 }) {
   return (
     <label className="checkbox-inline text-sm">
-      <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+      <input id={id} type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
       <span>{label}</span>
     </label>
   );
