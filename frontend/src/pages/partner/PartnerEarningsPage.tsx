@@ -53,7 +53,6 @@ export function PartnerEarningsPage() {
 
   const totals = earnings?.totals;
   const payouts = earnings?.payouts ?? [];
-  const wonLeads = leads.filter((l) => (l.commission ?? 0) > 0);
 
   const payoutCols: Column<Payout>[] = [
     { key: "period", header: t("earn_col_period"), render: (r) => r.period_key },
@@ -63,14 +62,23 @@ export function PartnerEarningsPage() {
   ];
 
   const leadCols: Column<Lead>[] = [
-    { key: "company", header: t("form_lead_company"), render: (r) => r.company },
+    {
+      key: "company",
+      header: t("klient_firma"),
+      render: (r) => (
+        <>
+          <div className="cell-primary">{r.client_name}</div>
+          <div className="text-xs text-tertiary">{r.company}</div>
+        </>
+      ),
+    },
     { key: "value", header: t("form_lead_value"), render: (r) => formatCurrency(r.value) },
     {
       key: "commission",
       header: t("nav_commissions"),
-      render: (r) => formatCurrency(r.commission ?? 0),
+      render: (r) => (r.commission == null ? "—" : formatCurrency(r.commission)),
     },
-    { key: "status", header: t("status"), render: (r) => <StatusBadge tone="success">{r.status}</StatusBadge> },
+    { key: "status", header: t("status"), render: (r) => <PayoutState lead={r} /> },
   ];
 
   return (
@@ -86,7 +94,7 @@ export function PartnerEarningsPage() {
     >
       <div id="earnings-content">
         {loading ? (
-          <span className="spinner" aria-label="Loading" />
+          <span className="spinner" aria-label={t("loading")} />
         ) : error ? (
           <div className="empty-state">
             <p className="text-tertiary">{error}</p>
@@ -114,7 +122,7 @@ export function PartnerEarningsPage() {
             </div>
 
             <Card title={t("nav_commissions")}>
-              <DataTable rows={wonLeads} columns={leadCols} rowKey={(r) => r.id} emptyText={t("pt_no_leads")} />
+              <DataTable rows={leads} columns={leadCols} rowKey={(r) => r.id} emptyText={t("pt_no_leads")} />
             </Card>
 
             <Card title={t("earn_payouts_title")}>
@@ -125,4 +133,17 @@ export function PartnerEarningsPage() {
       </div>
     </AppShell>
   );
+}
+
+const PAYOUT_TONES = { paid: "success", due: "info", awaiting: "warning", pipeline: "neutral", rejected: "danger" } as const;
+
+/** Where the money for this lead is: paid out, due, waiting for the win to be confirmed, or still ahead. */
+function PayoutState({ lead }: { lead: Lead }) {
+  const { t } = useI18n();
+  let state: keyof typeof PAYOUT_TONES = "pipeline";
+  if (lead.commission_paid_at) state = "paid";
+  else if (lead.registration_status === "rejected") state = "rejected";
+  else if (lead.won_at && !lead.win_confirmed_at) state = "awaiting";
+  else if (lead.commission != null) state = "due";
+  return <StatusBadge tone={PAYOUT_TONES[state]}>{t(`earn_state_${state}`)}</StatusBadge>;
 }

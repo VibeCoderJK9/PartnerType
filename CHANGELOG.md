@@ -168,6 +168,20 @@ address.
   the assistant shows its proposals as confirmation cards, and registration, invitation, password
   reset and team screens check, explain and report every step. The new-partner notification leads to
   Partners. Dates and ages read the server's times as UTC on every screen.
+- The audit log lists who changed what and when again, with filters and pages, and personal data of
+  one e-mail address can be exported, or erased after a preview and a confirmation.
+- The affiliate screens show orders to review with their reasons, discount codes, partner links with
+  their results, the shop connection and every programme setting; partners see their link limit,
+  codes and commission per link. Webhook history shows event, result, reason and attempts.
+- Integrations have their switches, connection address, connected applications, API keys, data scope,
+  limits, call log and usage back, and the consent page shows its safety warnings.
+- The knowledge base shows space used and new documents, and downloads work for producers too.
+- The dashboards and analytics show the same figures, charts, ranking and quick decisions as before
+  the React rebuild, and links from them open the matching list. Partners see where the money for
+  each lead stands.
+- The assistant's texts fit every AI provider, a team member's accepted invitation is no longer
+  announced as a partner's, the sign-in page has its logo in the dark theme, and the profile form
+  keeps what is being typed when the account is read again.
 
 ## [0.2.0] - 2026-12-01
 

@@ -5,6 +5,7 @@ import type {
   SelectHTMLAttributes,
   TextareaHTMLAttributes,
 } from "react";
+import { useI18n } from "../i18n";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "success";
 export type ButtonSize = "sm" | "md" | "lg";
@@ -85,7 +86,8 @@ export function StatusBadge({
   children: ReactNode;
   className?: string;
 }) {
-  return <span className={`badge badge-${tone} ${className}`.trim()}>{children}</span>;
+  // The stylesheet names the red badge after errors.
+  return <span className={`badge badge-${tone === "danger" ? "error" : tone} ${className}`.trim()}>{children}</span>;
 }
 
 export function Card({
@@ -141,9 +143,10 @@ export function Pagination({
   totalPages: number;
   onPageChange: (nextPage: number) => void;
 }) {
+  const { t } = useI18n();
   if (totalPages <= 1) return null;
   return (
-    <nav className="pagination" aria-label="Pagination">
+    <nav className="pagination" aria-label={t("pages")}>
       <Button
         variant="secondary"
         size="sm"

@@ -88,11 +88,6 @@ function LeadRow({ lead, stages, staff, busy, checked, onCheck, onOpen, onDecide
     t(recorded ? "leads_commission_recorded_short" : "leads_commission_projected_short"),
     ...(lead.commission_override_pct == null ? [] : [t("leads_override_short", { rate: formatNumber(lead.commission_override_pct) })]),
   ].join(" · ");
-  const action = (name: Decision, label: string, tone: string, icon: ReactNode) => (
-    <button type="button" className={`btn-row ${tone}`} title={t(label)} aria-label={t(label)} disabled={busy} onClick={() => onDecide(name)}>
-      {icon}
-    </button>
-  );
 
   return (
     <tr className={`table-row-clickable ${checked ? "table-row-selected" : ""}`.trim()} onClick={(event) => {
@@ -120,20 +115,37 @@ function LeadRow({ lead, stages, staff, busy, checked, onCheck, onOpen, onDecide
       <td><FunnelCell lead={lead} stages={stages} /></td>
       <td>
         <div className="row-actions">
-          {staff && isAwaiting(lead) ? (
-            <>
-              {action("accept", "al_confirm", "btn-row-accept", <Accept size={14} aria-hidden="true" />)}
-              {action("reject", "al_reject_with_reason", "btn-row-reject", <X size={14} aria-hidden="true" />)}
-              {lead.registration_status === "pending"
-                ? action("request_info", "al_request_info", "btn-row-info", <Info size={14} aria-hidden="true" />) : null}
-            </>
-          ) : null}
-          {staff && lead.registration_status === "rejected"
-            ? action("undo_reject", "al_undo_reject", "btn-row-info", <RotateCcw size={14} aria-hidden="true" />) : null}
+          {staff ? <DecisionButtons lead={lead} busy={busy} onDecide={onDecide} /> : null}
           <Button variant="ghost" size="sm" onClick={onOpen}>{t("al_details")}</Button>
         </div>
       </td>
     </tr>
+  );
+}
+
+/** The decisions open to the team on one submission, as small icon buttons. */
+export function DecisionButtons({ lead, busy, onDecide }: {
+  lead: Lead;
+  busy: boolean;
+  onDecide: (action: Decision) => void;
+}) {
+  const { t } = useI18n();
+  const action = (name: Decision, label: string, tone: string, icon: ReactNode) => (
+    <button type="button" className={`btn-row ${tone}`} title={t(label)} aria-label={t(label)} disabled={busy} onClick={() => onDecide(name)}>
+      {icon}
+    </button>
+  );
+  if (lead.registration_status === "rejected") {
+    return action("undo_reject", "al_undo_reject", "btn-row-info", <RotateCcw size={14} aria-hidden="true" />);
+  }
+  if (!isAwaiting(lead)) return null;
+  return (
+    <>
+      {action("accept", "al_confirm", "btn-row-accept", <Accept size={14} aria-hidden="true" />)}
+      {action("reject", "al_reject_with_reason", "btn-row-reject", <X size={14} aria-hidden="true" />)}
+      {lead.registration_status === "pending"
+        ? action("request_info", "al_request_info", "btn-row-info", <Info size={14} aria-hidden="true" />) : null}
+    </>
   );
 }
 

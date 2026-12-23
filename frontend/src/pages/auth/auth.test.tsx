@@ -2,6 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
+import operations from "../../../../api/tests/contracts/operations_screens.json";
 import { createApiClient } from "../../api/client";
 import { AuthProvider } from "../../auth/AuthContext";
 import { ToastProvider } from "../../components/Toast";
@@ -156,12 +157,7 @@ describe("Auth, registration, password reset, and OAuth consent pages", () => {
       }),
       "POST /api/invitations/tok1234567890123456/accept": () => ({ data: { ok: true } }),
       [`GET /api/oauth/requests/${"x".repeat(40)}`]: () => ({
-        data: {
-          client_name: "Claude Desktop",
-          redirect_uri: "http://127.0.0.1:9999/cb",
-          scope: "read",
-          loopback: true,
-        },
+        data: { ...operations.consent_request, client_name: "Claude Desktop", redirect_is_loopback: true, all_redirects_loopback: true },
       }),
     });
 

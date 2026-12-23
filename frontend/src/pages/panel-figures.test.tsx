@@ -49,14 +49,20 @@ async function kpi(label: string) {
   const card = titles.map((title) => title.closest(".card, .kpi-card")).find(Boolean) as HTMLElement;
   return digits(card.querySelector(".kpi-value"));
 }
+const metric = (name: string) =>
+  digits(screen.queryByText(name, { selector: ".channel-metric-name" })?.parentElement?.querySelector(".channel-metric-value"));
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("panel figures match the API", () => {
   it("admin dashboard", async () => {
-    show(<AdminDashboardPage />, ADMIN, { "GET /api/stats": contract.admin_stats });
-    await waitFor(async () => expect(await kpi("Partners")).toBe("4"));
-    expect(await kpi("Partner-sourced revenue")).toBe("21000");
+    show(<AdminDashboardPage />, ADMIN, {
+      "GET /api/stats": contract.admin_stats,
+      "GET /api/leads?page=1&per_page=5": { leads: [] },
+      "GET /api/partners": { partners: [] },
+      "GET /api/lead-stages": { stages: [] },
+    });
+    await waitFor(async () => expect(await kpi("Partner-sourced revenue")).toBe("21000"));
     expect(await kpi("Accrued commissions")).toBe("1300");
   });
 
@@ -108,9 +114,9 @@ describe("panel figures match the API", () => {
 
   it("admin analytics", async () => {
     show(<AdminAnalyticsPage />, ADMIN, { "GET /api/stats": contract.admin_stats });
-    await waitFor(async () => expect(await kpi("Partner activation")).toBe("50%"));
-    expect(await kpi("Sales win rate")).toBe("66.7%");
-    expect(screen.getByText("Negotiation")).toBeInTheDocument();
-    expect(screen.getByText("Katarzyna Lis")).toBeInTheDocument();
+    await waitFor(async () => expect(metric("Partner activation")).toBe("50%"));
+    expect(metric("Sales win rate")).toBe("66.7%");
+    expect(document.getElementById("an-donut-legend")).toHaveTextContent("Negotiation");
+    expect(document.getElementById("an-partners-tbody")).toHaveTextContent(contract.admin_stats.partner_ranking[0]!.company);
   });
 });

@@ -900,6 +900,22 @@ class TestTeamInviteEndToEnd:
         # partner-shaped payload does not have.
         assert "total_partners" in stats_body
 
+    def test_inviter_reads_that_a_team_member_accepted(self, admin_user, test_db_path, monkeypatch):
+        told = []
+        monkeypatch.setattr(
+            "api.invitations.notif.create_notification",
+            lambda user_id, _type, title, *_args, **keys: told.append((user_id, title, keys["title_key"])),
+        )
+        _status, body = handle_create_team_invite(
+            None, admin_user, dict(VALID_TEAM_INVITE_DATA, email="told-inviter@test.pl")
+        )
+        handle_accept(None, body["invite_url"].split("token=")[1], {"password": "OpiekunPass123!"})
+
+        [(user_id, title, title_key)] = told
+        assert user_id == admin_user["id"]
+        assert "partner" not in title.lower()
+        assert title_key == "ntf_invite_redeemed_team_title"
+
     def test_same_team_token_cannot_be_redeemed_twice(self, admin_user, test_db_path):
         status, body = handle_create_team_invite(
             None, admin_user, dict(VALID_TEAM_INVITE_DATA, email="double-redeem-opiekun@test.pl")

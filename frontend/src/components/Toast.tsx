@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { X } from "lucide-react";
+import { useI18n } from "../i18n";
 
 export type ToastKind = "success" | "error" | "warning" | "info";
 
@@ -19,6 +20,7 @@ export interface ToastContextValue {
 const ToastContext = createContext<ToastContextValue | null>(null);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
+  const { t } = useI18n();
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const nextId = useRef(1);
 
@@ -57,7 +59,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             <button
               type="button"
               className="toast-close"
-              aria-label="Close"
+              aria-label={t("close")}
               onClick={() => dismissToast(item.id)}
             >
               <X size={14} aria-hidden="true" />

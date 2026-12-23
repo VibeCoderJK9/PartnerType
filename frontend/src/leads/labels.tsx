@@ -19,7 +19,7 @@ export function useLeadLabels() {
       (lang === "en" && english?.trim()) || base || "";
     return {
       own,
-      stage: (stage: LeadStage) => {
+      stage: (stage: Pick<LeadStage, "key" | "name" | "name_en" | "kind" | "is_terminal">) => {
         if (stage.is_terminal && stage.kind === "win") return t("stage_terminal_win");
         if (stage.is_terminal && stage.kind === "lose") return t("stage_terminal_lose");
         return own(stage.name, stage.name_en) || stage.key;

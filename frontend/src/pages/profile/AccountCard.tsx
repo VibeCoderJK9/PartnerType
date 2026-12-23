@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import type { CommissionTier, User } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import { Button, Card, FormField, TextareaInput, TextInput } from "../../components/FormControls";
@@ -20,11 +20,10 @@ export function AccountCard({ user, onSaved }: { user: User; onSaved: () => Prom
   const { showToast } = useToast();
   const [form, setForm] = useState(() => formOf(user));
   const [error, setError] = useState("");
-  useEffect(() => setForm(formOf(user)), [user]);
   const bind = (key: keyof typeof form) => ({
     id: `prof-${key}`,
     value: form[key],
-    onChange: (e: { target: { value: string } }) => setForm({ ...form, [key]: e.target.value }),
+    onChange: (e: { target: { value: string } }) => setForm((now) => ({ ...now, [key]: e.target.value })),
   });
 
   async function save(e: FormEvent) {

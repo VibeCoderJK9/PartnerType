@@ -1,186 +1,239 @@
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "../../auth/AuthContext";
 import { AppShell } from "../../components/AppShell";
-import { DataTable, type Column } from "../../components/DataTable";
-import { Button, Card, TextInput } from "../../components/FormControls";
-import { useToast } from "../../components/Toast";
+import { Button, Card, FormField, SelectInput, TextInput } from "../../components/FormControls";
 import { useI18n } from "../../i18n";
+import { DATE_TIME } from "../../i18n/dateTime";
+import { actionLook, TONE_COLOR } from "./audit/actions";
+import { DataRequests } from "./audit/DataRequests";
+import { ROLE_LABELS } from "./audit/roles";
 
-interface AuditEntry {
+interface AuditLog {
   id: number;
-  created_at: string;
-  actor_name?: string;
-  actor_email?: string;
+  user_name: string | null;
+  user_role: string | null;
   action: string;
-  entity_type?: string;
-  entity_id?: string | number;
-  details?: string;
+  entity: string;
+  entity_id: string;
+  detail: string;
+  detail_key: string;
+  detail_params: Record<string, string | number>;
+  ip: string;
+  created_at: string;
+}
+interface AuditPage {
+  total: number;
+  logs: AuditLog[];
+  labels: Record<string, string>;
+}
+
+const PAGE_SIZE = 50;
+const NO_FILTERS = { action: "", user: "", from: "", to: "" };
+// "@" picks a scope of the log rather than one action.
+const CHOICES = [
+  ["", "audit_activity"],
+  ["@all", "audit_all_with_sessions"],
+  ["lead.create", "audit_create"],
+  ["lead.accept", "audit_accepted"],
+  ["lead.reject", "audit_rejected"],
+  ["lead.commission", "audit_commission"],
+  ["lead.bulk", "audit_bulk"],
+  ["@sessions", "audit_sessions"],
+  ["settings", "audit_settings"],
+  ["export", "audit_export"],
+] as const;
+
+function address(filters: typeof NO_FILTERS, page: number) {
+  const query = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String((page - 1) * PAGE_SIZE) });
+  if (filters.action.startsWith("@")) query.set("scope", filters.action.slice(1));
+  else if (filters.action) query.set("action", filters.action);
+  if (filters.user.trim()) query.set("user", filters.user.trim());
+  if (filters.from) query.set("from", filters.from);
+  if (filters.to) query.set("to", filters.to);
+  return `/api/audit?${query}`;
 }
 
 export function AdminAuditPage() {
-  const { api } = useAuth();
-  const { t, formatDate } = useI18n();
-  const { showToast } = useToast();
-
-  const [entries, setEntries] = useState<AuditEntry[]>([]);
-  const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
-  const [search, setSearch] = useState("");
-  const [includeSessions, setIncludeSessions] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-
-  const [gdprUserId, setGdprUserId] = useState("");
-  const [gdprPreview, setGdprPreview] = useState<Record<string, unknown> | null>(null);
-  const [gdprBusy, setGdprBusy] = useState(false);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    const params = new URLSearchParams({
-      page: String(page),
-      limit: "50",
-    });
-    if (search.trim()) params.set("q", search.trim());
-    if (includeSessions) params.set("include_sessions", "1");
-    try {
-      const res = await api.get<{
-        entries?: AuditEntry[];
-        items?: AuditEntry[];
-        pages?: number;
-        total_pages?: number;
-      }>(`/api/audit?${params.toString()}`);
-      setEntries(Array.isArray(res.entries) ? res.entries : Array.isArray(res.items) ? res.items : []);
-      setTotalPages(Math.max(1, Number(res.pages ?? res.total_pages ?? 1)));
-    } catch (err) {
-      setError(t("audit_load_error", { message: err instanceof Error ? err.message : "" }));
-    } finally {
-      setLoading(false);
-    }
-  }, [api, includeSessions, page, search, t]);
+  const { api, user } = useAuth();
+  const { t, pluralize, formatDate } = useI18n();
+  const [draft, setDraft] = useState(NO_FILTERS);
+  const [asked, setAsked] = useState({ filters: NO_FILTERS, page: 1 });
+  const [data, setData] = useState<AuditPage | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [reads, setReads] = useState(0);
+  const reload = useCallback(() => setReads((n) => n + 1), []);
 
   useEffect(() => {
-    void load();
-  }, [load]);
-
-  async function handleGdprExport() {
-    if (!gdprUserId.trim()) return;
-    setGdprBusy(true);
-    try {
-      const data = await api.get<Record<string, unknown>>(
-        `/api/data-requests/export?user_id=${encodeURIComponent(gdprUserId.trim())}`,
-      );
-      setGdprPreview(data);
-    } catch (err) {
-      showToast("error", t("err_generic_title"), err instanceof Error ? err.message : "");
-    } finally {
-      setGdprBusy(false);
-    }
-  }
-
-  async function handleGdprPreviewErase() {
-    if (!gdprUserId.trim()) return;
-    setGdprBusy(true);
-    try {
-      const data = await api.post<Record<string, unknown>>("/api/data-requests/erase/preview", {
-        user_id: Number(gdprUserId.trim()),
+    let current = true;
+    setFailed(false);
+    api
+      .get<AuditPage>(address(asked.filters, asked.page))
+      .then((answer) => {
+        if (current) setData(answer);
+      })
+      .catch(() => {
+        if (current) setFailed(true);
       });
-      setGdprPreview(data);
-    } catch (err) {
-      showToast("error", t("err_generic_title"), err instanceof Error ? err.message : "");
-    } finally {
-      setGdprBusy(false);
-    }
+    return () => {
+      current = false;
+    };
+  }, [api, asked, reads]);
+
+  /** A detail kept as a sentence is put together in the reader's language. */
+  function detailOf(log: AuditLog) {
+    if (!log.detail_key || t(log.detail_key) === log.detail_key) return log.detail;
+    const params = Object.fromEntries(
+      Object.entries(log.detail_params ?? {}).map(([name, value]) =>
+        name.endsWith("_key") && typeof value === "string" && value ? [name.slice(0, -4), t(value)] : [name, value],
+      ),
+    );
+    return t(log.detail_key, params);
   }
 
-  const columns: Column<AuditEntry>[] = [
-    { key: "time", header: t("col_date"), render: (e) => formatDate(e.created_at) },
-    { key: "actor", header: t("col_partner"), render: (e) => e.actor_name || e.actor_email || "—" },
-    {
-      key: "action",
-      header: t("col_status"),
-      render: (e) => {
-        const key = `audit_action_${e.action}`;
-        const label = t(key);
-        return label === key ? e.action : label;
-      },
-    },
-    { key: "details", header: t("al_details"), render: (e) => e.details || "—" },
-  ];
+  const total = data?.total ?? 0;
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const set = (part: Partial<typeof NO_FILTERS>) => setDraft((prev) => ({ ...prev, ...part }));
+  const turn = (step: number) => setAsked((prev) => ({ ...prev, page: prev.page + step }));
 
   return (
     <AppShell area="admin" heading={t("audit_title")}>
-      <div className="filter-bar">
-        <TextInput
-          id="audit-search"
-          type="search"
-          placeholder={t("audit_search")}
-          value={search}
-          onChange={(e) => {
-            setSearch(e.target.value);
-            setPage(1);
-          }}
-        />
-        <label className="checkbox-inline">
-          <input
-            type="checkbox"
-            checked={includeSessions}
-            onChange={(e) => {
-              setIncludeSessions(e.target.checked);
-              setPage(1);
+      <p className="page-subheading">
+        {t("audit_subtitle")}
+        {data ? <> · <span id="audit-total">{pluralize(total, "unit_entry")}</span></> : null}
+      </p>
+
+      <div className="stack-md">
+        <Card>
+          <form
+            className="inline-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setAsked({ filters: draft, page: 1 });
             }}
-          />
-          <span>{t("audit_all_with_sessions")}</span>
-        </label>
-        <a className="btn btn-secondary btn-sm" href="/api/audit?format=csv">
-          {t("audit_export")}
-        </a>
+          >
+            <FormField label={t("audit_change")} htmlFor="audit-action-filter">
+              <SelectInput id="audit-action-filter" value={draft.action} onChange={(e) => set({ action: e.target.value })}>
+                {CHOICES.map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {t(label)}
+                  </option>
+                ))}
+              </SelectInput>
+            </FormField>
+            <FormField label={t("uzytkownik")} htmlFor="audit-user-filter">
+              <TextInput
+                id="audit-user-filter"
+                placeholder={t("szukaj_po_nazwie")}
+                value={draft.user}
+                onChange={(e) => set({ user: e.target.value })}
+              />
+            </FormField>
+            <FormField label={t("data_od")} htmlFor="audit-date-from">
+              <TextInput id="audit-date-from" type="date" value={draft.from} onChange={(e) => set({ from: e.target.value })} />
+            </FormField>
+            <FormField label={t("data_do")} htmlFor="audit-date-to">
+              <TextInput id="audit-date-to" type="date" value={draft.to} onChange={(e) => set({ to: e.target.value })} />
+            </FormField>
+            <Button type="submit" id="audit-apply-btn">
+              {t("audit_search")}
+            </Button>
+            <Button
+              id="audit-clear-btn"
+              variant="secondary"
+              onClick={() => {
+                setDraft(NO_FILTERS);
+                setAsked({ filters: NO_FILTERS, page: 1 });
+              }}
+            >
+              {t("wyczysc")}
+            </Button>
+          </form>
+        </Card>
+
+        <Card>
+          {failed ? (
+            <div className="empty-state" role="alert">
+              <p>{t("audit_retry_copy")}</p>
+              <Button variant="secondary" size="sm" onClick={reload}>
+                {t("retry")}
+              </Button>
+            </div>
+          ) : (
+            <>
+              <div className="table-scroll">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>{t("audit_when")}</th>
+                      <th>{t("audit_who")}</th>
+                      <th>{t("audit_change")}</th>
+                      <th>{t("audit_object")}</th>
+                      <th>{t("col_id")}</th>
+                      <th>{t("poprzednia_nowa_wartosc_i_komentarz")}</th>
+                      <th>{t("audit_ip")}</th>
+                    </tr>
+                  </thead>
+                  <tbody id="audit-tbody">
+                    {!data || data.logs.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="text-center text-tertiary">
+                          {t(data ? "audit_empty" : "loading")}
+                        </td>
+                      </tr>
+                    ) : (
+                      data.logs.map((log) => {
+                        const look = actionLook(log.action);
+                        const color = TONE_COLOR[look.tone];
+                        const detail = detailOf(log);
+                        const role = log.user_role ?? "";
+                        return (
+                          <tr key={log.id}>
+                            <td className="text-xs text-tertiary nowrap">{formatDate(log.created_at, DATE_TIME)}</td>
+                            <td>
+                              <div className="cell-primary">{log.user_name || "—"}</div>
+                              <div className="text-xs text-tertiary">{ROLE_LABELS[role] ? t(ROLE_LABELS[role]) : role}</div>
+                            </td>
+                            <td>
+                              <span
+                                className="audit-action-badge"
+                                style={{ color, background: `color-mix(in srgb, ${color} 15%, transparent)` }}
+                              >
+                                <look.icon size={14} aria-hidden="true" />
+                                {look.label ? t(look.label) : data.labels[log.action] || log.action}
+                              </span>
+                            </td>
+                            <td className="text-xs text-secondary">{log.entity || "—"}</td>
+                            <td className="text-xs text-secondary">{log.entity_id || "—"}</td>
+                            <td>
+                              <div className="audit-detail" title={detail}>
+                                {detail || "—"}
+                              </div>
+                            </td>
+                            <td className="text-xs text-tertiary">{log.ip || "—"}</td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <div className="action-row pager">
+                <Button id="audit-prev-btn" variant="secondary" size="sm" disabled={asked.page <= 1} onClick={() => turn(-1)}>
+                  {t("audit_previous")}
+                </Button>
+                <span id="audit-pager-info" className="text-sm text-secondary">
+                  {t("audit_page", { page: asked.page, pages })}
+                </span>
+                <Button id="audit-next-btn" variant="secondary" size="sm" disabled={asked.page >= pages} onClick={() => turn(1)}>
+                  {t("audit_next")}
+                </Button>
+              </div>
+            </>
+          )}
+        </Card>
+
+        {user?.role === "admin" ? <DataRequests onDone={reload} /> : null}
       </div>
-
-      {error ? (
-        <div className="error-box" role="alert">
-          {error}
-        </div>
-      ) : null}
-
-      <Card>
-        {loading ? (
-          <p className="text-muted">{t("loading")}</p>
-        ) : (
-          <DataTable columns={columns} rows={entries} rowKey={(e) => e.id} emptyText={t("audit_empty")} />
-        )}
-        <div className="pagination-bar">
-          <Button type="button" variant="secondary" size="sm" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
-            {t("audit_previous")}
-          </Button>
-          <span className="text-sm text-muted">{t("audit_page", { page, pages: totalPages })}</span>
-          <Button type="button" variant="secondary" size="sm" disabled={page >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))}>
-            {t("audit_next")}
-          </Button>
-        </div>
-      </Card>
-
-      <Card title={t("audit_export")}>
-        <div className="filter-bar">
-          <TextInput
-            id="gdpr-user-id"
-            placeholder="ID"
-            value={gdprUserId}
-            onChange={(e) => setGdprUserId(e.target.value)}
-          />
-          <Button type="button" variant="secondary" onClick={() => void handleGdprExport()} disabled={gdprBusy}>
-            {t("audit_export")}
-          </Button>
-          <Button type="button" variant="danger" onClick={() => void handleGdprPreviewErase()} disabled={gdprBusy}>
-            {t("action_delete")}
-          </Button>
-        </div>
-        {gdprPreview ? (
-          <pre className="code-preview" id="gdpr-preview">
-            {JSON.stringify(gdprPreview, null, 2)}
-          </pre>
-        ) : null}
-      </Card>
     </AppShell>
   );
 }

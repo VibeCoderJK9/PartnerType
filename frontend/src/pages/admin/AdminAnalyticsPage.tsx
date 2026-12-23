@@ -1,8 +1,16 @@
+import { Banknote, ChartColumn, CircleCheck, Download, Handshake } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../auth/AuthContext";
 import { AppShell } from "../../components/AppShell";
-import { Card } from "../../components/FormControls";
+import { BarList } from "../../components/charts/BarList";
+import { DonutChart } from "../../components/charts/DonutChart";
+import { LeadsByMonth, type Month } from "../../components/charts/LeadsByMonth";
+import { Button, Card } from "../../components/FormControls";
+import { KpiCard } from "../../components/KpiCard";
+import { TierBadge } from "../../components/TierBadge";
 import { useI18n } from "../../i18n";
+import { useLeadLabels } from "../../leads/labels";
 
 interface ChannelMetrics {
   partners_signed: number;
@@ -23,15 +31,56 @@ interface ChannelMetrics {
   open_pipeline_value: number;
 }
 
-interface StatsResponse {
-  channel: ChannelMetrics;
-  pipeline_dist: { key: string; name: string; name_en?: string; count: number }[];
-  partner_ranking: { id: number; name: string; revenue: number }[];
+/** A sales stage, or a submission state before the funnel: those carry a colour role instead of a colour. */
+interface Bucket {
+  key: string;
+  name: string;
+  name_en?: string;
+  color?: string;
+  color_role?: string;
+  kind?: string;
+  is_terminal?: number;
+  count: number;
 }
+
+interface RankedPartner {
+  id: number;
+  name: string;
+  company: string | null;
+  tier_name: string | null;
+  tier_name_en: string | null;
+  tier_color: string | null;
+  tier_rate: number | null;
+  total: number;
+  accepted: number;
+  revenue: number;
+  commission: number;
+}
+
+interface StatsResponse {
+  total_leads: number;
+  accepted_leads: number;
+  total_commissions: number;
+  total_partners: number;
+  monthly: Month[];
+  /** Kept from roles that may not see the channel's money. */
+  channel?: ChannelMetrics;
+  pipeline_dist: Bucket[];
+  partner_ranking: RankedPartner[];
+}
+
+const ROLE_COLORS: Record<string, string> = {
+  warning: "var(--warning-500)",
+  info: "var(--info-500)",
+  error: "var(--error-500)",
+};
+
+const share = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 100) : 0);
 
 export function AdminAnalyticsPage() {
   const { api } = useAuth();
-  const { lang, t, pluralize, formatCurrency, formatNumber } = useI18n();
+  const { t, pluralize, formatCurrency, formatNumber } = useI18n();
+  const labels = useLeadLabels();
 
   const [stats, setStats] = useState<StatsResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -119,113 +168,161 @@ export function AdminAnalyticsPage() {
       ]
     : [];
 
-  const stageBars = (stats?.pipeline_dist ?? []).map((stage) => ({
-    key: stage.key,
-    label: lang === "en" && stage.name_en ? stage.name_en : stage.name,
-    count: stage.count,
+  const slices = (stats?.pipeline_dist ?? []).map((bucket) => ({
+    key: bucket.key,
+    label: bucket.color_role
+      ? labels.registration(bucket.key)
+      : labels.stage({ ...bucket, kind: bucket.kind ?? "", is_terminal: Boolean(bucket.is_terminal) }),
+    value: bucket.count,
+    color: bucket.color ?? ROLE_COLORS[bucket.color_role ?? ""] ?? "var(--text-tertiary)",
   }));
-  const maxStage = Math.max(1, ...stageBars.map((b) => b.count));
-
-  const topPartners = (stats?.partner_ranking ?? []).slice(0, 5);
-  const maxPartnerVal = Math.max(1, ...topPartners.map((p) => p.revenue));
+  const ranking = stats?.partner_ranking ?? [];
+  const mostLeads = [...ranking]
+    .sort((a, b) => b.total - a.total)
+    .slice(0, 5)
+    .map((partner) => ({ label: partner.company || partner.name, value: partner.total }));
 
   return (
-    <AppShell area="admin" heading={t("nav_analytics")}>
+    <AppShell
+      area="admin"
+      heading={t("nav_analytics")}
+      headerActions={
+        <a className="btn btn-secondary btn-sm" href="/api/export/leads" download>
+          <Download size={14} aria-hidden="true" />
+          {t("export_csv")}
+        </a>
+      }
+    >
       {loading ? (
         <p className="text-muted">{t("loading")}</p>
-      ) : error ? (
-        <div className="error-box" role="alert">
-          {error}
-        </div>
-      ) : (
-        <>
-          <div className="kpi-grid">
-            {metrics.map((metric) => (
-              <div className="kpi-card" key={metric.label}>
-                <div className="kpi-label">{metric.label}</div>
-                <div className="kpi-value">{metric.value ?? "—"}</div>
-                <div className="kpi-sub text-xs text-muted">{metric.value == null ? metric.empty : metric.note}</div>
-              </div>
-            ))}
+      ) : !stats ? (
+        <Card>
+          <div className="stack-sm" role="alert">
+            <p>{error}</p>
+            <div>
+              <Button size="sm" onClick={() => void load()}>
+                {t("retry")}
+              </Button>
+            </div>
           </div>
+        </Card>
+      ) : (
+        <div className="stack-md">
+          <div className="kpi-grid" id="analytics-kpis">
+            <KpiCard label={t("an_leads_total")} value={stats.total_leads} icon={ChartColumn} tone="purple" note={t("an_all_time")} />
+            <KpiCard label={t("an_conversion")} value={`${share(stats.accepted_leads, stats.total_leads)}%`} icon={CircleCheck}
+              tone="green" note={t("an_accepted_count", { count: stats.accepted_leads })} />
+            <KpiCard label={t("an_commissions_total")} value={formatCurrency(stats.total_commissions)} icon={Banknote}
+              tone="orange" money note={t("an_accrued_commissions")} />
+            <KpiCard label={t("an_active_partners")} value={stats.total_partners} icon={Handshake} tone="blue" note={t("an_in_system")} />
+          </div>
+
+          <Card title={t("zdrowie_kanalu_partnerskiego")}>
+            <p className="form-hint">{t("standardowe_miary_programu_partnerskiego_liczone")}</p>
+            {metrics.length === 0 ? <p className="channel-metric-note">{t("an_metrics_forbidden")}</p> : null}
+            <div className="channel-metrics" id="channel-metrics">
+              {metrics.map((metric) => (
+                <div key={metric.label}>
+                  <div className={`channel-metric-value${metric.value == null ? " is-empty" : ""}`}>{metric.value ?? "—"}</div>
+                  <div className="channel-metric-name">{metric.label}</div>
+                  <div className="channel-metric-note">{metric.value == null ? metric.empty : metric.note}</div>
+                </div>
+              ))}
+            </div>
+          </Card>
 
           <div className="analytics-grid">
-            <Card title={t("dash_lead_activity")}>
-              {stageBars.length === 0 ? (
-                <p className="text-muted">{t("dash_chart_empty")}</p>
-              ) : (
-                <svg
-                  className="analytics-chart"
-                  viewBox={`0 0 420 ${stageBars.length * 36 + 12}`}
-                  role="img"
-                  aria-label={t("dash_lead_activity")}
-                  style={{ width: "100%", height: "auto" }}
-                >
-                  {stageBars.map((bar, idx) => {
-                    const y = idx * 36 + 8;
-                    const barW = Math.max(4, Math.round((bar.count / maxStage) * 220));
-                    return (
-                      <g key={bar.key} transform={`translate(0, ${y})`}>
-                        <text x="0" y="16" fill="currentColor" fontSize="12">
-                          {bar.label.slice(0, 22)}
-                        </text>
-                        <rect
-                          x="145"
-                          y="4"
-                          width={barW}
-                          height="16"
-                          rx="4"
-                          fill="var(--brand-500, #2563eb)"
-                        />
-                        <text x={152 + barW} y="16" fill="currentColor" fontSize="12">
-                          {bar.count}
-                        </text>
-                      </g>
-                    );
-                  })}
-                </svg>
-              )}
+            <Card title={t("leady_w_czasie")} actions={<span className="text-xs text-tertiary">{t("ostatnie_6_miesiecy")}</span>}>
+              <LeadsByMonth months={stats.monthly} emptyText={t("brak_danych_o_leadach_w_wybranym_okresie")} height={220} />
             </Card>
-
-            <Card title={t("dash_top_partners")}>
-              {topPartners.length === 0 ? (
-                <p className="text-muted">{t("dash_chart_empty")}</p>
+            <Card title={t("rozklad_leadow")}>
+              <p className="form-hint">{t("caly_lejek_zgloszenia_przed_decyzja_etapy_sprzed")}</p>
+              {slices.some((slice) => slice.value > 0) ? (
+                <DonutChart slices={slices} unit={t("chart_donut_unit")} legendId="an-donut-legend"
+                  label={t("rozklad_leadow_zgloszenia_etapy_lejka_wygrane_i_")} />
               ) : (
-                <svg
-                  className="analytics-chart"
-                  viewBox={`0 0 420 ${topPartners.length * 36 + 12}`}
-                  role="img"
-                  aria-label={t("dash_top_partners")}
-                  style={{ width: "100%", height: "auto" }}
-                >
-                  {topPartners.map((partner, idx) => {
-                    const y = idx * 36 + 8;
-                                        const barW = Math.max(4, Math.round((partner.revenue / maxPartnerVal) * 200));
-                    return (
-                      <g key={partner.id} transform={`translate(0, ${y})`}>
-                        <text x="0" y="16" fill="currentColor" fontSize="12">
-                          {partner.name.slice(0, 22)}
-                        </text>
-                        <rect
-                          x="145"
-                          y="4"
-                          width={barW}
-                          height="16"
-                          rx="4"
-                          fill="var(--success-500, #16a34a)"
-                        />
-                        <text x={152 + barW} y="16" fill="currentColor" fontSize="12">
-                          {formatCurrency(partner.revenue)}
-                        </text>
-                      </g>
-                    );
-                  })}
-                </svg>
+                <p className="form-hint">{t("brak_danych_o_statusach_leadow")}</p>
               )}
             </Card>
           </div>
-        </>
+
+          <Card title={t("top_5_partnerow")} actions={<span className="text-xs text-tertiary">{t("liczba_zgloszonych_leadow")}</span>}>
+            {mostLeads.length === 0 ? (
+              <p className="form-hint">{t("brak_danych_do_rankingu_partnerow")}</p>
+            ) : (
+              <BarList bars={mostLeads} label={t("porownanie_liczby_leadow_pieciu_najaktywniejszyc")} />
+            )}
+          </Card>
+
+          <Card title={t("ranking_partnerow")} actions={<span className="text-xs text-tertiary">{t("wedlug_sprzedazy_z_wygranych_transakcji")}</span>}>
+            <Ranking partners={ranking} />
+          </Card>
+        </div>
       )}
     </AppShell>
+  );
+}
+
+/** Ordered by what the partner's won deals sold for; the commission stands beside it. */
+function Ranking({ partners }: { partners: RankedPartner[] }) {
+  const { t, formatCurrency } = useI18n();
+  const labels = useLeadLabels();
+  const navigate = useNavigate();
+  if (partners.length === 0) return <p className="form-hint">{t("brak_danych_do_rankingu_partnerow")}</p>;
+  return (
+    <div className="table-scroll">
+      <table className="data-table">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>{t("tab_partner")}</th>
+            <th>{t("poziom_partnera")}</th>
+            <th>{t("leady_ogolem")}</th>
+            <th>{t("an_accepted")}</th>
+            <th>{t("an_conversion")}</th>
+            <th>{t("sprzedaz")}</th>
+            <th>{t("earn_commission")}</th>
+          </tr>
+        </thead>
+        <tbody id="an-partners-tbody">
+          {partners.map((partner, index) => {
+            const company = partner.company || partner.name;
+            const tier = labels.own(partner.tier_name, partner.tier_name_en ?? undefined);
+            const rate = share(partner.accepted, partner.total);
+            return (
+              <tr
+                key={partner.id}
+                className="table-row-clickable"
+                title={t("open_partner", { company })}
+                onClick={() => navigate(`/admin/partners?partner=${partner.id}`)}
+              >
+                <td className="text-tertiary">{index + 1}</td>
+                <td className="cell-primary">{company}</td>
+                <td>
+                  <TierBadge
+                    color={tier ? partner.tier_color : null}
+                    title={partner.tier_rate == null ? undefined : t("an_tier_rate", { rate: partner.tier_rate })}
+                  >
+                    {tier || t("an_no_tier")}
+                  </TierBadge>
+                </td>
+                <td>{partner.total}</td>
+                <td>{partner.accepted}</td>
+                <td>
+                  <div className="rate-cell">
+                    <span className="bar-list-track">
+                      <span className="bar-list-bar" style={{ width: `${rate}%` }} />
+                    </span>
+                    {rate}%
+                  </div>
+                </td>
+                <td className="cell-primary nowrap">{formatCurrency(partner.revenue)}</td>
+                <td className="nowrap">{formatCurrency(partner.commission)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }

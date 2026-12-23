@@ -13,6 +13,8 @@ test.describe('Outgoing webhook settings', () => {
     await page.goto('/pages/admin/settings.html', { waitUntil: 'domcontentloaded' });
     await expect(page.locator('html')).toHaveAttribute('lang', lang);
     await expect(page.locator('.page-heading')).toHaveText(t(lang, 'st_system_settings'));
+    // Playwright calls a fully transparent page visible, so its opacity is checked by itself.
+    await expect(page.locator('body')).toHaveCSS('opacity', '1');
 
     const integrationsTile = page.locator('#integrations-tile');
     await expect(integrationsTile).toBeVisible();

@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
+import { useI18n } from "../i18n";
 
 export interface Column<T> {
   key: string;
@@ -28,10 +29,11 @@ export function DataTable<T>({
   tbodyId,
   tableId,
   loading = false,
-  emptyText = "No data",
+  emptyText,
   onRowClick,
   rowClassName,
 }: DataTableProps<T>) {
+  const { t } = useI18n();
   const [sortKey, setSortKey] = useState<string | null>(null);
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
 
@@ -98,13 +100,13 @@ export function DataTable<T>({
           {loading ? (
             <tr>
               <td colSpan={columns.length} className="text-center text-tertiary">
-                <span className="spinner" aria-label="Loading" />
+                <span className="spinner" aria-label={t("loading")} />
               </td>
             </tr>
           ) : sortedRows.length === 0 ? (
             <tr>
               <td colSpan={columns.length} className="text-center text-tertiary">
-                {emptyText}
+                {emptyText ?? t("no_data")}
               </td>
             </tr>
           ) : (

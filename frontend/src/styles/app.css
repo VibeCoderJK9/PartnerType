@@ -134,7 +134,7 @@
   margin-top: 20px;
 }
 
-.pagination-bar {
+.pagination {
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -142,15 +142,6 @@
   margin-top: 14px;
 }
 
-.code-preview {
-  margin-top: 12px;
-  padding: 12px;
-  border-radius: var(--radius-md, 8px);
-  background: var(--bg-elevated, #f8fafc);
-  border: 1px solid var(--border-subtle, #e2e8f0);
-  overflow-x: auto;
-  font-size: 0.85rem;
-}
 
 .modal-overlay {
   display: none;
@@ -727,4 +718,370 @@ ul.notif-list {
 
 .password-match.is-mismatch {
   color: var(--error-400);
+}
+
+/* ─── Shared pieces of the operations screens ─── */
+.nowrap {
+  white-space: nowrap;
+}
+
+.section-title {
+  margin: 24px 0 12px;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  margin: 14px 0;
+}
+
+.inline-form > .form-group.form-group {
+  flex: 1 1 180px;
+  margin: 0;
+}
+
+/* Fields with a hint under them line up at the top. */
+.inline-form:has(> .form-group > .form-hint) {
+  align-items: flex-start;
+}
+
+.panel-form {
+  margin-block: 16px;
+  padding: 16px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+}
+
+.notice-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 14px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+p.notice-box {
+  display: block;
+}
+
+.notice-box.is-warning {
+  background: var(--warning-bg);
+}
+
+.secret-value {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  font-family: ui-monospace, monospace;
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.notice-box .secret-value {
+  flex: none;
+  max-width: 100%;
+}
+
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+}
+
+.figure-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+
+.chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.code-input-area {
+  font-family: ui-monospace, monospace;
+  font-size: 0.8125rem;
+}
+
+.wh-item-meta {
+  font-size: 0.8125rem;
+  color: var(--text-tertiary);
+}
+
+.wh-history {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.wh-row-result.is-success {
+  color: var(--badge-success-fg);
+}
+
+.wh-row-result.is-warning {
+  color: var(--badge-warning-fg);
+}
+
+.wh-row-result.is-error {
+  color: var(--badge-error-fg);
+}
+
+.page-intro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.lead-invite {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+}
+
+.lead-card-commission {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--success-bg);
+}
+
+a.kpi-card,
+a.partner-card {
+  color: inherit;
+  text-decoration: none;
+}
+
+#top-partners .partner-card,
+#activity-list .activity-item {
+  padding-inline: 0;
+}
+
+input[type="file"].form-input::file-selector-button {
+  margin-right: 12px;
+  padding: 4px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+/* ─── Charts ─── */
+/* Honey 500 has only 2.4 : 1 on white and a chart mark needs 3 : 1, hence step 600 there. */
+:root {
+  --chart-mark: var(--brand-500);
+}
+
+:root[data-theme="light"] {
+  --chart-mark: var(--brand-600);
+}
+
+.chart svg {
+  display: block;
+  max-width: 100%;
+}
+
+.chart-grid {
+  stroke: var(--border-subtle);
+}
+
+.chart-tick {
+  font-size: 11px;
+  fill: var(--text-tertiary);
+}
+
+.chart-area {
+  fill: var(--chart-mark);
+  opacity: 0.12;
+}
+
+.chart-line {
+  fill: none;
+  stroke: var(--chart-mark);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.chart-point circle {
+  fill: var(--chart-mark);
+  stroke: var(--bg-secondary);
+  stroke-width: 2;
+}
+
+.chart-value {
+  font-size: 12px;
+  font-weight: 600;
+  fill: var(--text-primary);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.chart-point:hover .chart-value {
+  opacity: 1;
+}
+
+.bar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.bar-list-row {
+  display: grid;
+  grid-template-columns: minmax(90px, 200px) 1fr 40px;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.875rem;
+}
+
+.bar-list-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.bar-list-track {
+  display: block;
+  flex: 1;
+  min-width: 60px;
+}
+
+.bar-list-bar {
+  display: block;
+  height: 14px;
+  border-radius: 0 4px 4px 0;
+  background: var(--chart-mark);
+}
+
+.bar-list-value {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.rate-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8125rem;
+}
+
+.rate-cell .bar-list-bar {
+  height: 6px;
+}
+
+.donut {
+  flex: none;
+  width: 180px;
+  height: 180px;
+}
+
+.donut-total {
+  font-size: 28px;
+  font-weight: 700;
+  fill: var(--text-primary);
+}
+
+.card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.table-row-clickable {
+  cursor: pointer;
+}
+
+.table-empty {
+  text-align: center;
+  color: var(--text-tertiary);
+}
+
+.toast-close {
+  flex-shrink: 0;
+  align-self: flex-start;
+  padding: 2px;
+  border: 0;
+  background: none;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+/* The stack's gap is the only space between its blocks. */
+.stack-md > .kpi-grid,
+.stack-md > .card,
+.stack-md > .analytics-grid {
+  margin-block: 0;
+}
+
+.form-hint + .channel-metrics,
+.form-hint + .donut-wrap {
+  margin-top: 18px;
+}
+
+.panel-form .form-hint + .btn,
+.panel-form .form-group + .btn {
+  margin-top: 12px;
+}
+
+.copy-row {
+  margin-block: 8px;
+}
+
+.inline-form > .btn {
+  min-height: 40px;
+}
+
+@media (max-width: 600px) {
+  .donut-wrap {
+    flex-direction: column;
+  }
+
+  .donut-legend {
+    align-self: stretch;
+  }
+
+  .bar-list-row {
+    grid-template-columns: minmax(80px, 38%) 1fr 28px;
+  }
+
+  /* An odd last figure takes the whole row of the two-column grid. */
+  .kpi-grid > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
 }

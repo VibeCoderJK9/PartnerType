@@ -527,6 +527,7 @@
   "The file is empty.": "Plik jest pusty.",
   "The invitation is invalid, has expired or has already been used.": "Zaproszenie jest nieprawidłowe, wygasło lub zostało już wykorzystane.",
   "The invited partner activated the account": "Zaproszony partner aktywował konto",
+  "The invited team member activated the account": "Zaproszony członek zespołu aktywował konto",
   "The key name can have at most {max_length} characters.": "Nazwa klucza może mieć najwyżej {max_length} znaków.",
   "The key name contains characters that are not allowed.": "Nazwa klucza zawiera niedozwolone znaki.",
   "The last queue share must be exactly 0.": "Ostatni udział kolejki musi wynosić dokładnie 0.",

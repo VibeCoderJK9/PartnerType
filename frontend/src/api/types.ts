@@ -236,110 +236,180 @@ export interface Payout {
   reversal_reason?: string | null;
 }
 
+export interface SecretState {
+  fingerprint: string;
+  created_at?: string;
+}
+
+/** Money travels as text ("140.00") so no digit is lost. */
+type Money = string | number;
+
 export interface AffiliateSettings {
   enabled: boolean;
   shop_url: string;
   cookie_days: number;
+  auto_approve: boolean;
   auto_approve_days: number;
-  currency: string;
   recurring_months: number;
   max_links: number;
-  has_secret?: boolean;
-  has_stripe_secret?: boolean;
-  flag_self_referral?: boolean;
-  flag_burst_orders?: boolean;
-  flag_high_refund_rate?: boolean;
-  flag_fast_conversion?: boolean;
-  burst_threshold?: number;
-  refund_rate_threshold?: number;
-  fast_conversion_seconds?: number;
+  flag_self_referral: boolean;
+  flag_click_orders: boolean;
+  click_orders_limit: number;
+  flag_refund_share: boolean;
+  refund_share_percent: number;
+  refund_share_window: number;
+  refund_share_min_orders: number;
+  flag_fast_purchase: boolean;
+  fast_purchase_seconds: number;
+  currency: string;
+  webhook_url: string;
+  stripe_webhook_url: string;
+  secret: SecretState | null;
+  stripe_secret: SecretState | null;
+  snippet: string;
 }
 
 export interface AffiliateLink {
   id: number;
-  partner_id: number;
-  partner_name?: string;
   code: string;
-  name?: string | null;
-  landing_path?: string | null;
   url: string;
-  revoked_at?: string | null;
-  clicks?: number;
-  orders?: number;
-  renewals?: number;
-  pending_commission?: number;
-  approved_commission?: number;
+  name: string | null;
+  is_default: boolean;
+  landing_path: string | null;
+  partner_id: number;
+  created_at: string;
+  revoked_at: string | null;
+  status: string;
+  clicks: number;
+  purchases: number;
+  renewals: number;
+  pending_commission: Money;
+  approved_commission: Money;
   currency?: string;
+  /** Staff only. */
+  partner_name?: string | null;
+  partner_active?: boolean;
 }
 
 export interface AffiliateConversion {
   id: number;
   order_id: string;
-  partner_id?: number | null;
-  partner_name?: string | null;
-  amount: number;
-  refunded_amount?: number;
-  commission: number;
-  currency: string;
   status: string;
-  attribution?: string;
-  link_id?: number | null;
-  link_name?: string | null;
-  coupon_code?: string | null;
-  is_renewal?: boolean;
-  flags?: string[];
+  amount: Money;
+  refunded_amount: Money | null;
+  currency: string;
   occurred_at: string;
-  created_at?: string;
+  partner_id: number | null;
+  partner_name: string | null;
+  partner_active: boolean;
+  partner_state: string | null;
+  is_renewal: boolean;
+  initial_order_cancelled: boolean;
+  flags: string[];
+  flags_inherited: string[];
+  attribution: string | null;
+  coupon_code: string | null;
+  coupon_ref: string | null;
+  link_id: number | null;
+  link_name: string | null;
+  link_revoked: boolean;
+  link_partner_name: string | null;
+  commission: Money | null;
+  commission_paid: boolean;
 }
 
 export interface AffiliateCoupon {
   id: number;
-  partner_id: number;
-  partner_name?: string;
   code: string;
-  stripe_promotion_code_id?: string | null;
-  revoked_at?: string | null;
+  partner_id: number;
+  stripe_promotion_code_id: string | null;
   created_at: string;
+  revoked_at: string | null;
+  status: string;
+  partner_name: string | null;
+  partner_active: boolean;
+}
+
+/** What the partner sees of an order. */
+export interface PartnerAffiliateOrder {
+  id: number;
+  order_id: string;
+  status: string;
+  amount: Money;
+  currency: string;
+  occurred_at: string;
+  commission: Money | null;
+  is_renewal: boolean;
+  attribution: string | null;
+}
+
+export interface PartnerAffiliateSummary {
+  enabled: boolean;
+  link: { url: string; code: string } | null;
+  links: AffiliateLink[];
+  max_links: number;
+  link_slots_left: number;
+  coupons: { id: number; code: string; created_at: string }[];
+  clicks: number;
+  purchases: number;
+  renewals: number;
+  recurring_months: number;
+  pending_commission: Money;
+  approved_commission: Money;
+  currency: string;
+  orders: PartnerAffiliateOrder[];
 }
 
 export interface WebhookEndpoint {
   id: number;
   url: string;
-  description?: string;
+  description: string;
   events: string[];
   enabled: boolean;
-  secret_prefix: string;
-  consecutive_failures?: number;
-  last_delivery_status?: string | null;
-  last_delivery_at?: string | null;
-  created_at?: string;
+  secret_fingerprint: string;
+  disabled_reason: string | null;
+  disabled_at: string | null;
+  last_success_at: string | null;
+  created_at: string;
 }
 
 export interface WebhookDelivery {
   id: number;
-  event_type: string;
+  type: string;
   status: string;
-  http_status?: number | null;
-  attempt: number;
-  error?: string | null;
+  attempts: number;
+  last_status: number | null;
+  last_error: string | null;
+  last_attempt_at: string | null;
+  delivered_at: string | null;
+  is_test: boolean;
   created_at: string;
 }
 
 export interface KnowledgeDoc {
   id: number;
   title: string;
-  description?: string;
+  description: string;
   filename: string;
-  content_type: string;
+  kind: string;
   size_bytes: number;
   created_at: string;
-  is_new?: boolean;
+  is_new: boolean;
+  /** Staff only. */
+  uploaded_by_name?: string | null;
 }
 
 export interface KnowledgeUsage {
   used_bytes: number;
+  /** null when the server's setting cannot be read. */
   quota_bytes: number | null;
   max_file_bytes: number;
+}
+
+export interface KnowledgeList {
+  documents: KnowledgeDoc[];
+  /** Staff only. */
+  usage?: KnowledgeUsage;
 }
 
 export interface NotificationItem {
@@ -353,16 +423,6 @@ export interface NotificationItem {
   params?: Record<string, string> | null;
   link?: string | null;
   is_read: number | boolean;
-  created_at: string;
-}
-
-export interface AuditEntry {
-  id: number;
-  user_id?: number | null;
-  user_email?: string | null;
-  user_name?: string | null;
-  action: string;
-  detail?: string;
   created_at: string;
 }
 
@@ -406,12 +466,10 @@ export interface TranslationOutcome {
 
 export interface OAuthConsentRequest {
   client_name: string;
-  redirect_uri: string;
-  scope: string;
-  loopback?: boolean;
-  punycode?: boolean;
-  mfa_required?: boolean;
-  user?: User;
+  redirect_host: string;
+  redirect_host_punycode: boolean;
+  redirect_is_loopback: boolean;
+  user: { name: string; role: string };
 }
 
 /** A question on the public sign-up form. */
@@ -437,19 +495,33 @@ export interface RegistrationField {
 export interface ApiKeyInfo {
   id: number;
   name: string;
-  prefix: string;
-  expires_at: string;
-  revoked_at?: string | null;
-  last_used_at?: string | null;
+  display_prefix: string;
   created_at: string;
+  expires_at: string | null;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  /** In the administrator's list only. */
+  user_name?: string;
 }
 
 export interface OAuthConnectionInfo {
   id: number;
   client_name: string;
-  scope: string;
   created_at: string;
-  last_used_at?: string | null;
-  user_email?: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  redirect_host?: string;
+  /** In the administrator's list only. */
+  redirect_hosts?: string[];
   user_name?: string;
+}
+
+export interface IntegrationSettings {
+  enabled: boolean;
+  partners_enabled: boolean;
+  field_groups: string[];
+  field_group_catalogue: { key: string; fields: string[] }[];
+  limits: { per_minute: number; per_day: number };
+  operator_caps: { rate_per_minute: number; rate_per_day: number };
+  mcp_url: string;
 }

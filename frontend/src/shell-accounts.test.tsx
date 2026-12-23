@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import operations from "../../api/tests/contracts/operations_screens.json";
 import contract from "../../api/tests/contracts/shell_accounts.json";
 import { createApiClient } from "./api/client";
 import { AuthProvider } from "./auth/AuthContext";
@@ -42,6 +43,7 @@ function show(page: ReactElement, { role = "admin", url = "/admin/leads", lang =
     "GET /api/notifications": contract.notifications,
     "GET /api/agent/status": contract.assistant_status,
     "GET /api/agent/history": { messages: [] },
+    "GET /api/webhooks": operations.webhooks,
     ...routes,
   };
   const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -241,7 +243,7 @@ describe("Notifications", () => {
 });
 
 describe("Assistant", () => {
-  const toggle = () => screen.findByRole("button", { name: "Local AI assistant" });
+  const toggle = () => screen.findByRole("button", { name: "AI assistant" });
   const ask = async (user: ReturnType<typeof userEvent.setup>) => {
     await user.click(await toggle());
     await user.type(await screen.findByLabelText("Message to the assistant"), "Accept LD-1{Enter}");
@@ -323,7 +325,7 @@ describe("Assistant", () => {
   it("is absent where it is switched off and for a moderator", async () => {
     const off = show(shell(), { routes: { "GET /api/agent/status": contract.assistant_off } });
     await waitFor(() => expect(off.sent.some((entry) => entry.url === "/api/agent/status")).toBe(true));
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Local AI assistant" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "AI assistant" })).toBeNull());
     off.unmount();
     const moderator = show(shell(), { role: "manager" });
     await screen.findByText("Ada");

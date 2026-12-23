@@ -22,7 +22,9 @@ export function AdminPartnersPage() {
   const { api } = useAuth();
   const { t, pluralize } = useI18n();
   const { showToast } = useToast();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
+  // A notification about a new application leads to the waiting ones only.
+  const waitingOnly = params.get("status") === "pending";
   const highlight = Number(params.get("partner")) || null;
 
   const [partners, setPartners] = useState<PartnerRow[]>([]);
@@ -95,8 +97,9 @@ export function AdminPartnersPage() {
 
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return q ? partners.filter((p) => `${p.name} ${p.email} ${p.company ?? ""}`.toLowerCase().includes(q)) : partners;
-  }, [partners, search]);
+    return partners.filter((p) =>
+      (!waitingOnly || p.state === "self_registered") && `${p.name} ${p.email} ${p.company ?? ""}`.toLowerCase().includes(q));
+  }, [partners, search, waitingOnly]);
   const details = partners.find((partner) => partner.id === detailsId);
 
   return (
@@ -141,6 +144,9 @@ export function AdminPartnersPage() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
+            {waitingOnly ? (
+              <Button variant="secondary" size="sm" onClick={() => setParams({})}>{t("all_partners")}</Button>
+            ) : null}
             <PartnersTable
               partners={shown}
               leads={leads}

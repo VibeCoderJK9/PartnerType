@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import type { Payout } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import { AppShell } from "../../components/AppShell";
@@ -50,8 +51,11 @@ export function AdminCommissionsPage() {
   const { api } = useAuth();
   const { lang, t, formatCurrency, formatDate } = useI18n();
   const { showToast } = useToast();
+  const [params] = useSearchParams();
 
-  const [activeTab, setActiveTab] = useState<"tab-wins" | "tab-settle" | "tab-evidence" | "tab-rates">("tab-wins");
+  const [activeTab, setActiveTab] = useState<"tab-wins" | "tab-settle" | "tab-evidence" | "tab-rates">(
+    params.get("tab") === "evidence" ? "tab-evidence" : "tab-wins",
+  );
   const [wins, setWins] = useState<PendingWin[]>([]);
   const [selectedWins, setSelectedWins] = useState<Set<string>>(new Set());
   const [settlement, setSettlement] = useState<OutstandingPartner[]>([]);
@@ -169,7 +173,7 @@ export function AdminCommissionsPage() {
         </a>
       }
     >
-      <div className="tabs" style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
+      <div className="tabs-bar" style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
         <Button
           variant={activeTab === "tab-wins" ? "primary" : "secondary"}
           size="sm"

@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { createApiClient } from "../api/client";
@@ -35,6 +36,9 @@ function makeMockApi(handlers: Record<string, (method: string, body?: unknown) =
   };
 }
 
+/** Shared pieces take their texts from the language in force. */
+const renderEn = (node: ReactNode) => render(<I18nProvider initialLang="en">{node}</I18nProvider>);
+
 describe("Shared UI components", () => {
   it("renders Toast notifications inside #toast-container and dismisses them", async () => {
     const user = userEvent.setup();
@@ -42,7 +46,7 @@ describe("Shared UI components", () => {
       const { showToast } = useToast();
       return <Button onClick={() => showToast("success", "Saved", "All changes stored", 0)}>Notify</Button>;
     }
-    render(
+    renderEn(
       <ToastProvider>
         <Trigger />
       </ToastProvider>,
@@ -57,7 +61,7 @@ describe("Shared UI components", () => {
   it("opens Modal dialog and closes on Escape or close button", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
-    render(
+    renderEn(
       <Modal id="test-modal" open title="Lead detail" onClose={onClose} footer={<Button>Done</Button>}>
         <p>Body text</p>
       </Modal>,
@@ -77,7 +81,7 @@ describe("Shared UI components", () => {
       { key: "name", header: "Name", render: (r) => r.name, sortValue: (r) => r.name },
       { key: "amount", header: "Amount", render: (r) => String(r.amount), sortValue: (r) => r.amount },
     ];
-    render(
+    renderEn(
       <DataTable
         rows={[
           { id: 1, name: "Beta", amount: 50 },
@@ -97,14 +101,14 @@ describe("Shared UI components", () => {
     await user.click(screen.getByText("Alpha"));
     expect(onRowClick).toHaveBeenCalledWith({ id: 2, name: "Alpha", amount: 200 });
 
-    render(<DataTable rows={[]} columns={cols} rowKey={(r) => r.id} emptyText="Nothing here" />);
+    renderEn(<DataTable rows={[]} columns={cols} rowKey={(r) => r.id} emptyText="Nothing here" />);
     expect(screen.getByText("Nothing here")).toBeInTheDocument();
   });
 
   it("renders form primitives, cards, badges, empty state, and pagination", async () => {
     const user = userEvent.setup();
     const onPage = vi.fn();
-    render(
+    renderEn(
       <Card title="Filters" actions={<StatusBadge tone="success">Active</StatusBadge>}>
         <FormField label="Company" htmlFor="f-company" required error="Required field">
           <TextInput id="f-company" defaultValue="Acme" />
@@ -193,10 +197,10 @@ describe("Shared UI components", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Local AI assistant" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "AI assistant" })).toBeInTheDocument();
     });
 
-    await user.click(screen.getByRole("button", { name: "Local AI assistant" }));
+    await user.click(screen.getByRole("button", { name: "AI assistant" }));
     const input = await screen.findByLabelText("Message to the assistant");
     await user.type(input, "Move LD-1 to won");
     await user.click(screen.getByRole("button", { name: "Send message" }));

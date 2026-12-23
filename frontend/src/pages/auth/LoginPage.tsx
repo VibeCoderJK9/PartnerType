@@ -120,11 +120,14 @@ export function LoginPage() {
       <div className="auth-brand">
         <div className="auth-brand-logo">
           <div className="auth-brand-logo-icon">
-            <img
-              className="brand-logo brand-logo-light"
-              src={branding?.logo_version ? `/api/branding/logo?v=${encodeURIComponent(branding.logo_version)}` : "/img/logo-light-128.png"}
-              alt={brandName}
-            />
+            {branding?.logo_version ? (
+              <img className="brand-logo" src={`/api/branding/logo?v=${encodeURIComponent(branding.logo_version)}`} alt={brandName} />
+            ) : (
+              <>
+                <img className="brand-logo brand-logo-light" src="/img/logo-light-128.png" alt={brandName} />
+                <img className="brand-logo brand-logo-dark" src="/img/logo-dark-128.png" alt="" />
+              </>
+            )}
           </div>
           <span className="auth-brand-name">{brandName}</span>
         </div>

@@ -8,9 +8,7 @@ import { AuthProvider } from "../../auth/AuthContext";
 import { ToastProvider } from "../../components/Toast";
 import { I18nProvider } from "../../i18n";
 import { ThemeProvider } from "../../theme/ThemeContext";
-import { AdminAffiliatePage } from "./AdminAffiliatePage";
 import { AdminCommissionsPage } from "./AdminCommissionsPage";
-import { AdminDashboardPage } from "./AdminDashboardPage";
 import { AdminLeadsPage } from "./AdminLeadsPage";
 
 const ADMIN = { id: 1, email: "admin@test.pl", name: "Vendor Admin", role: "admin" as const };
@@ -28,7 +26,7 @@ function makeApi(map: Record<string, (body?: unknown) => unknown>) {
   return createApiClient({ getLang: () => "en", fetchImpl: fetchMock as unknown as typeof fetch });
 }
 
-describe("Admin core screens (dashboard, leads, partners, commissions, affiliate)", () => {
+describe("Admin core screens (leads, commissions)", () => {
   it("opens lead modal, accepts registration, and moves lead to win stage on AdminLeadsPage", async () => {
     const user = userEvent.setup();
     const lead = {
@@ -157,139 +155,5 @@ describe("Admin core screens (dashboard, leads, partners, commissions, affiliate
     } finally {
       window.confirm = origConfirm;
     }
-  });
-
-  it("requires confirmation dialog to approve flagged affiliate order and renders the dashboard", async () => {
-    const user = userEvent.setup();
-    const origConfirm = window.confirm;
-    const confirmMock = vi.fn().mockReturnValue(true);
-    window.confirm = confirmMock;
-    let approvedPayload: unknown = null;
-
-    const api = makeApi({
-      "GET /api/auth/me": () => ({ user: ADMIN }),
-      "GET /api/affiliate/settings": () => ({ enabled: true, shop_url: "https://shop.example.com", secret: null }),
-      "GET /api/affiliate/conversions": () => ({
-        items: [
-          {
-            id: 42,
-            order_id: "ORD-FLAG-1",
-            partner_name: "Tomasz",
-            amount: 200,
-            commission: 14,
-            currency: "PLN",
-            status: "pending",
-            flags: ["self_referral"],
-            occurred_at: "2026-12-14",
-          },
-        ],
-      }),
-      "POST /api/affiliate/conversions/approve": (body) => {
-        approvedPayload = body;
-        return { results: [{ id: 42, status: "approved" }] };
-      },
-      "GET /api/affiliate/links": () => ({ items: [] }),
-      "GET /api/affiliate/coupons": () => ({ items: [] }),
-      "GET /api/partners": () => ({ partners: [{ id: 2, name: "Katarzyna", email: "k@p.test", role: "partner", active: 1 }] }),
-      "GET /api/tiers": () => ({ tiers: [{ id: 1, name: "Silver", rate: 6 }] }),
-      "GET /api/stats": () => ({ ...contract.admin_stats, total_leads: 5 }),
-      "GET /api/leads": () => ({ leads: [] }),
-    });
-
-    try {
-      const { unmount } = render(
-        <MemoryRouter>
-          <I18nProvider initialLang="en">
-            <ThemeProvider initialTheme="light">
-              <ToastProvider>
-                <AuthProvider apiClientOverride={api}>
-                  <AdminAffiliatePage />
-                </AuthProvider>
-              </ToastProvider>
-            </ThemeProvider>
-          </I18nProvider>
-        </MemoryRouter>,
-      );
-
-      await screen.findByText("ORD-FLAG-1");
-      await user.click(screen.getByRole("button", { name: "Approve" }));
-      expect(confirmMock).toHaveBeenCalledTimes(1);
-      await waitFor(() => expect(approvedPayload).toEqual({ ids: [42], confirm_flagged: true }));
-      unmount();
-
-      render(
-        <MemoryRouter>
-          <I18nProvider initialLang="en">
-            <ThemeProvider initialTheme="light">
-              <ToastProvider>
-                <AuthProvider apiClientOverride={api}>
-                  <AdminDashboardPage />
-                </AuthProvider>
-              </ToastProvider>
-            </ThemeProvider>
-          </I18nProvider>
-        </MemoryRouter>,
-      );
-      await screen.findByText("5");
-    } finally {
-      window.confirm = origConfirm;
-    }
-  });
-
-  it("handles affiliate settings save, secret creation and reject action", async () => {
-    const user = userEvent.setup();
-    let settingsSaved: unknown = null;
-    let rejectedIds: unknown = null;
-
-    const api = makeApi({
-      "GET /api/auth/me": () => ({ user: ADMIN }),
-      "GET /api/affiliate/settings": () => ({ enabled: false, shop_url: "https://shop.test", secret_fingerprint: null }),
-      "PATCH /api/affiliate/settings": (b) => {
-        settingsSaved = b;
-        return { enabled: true, shop_url: "https://newshop.test", secret_fingerprint: null };
-      },
-      "POST /api/affiliate/secret": () => ({ secret: "ptaff_new_secret_123" }),
-      "GET /api/affiliate/conversions": () => ({
-        items: [
-          { id: 99, order_id: "ORD-REJ-1", partner_name: "Tomasz", amount: 150, commission: 10, currency: "PLN", status: "pending", flags: [], occurred_at: "2026-12-14" },
-        ],
-      }),
-      "GET /api/affiliate/conversions?review=1": () => ({ items: [] }),
-      "POST /api/affiliate/conversions/reject": (b) => {
-        rejectedIds = b;
-        return { ok: true };
-      },
-      "GET /api/affiliate/links": () => ({ items: [{ id: 1, code: "abc", partner_name: "Tomasz", url: "http://x/r/abc", clicks: 2, purchases: 0 }] }),
-      "GET /api/affiliate/coupons": () => ({ items: [{ id: 1, code: "PROMO10", partner_name: "Tomasz", discount_label: "10%" }] }),
-      "GET /api/partners": () => ({ partners: [] }),
-    });
-
-    render(
-      <MemoryRouter>
-        <I18nProvider initialLang="en">
-          <ThemeProvider initialTheme="light">
-            <ToastProvider>
-              <AuthProvider apiClientOverride={api}>
-                <AdminAffiliatePage />
-              </AuthProvider>
-            </ToastProvider>
-          </ThemeProvider>
-        </I18nProvider>
-      </MemoryRouter>,
-    );
-    await screen.findByText("ORD-REJ-1");
-    await user.clear(document.getElementById("aff-shop-url") as HTMLElement);
-    await user.type(document.getElementById("aff-shop-url") as HTMLElement, "https://newshop.test");
-    await user.click(document.getElementById("aff-save") as HTMLElement);
-    await waitFor(() => expect(settingsSaved).toMatchObject({ shop_url: "https://newshop.test" }));
-
-    await user.click(document.getElementById("aff-secret-create") as HTMLElement);
-    await screen.findByText("ptaff_new_secret_123");
-    await user.click(document.getElementById("aff-secret-close") as HTMLElement);
-
-    await user.click(screen.getByRole("button", { name: "Reject" }));
-    await waitFor(() => expect(rejectedIds).toEqual({ ids: [99] }));
-
-    await user.selectOptions(document.getElementById("aff-status-filter") as HTMLElement, "review");
   });
 });

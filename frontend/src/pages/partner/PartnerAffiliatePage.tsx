@@ -1,43 +1,30 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import type { AffiliateConversion, AffiliateCoupon, AffiliateLink } from "../../api/types";
+import type { AffiliateLink, PartnerAffiliateSummary } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import { AppShell } from "../../components/AppShell";
-import { DataTable, type Column } from "../../components/DataTable";
-import { Button, Card, FormField, StatusBadge, TextInput } from "../../components/FormControls";
+import { CopyField } from "../../components/CopyField";
+import { Button, Card, FormField, TextInput } from "../../components/FormControls";
 import { useToast } from "../../components/Toast";
 import { useI18n } from "../../i18n";
+import { DAY } from "../../i18n/dateTime";
+import { errorText } from "../admin/settings/shared";
+import { LinkActions, LinkStatus, OrderBadges, OrderStatus, useLinkLabel, useMoney } from "../affiliate/parts";
 
-interface AffiliateSummary {
-  enabled: boolean;
-  link?: string | { url: string; code?: string } | null;
-  currency?: string;
-  clicks?: number;
-  purchases?: number;
-  renewals?: number;
-  recurring_months?: number;
-  pending_commission?: number;
-  approved_commission?: number;
-  links?: (AffiliateLink & { is_default?: boolean })[];
-  codes?: AffiliateCoupon[];
-  orders?: AffiliateConversion[];
-}
+type Summary = PartnerAffiliateSummary;
+const ME = "/api/affiliate/me";
 
 export function PartnerAffiliatePage() {
   const { api } = useAuth();
-  const { t, formatCurrency, formatDate } = useI18n();
+  const { t } = useI18n();
   const { showToast } = useToast();
-
-  const [summary, setSummary] = useState<AffiliateSummary | null>(null);
+  const labelOf = useLinkLabel();
+  const [summary, setSummary] = useState<Summary | null>(null);
   const [loading, setLoading] = useState(true);
-  const [linkName, setLinkName] = useState("");
-  const [landingPath, setLandingPath] = useState("");
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
-    setLoading(true);
     try {
-      const data = await api.get<AffiliateSummary>("/api/affiliate/me");
-      setSummary(data);
+      setSummary(await api.get<Summary>(ME));
     } catch {
       setSummary(null);
     } finally {
@@ -49,219 +36,274 @@ export function PartnerAffiliatePage() {
     void load();
   }, [load]);
 
-  async function handleCreateMainLink() {
+  /** Sends a change and re-reads the page. Resolves to true when the change was accepted. */
+  async function run(send: () => Promise<unknown>, doneKey?: string) {
     setBusy(true);
     try {
-      const data = await api.post<AffiliateSummary>("/api/affiliate/me/link", {});
-      setSummary(data);
+      await send();
+      if (doneKey) showToast("success", t(doneKey), "");
+      await load();
+      return true;
     } catch (err) {
-      showToast("error", t("aff_action_failed"), err instanceof Error ? err.message : "");
+      showToast("error", t("aff_action_failed"), errorText(err, ""));
+      return false;
     } finally {
       setBusy(false);
     }
   }
 
-  async function handleCreateNamedLink(e: FormEvent) {
-    e.preventDefault();
-    if (!linkName.trim() || busy) return;
-    setBusy(true);
-    try {
-      await api.post("/api/affiliate/me/links", {
-        name: linkName.trim(),
-        landing_path: landingPath.trim(),
-      });
-      setLinkName("");
-      setLandingPath("");
-      showToast("success", t("aff_link_created"), "");
-      await load();
-    } catch (err) {
-      showToast("error", t("aff_action_failed"), err instanceof Error ? err.message : "");
-    } finally {
-      setBusy(false);
-    }
+  function revoke(link: AffiliateLink) {
+    if (!window.confirm(t("aff_link_revoke_q", { name: labelOf(link) }))) return;
+    void run(() => api.post(`${ME}/links/${link.id}/revoke`, {}), "aff_link_revoked");
   }
-
-  async function handleRevokeLink(item: AffiliateLink & { is_default?: boolean }) {
-    const label = item.is_default ? t("aff_default_link_name") : item.name || item.code;
-    if (!window.confirm(t("aff_link_revoke_q", { name: label }))) return;
-    try {
-      await api.post(`/api/affiliate/me/links/${item.id}/revoke`, {});
-      showToast("success", t("aff_link_revoked"), "");
-      await load();
-    } catch (err) {
-      showToast("error", t("aff_action_failed"), err instanceof Error ? err.message : "");
-    }
-  }
-
-  async function copyText(text: string, toastKey: string) {
-    try {
-      await navigator.clipboard.writeText(text);
-      showToast("success", t(toastKey), "");
-    } catch {
-      showToast("info", t(toastKey), text);
-    }
-  }
-
-  const currency = summary?.currency || "PLN";
-  const orderCols: Column<AffiliateConversion>[] = [
-    { key: "order", header: t("aff_col_order"), render: (r) => r.order_id },
-    { key: "date", header: t("aff_col_date"), render: (r) => formatDate(r.occurred_at) },
-    { key: "amount", header: t("aff_col_amount"), render: (r) => formatCurrency(r.amount, r.currency || currency) },
-    {
-      key: "comm",
-      header: t("aff_col_commission"),
-      render: (r) => (r.commission == null ? "—" : formatCurrency(r.commission, r.currency || currency)),
-    },
-    { key: "status", header: t("aff_col_status"), render: (r) => <StatusBadge tone="brand">{t(`aff_status_${r.status}`)}</StatusBadge> },
-  ];
-
-  const mainLinkUrl =
-    typeof summary?.link === "string"
-      ? summary.link
-      : summary?.link && typeof summary.link === "object"
-        ? summary.link.url || null
-        : null;
 
   return (
-    <AppShell area="partner" heading={t("nav_affiliate")}>
-      {loading ? (
-        <span className="spinner" aria-label="Loading" />
-      ) : !summary || !summary.enabled ? (
+    <AppShell area="partner" heading={t("aff_title")}>
+      <p className="page-subheading">{t("aff_partner_sub")}</p>
+      {loading || !summary?.enabled ? (
         <Card>
-          <p className="text-sm text-secondary">{t(summary ? "aff_partner_off" : "aff_partner_failed")}</p>
+          <p className="text-sm text-secondary">
+            {t(loading ? "loading" : summary ? "aff_partner_off" : "aff_partner_failed")}
+          </p>
         </Card>
       ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-          <Card id="affiliate-card" title={t("aff_my_link")}>
-            {!mainLinkUrl ? (
-              <div>
-                <p className="text-sm text-secondary" style={{ marginBottom: 12 }}>
-                  {t("aff_no_link_yet")}
-                </p>
-                <Button id="affiliate-create-link" size="sm" disabled={busy} onClick={() => void handleCreateMainLink()}>
-                  {t("aff_create_link")}
-                </Button>
-              </div>
-            ) : (
-              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                <TextInput id="affiliate-link" readOnly value={mainLinkUrl} aria-label={t("aff_my_link")} />
-                <Button variant="secondary" size="sm" onClick={() => void copyText(mainLinkUrl, "aff_link_copied")}>
-                  {t("int_copy")}
-                </Button>
-              </div>
-            )}
-
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 12, marginTop: 16 }}>
-              <div>
-                <div className="text-xs text-tertiary">{t("aff_clicks")}</div>
-                <strong id="affiliate-clicks">{summary.clicks ?? 0}</strong>
-              </div>
-              <div>
-                <div className="text-xs text-tertiary">{t("aff_purchases")}</div>
-                <strong id="affiliate-purchases">{summary.purchases ?? 0}</strong>
-              </div>
-              <div>
-                <div className="text-xs text-tertiary">{t("aff_pending_commission")}</div>
-                <strong id="affiliate-pending">{formatCurrency(summary.pending_commission ?? 0, currency)}</strong>
-              </div>
-              <div>
-                <div className="text-xs text-tertiary">{t("aff_approved_commission")}</div>
-                <strong id="affiliate-approved">{formatCurrency(summary.approved_commission ?? 0, currency)}</strong>
-              </div>
-            </div>
-          </Card>
-
-          <Card id="affiliate-links-card" title={t("aff_links_title")}>
-            <p className="text-sm text-secondary" style={{ marginBottom: 12 }}>
-              {t("aff_links_hint")}
-            </p>
-            <form onSubmit={(e) => void handleCreateNamedLink(e)} style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 16 }}>
-              <FormField label={t("aff_link_name_label")} htmlFor="partner-link-name">
-                <TextInput id="partner-link-name" value={linkName} onChange={(e) => setLinkName(e.target.value)} />
-              </FormField>
-              <FormField label={t("aff_link_page_label")} htmlFor="partner-link-page">
-                <TextInput
-                  id="partner-link-page"
-                  value={landingPath}
-                  onChange={(e) => setLandingPath(e.target.value)}
-                  placeholder="/pricing"
+        <>
+          <MainLink summary={summary} busy={busy} onCreate={() => void run(() => api.post(`${ME}/link`, {}))} />
+          <NamedLinks
+            summary={summary}
+            busy={busy}
+            onRevoke={revoke}
+            onCreate={(link) => run(() => api.post(`${ME}/links`, link), "aff_link_created")}
+          />
+          {summary.coupons.length > 0 ? (
+            <Card id="affiliate-codes-card" title={t("aff_my_codes")}>
+              <p className="text-sm text-secondary">{t("aff_codes_hint")}</p>
+              {summary.coupons.map((coupon) => (
+                <CopyField
+                  key={coupon.id}
+                  id={`affiliate-code-${coupon.id}`}
+                  copyId={`affiliate-code-copy-${coupon.id}`}
+                  value={coupon.code}
+                  doneKey="aff_code_copied"
+                  aria-label={t("aff_my_codes")}
                 />
-              </FormField>
-              <div style={{ alignSelf: "flex-end", marginBottom: 16 }}>
-                <Button type="submit" size="sm" disabled={busy || !linkName.trim()}>
-                  {t("aff_create_link")}
-                </Button>
-              </div>
-            </form>
-
-            {(summary.links ?? []).map((item) => (
-              <div
-                key={item.id}
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  padding: "8px 0",
-                  borderBottom: "1px solid var(--border-subtle)",
-                  gap: 8,
-                  flexWrap: "wrap",
-                }}
-              >
-                <div>
-                  <strong>{item.is_default ? t("aff_default_link_name") : item.name || item.code}</strong>
-                  <div className="text-xs text-tertiary">{item.url}</div>
-                </div>
-                <div style={{ display: "flex", gap: 6 }}>
-                  {!item.revoked_at ? (
-                    <>
-                      <a
-                        className="btn btn-secondary btn-sm"
-                        href={`/api/affiliate/links/${item.id}/qr?format=svg`}
-                        download={`partnertype-link-${item.code}.svg`}
-                      >
-                        {t("aff_link_qr_svg")}
-                      </a>
-                      <a
-                        className="btn btn-secondary btn-sm"
-                        href={`/api/affiliate/links/${item.id}/qr?format=png`}
-                        download={`partnertype-link-${item.code}.png`}
-                      >
-                        {t("aff_link_qr_png")}
-                      </a>
-                      {!item.is_default ? (
-                        <Button variant="danger" size="sm" onClick={() => void handleRevokeLink(item)}>
-                          {t("aff_link_revoke")}
-                        </Button>
-                      ) : null}
-                    </>
-                  ) : (
-                    <StatusBadge tone="neutral">{t("aff_link_revoked")}</StatusBadge>
-                  )}
-                </div>
-              </div>
-            ))}
-          </Card>
-
-          {(summary.codes ?? []).length > 0 ? (
-            <Card title={t("aff_my_codes")}>
-              {(summary.codes ?? []).map((c) => (
-                <div key={c.id} style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
-                  <TextInput readOnly value={c.code} aria-label={t("aff_my_codes")} />
-                  <Button variant="secondary" size="sm" onClick={() => void copyText(c.code, "aff_code_copied")}>
-                    {t("int_copy")}
-                  </Button>
-                </div>
               ))}
             </Card>
           ) : null}
-
-          {(summary.orders ?? []).length > 0 ? (
-            <Card title={t("aff_recent_orders")}>
-              <DataTable rows={summary.orders ?? []} columns={orderCols} rowKey={(r) => r.id} />
-            </Card>
-          ) : null}
-        </div>
+        </>
       )}
     </AppShell>
+  );
+}
+
+/** The link to the shop's main address and what everything brought together. */
+function MainLink({ summary, busy, onCreate }: { summary: Summary; busy: boolean; onCreate: () => void }) {
+  const { t } = useI18n();
+  const named = summary.links.length > 0;
+  const active = named || summary.clicks > 0 || summary.purchases > 0 || summary.orders.length > 0;
+  return (
+    <Card id="affiliate-card" title={t("aff_card_title")}>
+      {summary.link ? (
+        <>
+          <p className="text-sm text-secondary">{t("aff_link_hint")}</p>
+          <CopyField
+            id="affiliate-link"
+            copyId="affiliate-copy"
+            value={summary.link.url}
+            doneKey="aff_link_copied"
+            aria-label={t("aff_my_link")}
+          />
+        </>
+      ) : (
+        <>
+          <p className="text-sm text-secondary">{t(named ? "aff_main_link_hint" : "aff_no_link_yet")}</p>
+          <Button id="affiliate-create-link" size="sm" disabled={busy} onClick={onCreate}>
+            {t("aff_create_link")}
+          </Button>
+        </>
+      )}
+      {summary.link || active ? <Results summary={summary} /> : null}
+    </Card>
+  );
+}
+
+function Results({ summary }: { summary: Summary }) {
+  const { t, formatDate } = useI18n();
+  const money = useMoney(summary.currency);
+  // Without any link there is nothing to click.
+  const clicks = Boolean(summary.link) || summary.links.length > 0 || summary.clicks > 0;
+  const renewals = summary.renewals > 0 || summary.recurring_months > 0;
+  const tiles: [id: string, label: string, value: string | number][] = [
+    ...(clicks ? ([["affiliate-clicks", "aff_clicks", summary.clicks]] as [string, string, number][]) : []),
+    ["affiliate-purchases", "aff_purchases", summary.purchases],
+    ["affiliate-pending", "aff_pending_commission", money(summary.pending_commission)],
+    ["affiliate-approved", "aff_approved_commission", money(summary.approved_commission)],
+    ...(renewals ? ([["affiliate-renewals", "aff_renewals", summary.renewals]] as [string, string, number][]) : []),
+  ];
+  return (
+    <>
+      <div className="figure-row">
+        {tiles.map(([id, label, value]) => (
+          <div key={id}>
+            <div className="text-xs text-tertiary">{t(label)}</div>
+            <div id={id} className="font-bold text-primary">
+              {value}
+            </div>
+          </div>
+        ))}
+      </div>
+      {summary.orders.length > 0 ? (
+        <>
+          <h4 className="section-title">{t("aff_recent_orders")}</h4>
+          <div className="table-scroll">
+            <table className="data-table" id="affiliate-orders">
+              <thead>
+                <tr>
+                  <th>{t("aff_col_order")}</th>
+                  <th>{t("aff_col_date")}</th>
+                  <th>{t("aff_col_amount")}</th>
+                  <th>{t("aff_col_commission")}</th>
+                  <th>{t("aff_col_status")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {summary.orders.map((order) => (
+                  <tr key={order.id}>
+                    <td>
+                      <div className="action-row">
+                        <span>{order.order_id}</span>
+                        <OrderBadges order={order} />
+                      </div>
+                    </td>
+                    <td className="nowrap">{formatDate(order.occurred_at, DAY)}</td>
+                    <td>{money(order.amount, order.currency)}</td>
+                    <td>{money(order.commission, order.currency)}</td>
+                    <td>
+                      <OrderStatus status={order.status} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      ) : null}
+    </>
+  );
+}
+
+function NamedLinks({
+  summary,
+  busy,
+  onCreate,
+  onRevoke,
+}: {
+  summary: Summary;
+  busy: boolean;
+  onCreate: (link: { name: string; landing_path: string }) => Promise<boolean>;
+  onRevoke: (link: AffiliateLink) => void;
+}) {
+  const { t } = useI18n();
+  const money = useMoney(summary.currency);
+  const labelOf = useLinkLabel();
+  const [name, setName] = useState("");
+  const [page, setPage] = useState("");
+  const full = summary.link_slots_left <= 0;
+  const renewals = summary.recurring_months > 0 || summary.links.some((link) => link.renewals > 0);
+
+  async function create(e: FormEvent) {
+    e.preventDefault();
+    if (!(await onCreate({ name: name.trim(), landing_path: page.trim() }))) return;
+    setName("");
+    setPage("");
+  }
+
+  return (
+    <Card id="affiliate-links-card" title={t("aff_links_title")}>
+      <p className="text-sm text-secondary">{t("aff_links_hint")}</p>
+      {summary.links.length > 0 ? (
+        <div className="table-scroll">
+          <table className="data-table aff-links-table" id="affiliate-links-table">
+            <thead>
+              <tr>
+                <th>{t("aff_link_col_name")}</th>
+                <th>{t("aff_link_col_url")}</th>
+                <th>{t("aff_link_col_page")}</th>
+                <th>{t("aff_clicks")}</th>
+                <th>{t("aff_purchases")}</th>
+                {renewals ? <th>{t("aff_renewals")}</th> : null}
+                <th>{t("aff_pending_commission")}</th>
+                <th>{t("aff_approved_commission")}</th>
+                <th>{t("aff_link_col_status")}</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {summary.links.map((link) => (
+                <tr key={link.id}>
+                  <td>{labelOf(link)}</td>
+                  <td>
+                    {link.status === "live" ? (
+                      <CopyField
+                        id={`affiliate-link-url-${link.id}`}
+                        className="aff-link-url-input"
+                        value={link.url}
+                        title={link.url}
+                        doneKey="aff_link_copied"
+                        aria-label={t("aff_my_link")}
+                      />
+                    ) : (
+                      <span className="aff-link-cell-wrap text-tertiary">{link.url}</span>
+                    )}
+                  </td>
+                  <td className="aff-link-cell-wrap">{link.landing_path || "—"}</td>
+                  <td>{link.clicks}</td>
+                  <td>{link.purchases}</td>
+                  {renewals ? <td>{link.renewals}</td> : null}
+                  <td>{money(link.pending_commission)}</td>
+                  <td>{money(link.approved_commission)}</td>
+                  <td>
+                    <LinkStatus link={link} />
+                  </td>
+                  <td>
+                    <LinkActions link={link} onRevoke={busy ? undefined : () => onRevoke(link)} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+      <form className="panel-form" onSubmit={(e) => void create(e)}>
+        <p className="text-sm text-secondary">
+          {full
+            ? t("aff_link_limit_full", { max: summary.max_links })
+            : t("aff_link_slots", { count: summary.link_slots_left })}
+        </p>
+        <FormField label={t("aff_link_name_label")} htmlFor="affiliate-link-name" hint={t("aff_link_name_hint")}>
+          <TextInput
+            id="affiliate-link-name"
+            maxLength={60}
+            autoComplete="off"
+            disabled={full}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </FormField>
+        <FormField label={t("aff_link_page_label")} htmlFor="affiliate-link-page" hint={t("aff_link_page_hint")}>
+          <TextInput
+            id="affiliate-link-page"
+            maxLength={300}
+            autoComplete="off"
+            disabled={full}
+            value={page}
+            onChange={(e) => setPage(e.target.value)}
+          />
+        </FormField>
+        <Button id="affiliate-link-create" type="submit" size="sm" disabled={busy || full || !name.trim()}>
+          {t("aff_link_create")}
+        </Button>
+      </form>
+    </Card>
   );
 }

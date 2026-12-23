@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider, isPartnerRole, isStaffRole, useAuth } from "./auth/AuthContext";
 import { ToastProvider } from "./components/Toast";
-import { I18nProvider } from "./i18n";
+import { I18nProvider, useI18n } from "./i18n";
 import { AdminAffiliatePage } from "./pages/admin/AdminAffiliatePage";
 import { AdminAnalyticsPage } from "./pages/admin/AdminAnalyticsPage";
 import { AdminAuditPage } from "./pages/admin/AdminAuditPage";
@@ -29,10 +29,11 @@ import { ThemeProvider } from "./theme/ThemeContext";
 
 function RequireArea({ area, children }: { area: "partner" | "admin"; children: ReactNode }) {
   const { user, loading } = useAuth();
+  const { t } = useI18n();
   if (loading) {
     return (
       <main className="main-content">
-        <span className="spinner" aria-label="Loading" />
+        <span className="spinner" aria-label={t("loading")} />
       </main>
     );
   }

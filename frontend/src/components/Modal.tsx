@@ -1,5 +1,6 @@
 import { useEffect, type ReactNode } from "react";
 import { X } from "lucide-react";
+import { useI18n } from "../i18n";
 
 export interface ModalProps {
   id?: string;
@@ -12,6 +13,7 @@ export interface ModalProps {
 }
 
 export function Modal({ id, open, title, onClose, children, footer, size = "md" }: ModalProps) {
+  const { t } = useI18n();
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -45,7 +47,7 @@ export function Modal({ id, open, title, onClose, children, footer, size = "md" 
             type="button"
             className="modal-close"
             data-close-modal={id}
-            aria-label="Close"
+            aria-label={t("close")}
             onClick={onClose}
           >
             <X size={18} aria-hidden="true" />

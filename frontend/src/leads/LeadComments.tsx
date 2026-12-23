@@ -80,7 +80,7 @@ export function LeadComments({ leadId, version }: { leadId: string; version?: nu
               <div className="comment-header">
                 <span className="comment-author">{comment.author_name}</span>
                 {comment.author_company ? <span className="comment-company">{comment.author_company}</span> : null}
-                {comment.author_role === "admin" ? <span className="badge badge-brand">Admin</span> : null}
+                {comment.author_role === "admin" ? <span className="badge badge-brand">{t("users_role_admin")}</span> : null}
                 {comment.is_internal ? <span className="badge badge-warning">{t("comments_internal")}</span> : null}
                 <span className="comment-time">{labels.ago(comment.created_at)}</span>
                 {staff || comment.user_id === user?.id ? (

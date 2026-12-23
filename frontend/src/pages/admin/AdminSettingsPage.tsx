@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import type { Product } from "../../api/types";
+import type { IntegrationSettings, Product } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import { AppShell } from "../../components/AppShell";
 import { Button, Card, FormField, SelectInput, TextInput } from "../../components/FormControls";
@@ -8,6 +8,7 @@ import { Modal } from "../../components/Modal";
 import { useToast } from "../../components/Toast";
 import { useI18n } from "../../i18n";
 import { AdminWebhooksPanel } from "./AdminWebhooksPanel";
+import { IntegrationsTab } from "./integrations/IntegrationsTab";
 import { BlocksSettings } from "./settings/BlocksSettings";
 import { BonusSettings } from "./settings/BonusSettings";
 import { FieldsSettings } from "./settings/FieldsSettings";
@@ -71,7 +72,8 @@ export function AdminSettingsPage() {
   const [pOffered, setPOffered] = useState(true);
   const [productError, setProductError] = useState("");
 
-  const [integrationsEnabled, setIntegrationsEnabled] = useState(false);
+  // Only the administrator may read these; without them the tab stays away.
+  const [integrations, setIntegrations] = useState<IntegrationSettings | null>(null);
 
   const [busy, setBusy] = useState(false);
 
@@ -88,8 +90,8 @@ export function AdminSettingsPage() {
       .catch(failed);
     loadProducts().catch(failed);
     api
-      .get<{ enabled?: boolean }>("/api/integrations/settings")
-      .then((data) => setIntegrationsEnabled(Boolean(data.enabled)))
+      .get<IntegrationSettings>("/api/integrations/settings")
+      .then((answer) => setIntegrations(answer.mcp_url ? answer : null))
       .catch(() => undefined);
     // Read once: switching the language must not discard what is being typed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -176,20 +178,10 @@ export function AdminSettingsPage() {
     }
   }
 
-  async function toggleIntegrations(next: boolean) {
-    try {
-      await api.patch("/api/integrations/settings", { enabled: next });
-      setIntegrationsEnabled(next);
-      showToast("success", t("int_saved"), "");
-    } catch (err) {
-      showToast("error", t("int_save_failed"), err instanceof Error ? err.message : "");
-    }
-  }
-
   return (
     <AppShell area="admin" heading={t("st_system_settings")}>
       <div className="tabs-bar" role="tablist">
-        {TABS.map((tab) => (
+        {TABS.filter((tab) => tab.id !== "tab-integrations" || integrations).map((tab) => (
           <button
             key={tab.id}
             type="button"
@@ -310,18 +302,7 @@ export function AdminSettingsPage() {
         hidden={activeTab !== "tab-integrations"}
       >
         <div className="stack-md">
-          <Card title={t("st_integrations")}>
-            <p className="text-sm text-muted">{t("st_integrations_intro")}</p>
-            <label className="checkbox-inline">
-              <input
-                type="checkbox"
-                checked={integrationsEnabled}
-                onChange={(e) => void toggleIntegrations(e.target.checked)}
-              />
-              <span>{t("st_integrations")}</span>
-            </label>
-          </Card>
-
+          {integrations ? <IntegrationsTab settings={integrations} onSettings={setIntegrations} /> : null}
           <AdminWebhooksPanel />
         </div>
       </section>
