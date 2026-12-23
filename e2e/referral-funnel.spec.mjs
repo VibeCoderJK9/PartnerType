@@ -7,6 +7,7 @@ import {
   uniqueToken,
 } from './helpers/auth.mjs';
 import { projectLang, t } from './helpers/i18n.mjs';
+import { ensureProduct } from './helpers/leads.mjs';
 
 test.describe('Core referral funnel (lead -> won -> commission -> payout)', () => {
   test('partner submits lead, admin moves to won, verifies commission and settles payout', async ({ page }, testInfo) => {
@@ -22,23 +23,7 @@ test.describe('Core referral funnel (lead -> won -> commission -> payout)', () =
 
     // 1. Ensure at least one offered product exists (fresh demo DB starts with empty catalogue).
     await login(page, { ...DEMO_USERS.admin, lang });
-    const productsResp = await page.request.get('/api/products');
-    expect(productsResp.ok()).toBeTruthy();
-    const productsData = await productsResp.json();
-    const offeredProducts = (productsData.products || []).filter((p) => p.active && p.offered);
-
-    if (offeredProducts.length === 0) {
-      await page.goto('/pages/admin/settings.html', { waitUntil: 'domcontentloaded' });
-      await page.locator('[data-tab="tab-products"]').click();
-      await page.locator('#add-product-btn').click();
-      await expect(page.locator('#product-modal')).toBeVisible();
-      await page.locator('#p-name').fill('Wdrożenie ERP');
-      await page.locator('#p-name-en').fill('ERP rollout');
-      await page.locator('#p-code').fill('ERP-E2E');
-      await page.locator('#p-price').fill('10000');
-      await page.locator('#product-save-btn').click();
-      await expect(page.locator('#products-tbody')).toContainText(/Wdrożenie ERP|ERP rollout/);
-    }
+    await ensureProduct(page);
 
     // Fetch active pipeline win stage key dynamically so stage renames never break the test.
     const stagesResp = await page.request.get('/api/lead-stages');
