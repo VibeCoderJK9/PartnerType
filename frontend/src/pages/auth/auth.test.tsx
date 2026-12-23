@@ -36,7 +36,7 @@ describe("Auth, registration, password reset, and OAuth consent pages", () => {
     const user = userEvent.setup();
     const { api } = buildApi({
       "GET /api/auth/me": () => ({ status: 401, data: { error: "Unauthorized" } }),
-      "GET /api/branding": () => ({ data: { company_name: "PartnerType", has_logo: false } }),
+      "GET /api/branding": () => ({ data: { company_name: "PartnerType", logo_version: null } }),
       "POST /api/auth/login": (body) => {
         expect(body).toEqual({ email: "p@test.pl", password: "Password123!", role: "partner" });
         return { data: { user: { id: 2, email: "p@test.pl", name: "Pat", role: "partner" } } };

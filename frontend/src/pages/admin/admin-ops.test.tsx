@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import contract from "../../../../api/tests/contracts/panel_figures.json";
+import settingsContract from "../../../../api/tests/contracts/settings_screen.json";
 import { createApiClient } from "../../api/client";
 import { AuthProvider } from "../../auth/AuthContext";
 import { ToastProvider } from "../../components/Toast";
@@ -63,13 +64,13 @@ describe("Admin operations screens (analytics, knowledge, settings, webhooks, us
 
     const api = makeApi({
       "GET /api/auth/me": () => ({ user: ADMIN }),
-      "GET /api/settings": () => ({ company_name: "Demo Co", duplicate_policy: "queue", queue_shares: [100, 50, 0], queue_max: 3 }),
+      "GET /api/settings": () => ({ settings: settingsContract.settings }),
       "PATCH /api/settings": (b) => {
         settingsPatched.push(b);
-        return { ok: true };
+        return { settings: { ...settingsContract.settings, ...(b as object) } };
       },
-      "GET /api/branding": () => ({ logo_url: "/img/logo.png" }),
-      "DELETE /api/branding/logo": () => ({ ok: true }),
+      "GET /api/branding": () => settingsContract.branding,
+      "DELETE /api/branding/logo": () => ({ ...settingsContract.branding, logo_version: null }),
       "GET /api/products": () => ({ products }),
       "POST /api/products": (body) => {
         const p = body as { name: string; name_en: string; code: string; base_price: number; offered: number };
@@ -84,20 +85,20 @@ describe("Admin operations screens (analytics, knowledge, settings, webhooks, us
         products = [];
         return { ok: true };
       },
-      "GET /api/lead-stages": () => ({ stages: [{ id: 1, key: "new", name: "Nowy", name_en: "New", sort_order: 1, active: 1 }] }),
+      "GET /api/lead-stages": () => ({ stages: [settingsContract.stage] }),
       "POST /api/lead-stages": () => {
         stageAdded = true;
         return { id: 2 };
       },
-      "GET /api/tiers": () => ({ tiers: [{ id: 1, name: "Silver", rate: 6 }] }),
-      "GET /api/bonus-defs": () => ({ bonus_defs: [{ id: 1, name: "Fast start", rate: 2 }] }),
-      "GET /api/lead-fields": () => ({ fields: [{ id: 1, label: "Budget" }] }),
-      "GET /api/registration-fields": () => ({ fields: [{ id: 1, label: "Website" }] }),
-      "GET /api/blocks": () => ({ blocks: [{ id: "partner_nudge", name: "Partner Nudge", enabled: true }] }),
-      "PATCH /api/blocks/partner_nudge": () => ({ ok: true }),
-      "POST /api/blocks/partner_nudge/run": () => {
+      "GET /api/tiers": () => ({ tiers: [settingsContract.tier] }),
+      "GET /api/bonus-defs": () => ({ bonuses: [settingsContract.bonus] }),
+      "GET /api/lead-fields": () => ({ fields: [settingsContract.lead_field] }),
+      "GET /api/registration-fields": () => ({ fields: [settingsContract.registration_field] }),
+      "GET /api/blocks": () => ({ blocks: [settingsContract.block] }),
+      "PATCH /api/blocks/inactive_partner": () => ({ ok: true }),
+      "POST /api/blocks/inactive_partner/run": () => {
         blockRan = true;
-        return { checked: 3, reminded: 1 };
+        return settingsContract.block_run;
       },
       "GET /api/integrations/settings": () => ({ enabled: false }),
       "PATCH /api/integrations/settings": () => ({ enabled: true }),
@@ -133,8 +134,9 @@ describe("Admin operations screens (analytics, knowledge, settings, webhooks, us
     // General & branding & queueing
     await screen.findByDisplayValue("Demo Co");
     await user.click(screen.getByRole("button", { name: "Save settings" }));
-    await user.click(screen.getByRole("button", { name: "Remove logo" }));
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(await screen.findByRole("button", { name: "Remove logo" }));
+    await user.click(document.querySelector('[data-tab="tab-duplicates"]') as HTMLElement);
+    await user.click(screen.getByRole("button", { name: "Save queueing" }));
     await waitFor(() => expect(settingsPatched.length).toBeGreaterThanOrEqual(2));
 
     // Products CRUD
@@ -154,14 +156,14 @@ describe("Admin operations screens (analytics, knowledge, settings, webhooks, us
 
     // Stages, Tiers, Fields, Blocks tabs
     await user.click(document.querySelector('[data-tab="tab-stages"]') as HTMLElement);
-    await user.type(screen.getByPlaceholderText("Status"), "Demo");
-    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("button", { name: "Add stage" }));
+    await user.type(document.getElementById("new-stage-name") as HTMLElement, "Demo{Enter}");
     await waitFor(() => expect(stageAdded).toBe(true));
 
     await user.click(document.querySelector('[data-tab="tab-tiers"]') as HTMLElement);
-    await screen.findByText("Fast start");
+    await screen.findByDisplayValue("Srebro");
     await user.click(document.querySelector('[data-tab="tab-fields"]') as HTMLElement);
-    await screen.findByText("Budget");
+    await screen.findByDisplayValue("Budżet");
     await user.click(document.querySelector('[data-tab="tab-blocks"]') as HTMLElement);
     await user.click(screen.getByRole("button", { name: "Check now" }));
     await waitFor(() => expect(blockRan).toBe(true));

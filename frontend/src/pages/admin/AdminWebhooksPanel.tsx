@@ -313,7 +313,7 @@ export function AdminWebhooksPanel() {
             </p>
             <p className="text-xs text-muted">{t("wh_secret_hint")}</p>
             <code id="wh-secret-value">{freshSecret}</code>
-            <div className="btn-row">
+            <div className="action-row">
               <Button
                 type="button"
                 id="wh-secret-copy"
@@ -386,7 +386,7 @@ export function AdminWebhooksPanel() {
                 {formError}
               </div>
             ) : null}
-            <div className="btn-row">
+            <div className="action-row">
               <Button type="button" id="wh-save" size="sm" onClick={() => void handleSave()} disabled={saving}>
                 {t("wh_save")}
               </Button>
@@ -437,7 +437,7 @@ export function AdminWebhooksPanel() {
 
                   {notice ? <div className={`text-sm notice-${notice.tone}`}>{notice.text}</div> : null}
 
-                  <div className="btn-row">
+                  <div className="action-row">
                     <Button
                       type="button"
                       variant="secondary"

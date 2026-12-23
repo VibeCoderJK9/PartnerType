@@ -130,6 +130,13 @@ address.
 
 ### Fixed
 
+- The Settings screen edits lead stages, lead and registration fields, partner tiers and bonus
+  definitions again, and shows company details, partner links, the company logo and plugin options.
+  The second-factor requirement, the review deadline and the duplicate queue are saved under the
+  names the API reads.
+- The second-factor hint in Settings says that the requirement covers administrators too.
+- Pages become visible once the React application has mounted, and shared cards, buttons and logos
+  follow the product stylesheet.
 - The bell notice a partner gets when an affiliate order is approved shows the commission with the
   order's currency code, for example `14 PLN`, in the reader's own number format.
 - A partner's data export keeps review reasons with staff in audit entries as well, also when an

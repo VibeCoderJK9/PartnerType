@@ -124,7 +124,7 @@ describe("Shared UI components", () => {
     const onLoggedOut = vi.fn();
     const { api } = makeMockApi({
       "GET /api/auth/me": () => ({ user: { id: 4, email: "mgr@test.pl", name: "Marek Nowak", role: "manager" } }),
-      "GET /api/branding": () => ({ company_name: "Demo Vendor", has_logo: false }),
+      "GET /api/branding": () => ({ company_name: "Demo Vendor", logo_version: null }),
       "GET /api/notifications": () => ({ notifications: [{ id: 1, title: "New lead", read: 0, created_at: "2026-12-14" }] }),
       "POST /api/auth/logout": () => ({ ok: true }),
     });

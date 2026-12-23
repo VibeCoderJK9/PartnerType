@@ -113,7 +113,7 @@ export function LoginPage() {
     }
   }
 
-  const brandName = branding?.company_name || branding?.instance_name || t("partner_center");
+  const brandName = branding?.company_name || t("partner_center");
 
   return (
     <div className="auth-page">
@@ -122,7 +122,7 @@ export function LoginPage() {
           <div className="auth-brand-logo-icon">
             <img
               className="brand-logo brand-logo-light"
-              src={branding?.has_logo ? "/api/branding/logo" : "/img/logo-light-128.png"}
+              src={branding?.logo_version ? `/api/branding/logo?v=${encodeURIComponent(branding.logo_version)}` : "/img/logo-light-128.png"}
               alt={brandName}
             />
           </div>

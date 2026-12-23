@@ -154,12 +154,12 @@ export function AppShell({
   return (
     <div className={`app-layout ${collapsed ? "sidebar-collapsed" : ""}`.trim()}>
       <aside className={`sidebar ${mobileOpen ? "open" : ""}`.trim()}>
-        <div className="sidebar-brand">
+        <div className="sidebar-logo">
           <img
-            className="brand-logo"
+            className="brand-logo sidebar-logo-image"
             src={
-              branding?.has_logo
-                ? "/api/branding/logo"
+              branding?.logo_version
+                ? `/api/branding/logo?v=${encodeURIComponent(branding.logo_version)}`
                 : theme === "dark"
                   ? "/img/logo-dark-128.png"
                   : "/img/logo-light-128.png"
@@ -168,8 +168,8 @@ export function AppShell({
             width={32}
             height={32}
           />
-          <span className="sidebar-brand-name">
-            {branding?.company_name || branding?.instance_name || "PartnerType"}
+          <span className="sidebar-logo-text">
+            {branding?.company_name || "PartnerType"}
           </span>
         </div>
 

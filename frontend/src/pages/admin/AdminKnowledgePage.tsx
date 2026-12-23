@@ -172,7 +172,7 @@ export function AdminKnowledgePage() {
       key: "actions",
       header: "",
       render: (d) => (
-        <div className="btn-row">
+        <div className="action-row">
           <a className="btn btn-secondary btn-sm" href={`/api/knowledge/${d.id}/download`}>
             {t("kb_download")}
           </a>
@@ -255,7 +255,7 @@ export function AdminKnowledgePage() {
               {formError}
             </div>
           ) : null}
-          <div className="btn-row">
+          <div className="action-row">
             <Button type="submit" id="kb-save-btn" disabled={busy}>
               {editing ? t("kb_save_changes") : t("kb_save")}
             </Button>
@@ -275,7 +275,7 @@ export function AdminKnowledgePage() {
         {deleting ? (
           <div className="stack-md">
             <p>{t("kb_delete_confirm", { title: deleting.title })}</p>
-            <div className="btn-row">
+            <div className="action-row">
               <Button type="button" variant="danger" id="kb-delete-confirm-btn" onClick={() => void handleDelete()} disabled={busy}>
                 {t("kb_delete")}
               </Button>

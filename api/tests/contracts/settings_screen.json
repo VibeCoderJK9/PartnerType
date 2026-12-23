@@ -1,0 +1,46 @@
+{
+  "settings": {
+    "company_name": "Demo Co",
+    "company_email": "hello@example.test",
+    "company_url": "https://example.test",
+    "commission_bronze": "5",
+    "commission_silver": "6",
+    "commission_gold": "7",
+    "commission_platinum": "10",
+    "currency": "PLN",
+    "lead_auto_commission": "1",
+    "lead_duplicate_policy": "queue",
+    "lead_queue_shares": "100,50,0",
+    "lead_queue_max": "3",
+    "lead_action_days": "2",
+    "mfa_required_for_staff": "0",
+    "partner_terms_url": ""
+  },
+  "branding": {"company_name": "Demo Co", "logo_version": "abc123", "partner_terms_url": null},
+  "tier": {"id": 1, "name": "Srebro", "name_en": "Silver", "base_rate": 6, "color": "#999999", "sort_order": 0, "active": 1, "created_at": "2026-01-01T00:00:00"},
+  "stage": {"id": 1, "key": "rozmowa", "name": "Rozmowa", "name_en": "Talk", "sort_order": 0, "kind": "progress", "is_terminal": 0, "color": "#123456", "active": 1, "created_at": "2026-01-01T00:00:00"},
+  "bonus": {"id": 1, "name": "Szybki start", "name_en": "Fast start", "type": "percent", "default_value": 2, "description": "", "description_en": "", "sort_order": 0, "active": 1, "created_at": "2026-01-01T00:00:00"},
+  "lead_field": {"id": 1, "label": "Budżet", "label_en": "Budget", "field_type": "text", "required": false, "partner_editable": false, "active": true, "sort_order": 0, "revision": 1},
+  "registration_field": {"id": 1, "label": "Region", "label_en": "Area", "max_length": 200, "sort_order": 0, "active": 0, "created_at": "2026-01-01T00:00:00"},
+  "block": {
+    "id": "inactive_partner", "name_key": "block_inactive_name", "description_key": "block_inactive_desc",
+    "enabled": true, "config": {"days": 30},
+    "config_fields": [{"name": "days", "label_key": "block_inactive_days", "default": 30, "min": 7, "max": 365}],
+    "events": [], "scheduled": true
+  },
+  "block_run": {"result": {"checked": 3, "reminded": 1}},
+  "writes": {
+    "general": {
+      "company_name": "New Co", "company_email": "hello@example.test", "company_url": "https://example.test",
+      "partner_terms_url": "", "currency": "PLN", "lead_auto_commission": "1", "lead_action_days": "5",
+      "mfa_required_for_staff": "1"
+    },
+    "queue": {"lead_duplicate_policy": "reject", "lead_queue_shares": "100,40,0", "lead_queue_max": "3"},
+    "stage": {"name": "Oferta", "name_en": "Offer", "color": "#6246ea"},
+    "tier": {"name": "Złoto", "name_en": "Gold", "base_rate": 8.5, "color": "#da9348"},
+    "bonus": {"name": "Webinar", "name_en": "", "type": "cash", "default_value": 500, "description": "", "description_en": ""},
+    "lead_field": {"label": "New question", "field_type": "text"},
+    "registration_field": {"label": "New question"},
+    "block": {"enabled": true, "config": {"days": 45}}
+  }
+}

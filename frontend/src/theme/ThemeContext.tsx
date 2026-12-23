@@ -27,6 +27,9 @@ export function ThemeProvider({
     document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
 
+  // css/theme-boot.css holds <body> transparent until this class appears.
+  useEffect(() => document.body.classList.add("ready"), []);
+
   const setTheme = useCallback((next: Theme) => {
     setThemeState(next);
     writeStoredPreference("ph_theme", next);

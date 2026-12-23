@@ -25,11 +25,9 @@ export interface LoginResponse {
 }
 
 export interface BrandingInfo {
-  company_name?: string;
-  instance_name?: string;
-  has_logo?: boolean;
-  logo_url?: string | null;
-  logo_updated_at?: string | null;
+  company_name?: string | null;
+  logo_version?: string | null;
+  partner_terms_url?: string | null;
 }
 
 export interface LeadStage {
@@ -122,6 +120,7 @@ export interface CommissionTier {
   min_value?: number;
   color?: string;
   sort_order?: number;
+  active?: number | boolean;
   is_default?: number | boolean;
 }
 
@@ -130,8 +129,9 @@ export interface BonusDef {
   name: string;
   name_en?: string;
   type: "percent" | "cash" | string;
-  value: number;
+  default_value: number;
   description?: string;
+  description_en?: string;
   active?: number | boolean;
   sort_order?: number;
 }

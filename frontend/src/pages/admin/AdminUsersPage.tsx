@@ -137,7 +137,7 @@ export function AdminUsersPage() {
       header: "",
       render: (m) =>
         m.id === currentUser?.id ? null : (
-          <div className="btn-row">
+          <div className="action-row">
             <Button type="button" variant="secondary" size="sm" onClick={() => void handleMfaReset(m)}>
               {t("users_reset_mfa")}
             </Button>
@@ -201,7 +201,7 @@ export function AdminUsersPage() {
               <code>{inviteLink}</code>
             </div>
           ) : null}
-          <div className="btn-row">
+          <div className="action-row">
             <Button type="submit" id="invite-submit-btn" disabled={busy}>
               {t("users_invite_to_team")}
             </Button>
