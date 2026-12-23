@@ -350,3 +350,102 @@
 #submit-lead-btn {
   margin-top: 12px;
 }
+
+.data-table .tier-select {
+  min-width: 150px;
+  padding-block: 7px;
+  font-size: 13px;
+}
+
+#partners-tbody .row-actions {
+  flex-wrap: wrap;
+}
+
+.partner-state {
+  margin-bottom: 16px;
+}
+
+#pd-figures {
+  background: var(--bg-secondary);
+}
+
+#pd-email:disabled,
+#prof-email:disabled {
+  background: var(--bg-tertiary);
+  color: var(--text-tertiary);
+}
+
+.partners-search {
+  max-width: 320px;
+  margin-bottom: 16px;
+}
+
+.bonus-toggle-name,
+.bonus-toggle-desc {
+  display: block;
+}
+
+#invite-result {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+#invite-result .form-group {
+  width: 100%;
+  margin: 0;
+}
+
+.copy-row {
+  display: flex;
+  gap: 8px;
+}
+
+.profile-stack,
+#tab-rates.active {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.profile-stack form > .btn,
+#invite-form > .btn {
+  margin-top: 16px;
+}
+
+.two-factor .card-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+#mfa-qr {
+  display: block;
+  width: 200px;
+  margin: 12px 0;
+  padding: 12px;
+  background: #fff;
+}
+
+.code-input {
+  max-width: 200px;
+}
+
+.backup-codes {
+  display: grid;
+  grid-template-columns: repeat(2, max-content);
+  gap: 6px 24px;
+  margin-top: 10px;
+  padding: 0;
+  list-style: none;
+  font-family: ui-monospace, monospace;
+  user-select: all;
+}
+
+.stat-row-mine .stat-row-label,
+.stat-row-mine .stat-row-value {
+  color: var(--brand-700);
+  font-weight: 700;
+}

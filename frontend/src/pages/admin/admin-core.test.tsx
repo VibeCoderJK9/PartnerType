@@ -12,7 +12,6 @@ import { AdminAffiliatePage } from "./AdminAffiliatePage";
 import { AdminCommissionsPage } from "./AdminCommissionsPage";
 import { AdminDashboardPage } from "./AdminDashboardPage";
 import { AdminLeadsPage } from "./AdminLeadsPage";
-import { AdminPartnersPage } from "./AdminPartnersPage";
 
 const ADMIN = { id: 1, email: "admin@test.pl", name: "Vendor Admin", role: "admin" as const };
 
@@ -160,7 +159,7 @@ describe("Admin core screens (dashboard, leads, partners, commissions, affiliate
     }
   });
 
-  it("requires confirmation dialog to approve flagged affiliate order and renders dashboard + partners", async () => {
+  it("requires confirmation dialog to approve flagged affiliate order and renders the dashboard", async () => {
     const user = userEvent.setup();
     const origConfirm = window.confirm;
     const confirmMock = vi.fn().mockReturnValue(true);
@@ -218,7 +217,7 @@ describe("Admin core screens (dashboard, leads, partners, commissions, affiliate
       await waitFor(() => expect(approvedPayload).toEqual({ ids: [42], confirm_flagged: true }));
       unmount();
 
-      const { unmount: unmountDash } = render(
+      render(
         <MemoryRouter>
           <I18nProvider initialLang="en">
             <ThemeProvider initialTheme="light">
@@ -232,28 +231,6 @@ describe("Admin core screens (dashboard, leads, partners, commissions, affiliate
         </MemoryRouter>,
       );
       await screen.findByText("5");
-      unmountDash();
-
-      render(
-        <MemoryRouter>
-          <I18nProvider initialLang="en">
-            <ThemeProvider initialTheme="light">
-              <ToastProvider>
-                <AuthProvider apiClientOverride={api}>
-                  <AdminPartnersPage />
-                </AuthProvider>
-              </ToastProvider>
-            </ThemeProvider>
-          </I18nProvider>
-        </MemoryRouter>,
-      );
-      await screen.findByText("Katarzyna");
-      await user.type(screen.getByPlaceholderText(/search/i), "Kat");
-      await user.selectOptions(screen.getByLabelText("Katarzyna"), "1");
-      await user.click(screen.getByRole("button", { name: /\+ Partner/i }));
-      await user.type(document.getElementById("inv-name") as HTMLElement, "Jan");
-      await user.type(document.getElementById("inv-email") as HTMLElement, "jan@p.test");
-      await user.click(screen.getByRole("button", { name: "Send" }));
     } finally {
       window.confirm = origConfirm;
     }

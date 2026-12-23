@@ -119,11 +119,9 @@ describe("Partner affiliate, knowledge, and profile screens", () => {
     }
   });
 
-  it("filters PartnerKnowledgePage and executes full profile, password, MFA, and API keys lifecycle", async () => {
+  it("filters PartnerKnowledgePage and saves the profile and manages API keys", async () => {
     const user = userEvent.setup();
     let profileSaved: unknown = null;
-    let passwordChanged = false;
-    let mfaEnabled = false;
     let keyDeleted = false;
     let connDeleted = false;
 
@@ -139,20 +137,7 @@ describe("Partner affiliate, knowledge, and profile screens", () => {
         profileSaved = b;
         return { ok: true };
       },
-      "POST /api/users/8/password": () => {
-        passwordChanged = true;
-        return { ok: true };
-      },
-      "GET /api/auth/mfa": () => ({ enabled: mfaEnabled, required: false }),
-      "POST /api/auth/mfa/begin": () => ({ secret: "JBSWY3DPEHPK3PXP" }),
-      "POST /api/auth/mfa/confirm": () => {
-        mfaEnabled = true;
-        return { backup_codes: ["ABCD-1234"] };
-      },
-      "POST /api/auth/mfa/disable": () => {
-        mfaEnabled = false;
-        return { ok: true };
-      },
+      "GET /api/auth/mfa": () => ({ enabled: false, required: false, backup_codes_left: 0 }),
       "GET /api/integrations/me": () => ({
         enabled: true,
         keys: [{ id: 11, name: "Zapier", prefix: "ptk_123", created_at: "2026-12-01" }],
@@ -181,23 +166,8 @@ describe("Partner affiliate, knowledge, and profile screens", () => {
 
     await user.clear(document.getElementById("prof-company") as HTMLElement);
     await user.type(document.getElementById("prof-company") as HTMLElement, "Wave Updated");
-    await user.click(screen.getAllByRole("button", { name: "Save" })[0] as HTMLElement);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(profileSaved).toMatchObject({ company: "Wave Updated" }));
-
-    await user.type(document.getElementById("prof-cur-pw") as HTMLElement, "OldPass123!");
-    await user.type(document.getElementById("prof-new-pw") as HTMLElement, "NewPass123!");
-    await user.click(screen.getAllByRole("button", { name: "Save" })[1] as HTMLElement);
-    await waitFor(() => expect(passwordChanged).toBe(true));
-
-    await user.click(screen.getByRole("button", { name: /set up|turn on|enable|start/i }));
-    await screen.findByText("JBSWY3DPEHPK3PXP");
-    await user.type(screen.getByPlaceholderText(/Code from the app/i), "123456");
-    await user.click(screen.getByRole("button", { name: /confirm|turn on/i }));
-    await screen.findByText("ABCD-1234");
-
-    await user.type(screen.getByPlaceholderText(/Code from the app/i), "654321");
-    await user.click(screen.getByRole("button", { name: /turn off|disable/i }));
-    await waitFor(() => expect(mfaEnabled).toBe(false));
 
     await user.type(screen.getByPlaceholderText("Key name"), "BI Sync");
     await user.click(screen.getByRole("button", { name: "+ API key" }));

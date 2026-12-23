@@ -11,6 +11,9 @@ export interface User {
   bio?: string;
   level?: string;
   tier_id?: number | null;
+  tier_name?: string | null;
+  tier_name_en?: string | null;
+  tier_color?: string | null;
   active?: number | boolean;
   mfa_enabled?: boolean;
   mfa_required?: boolean;
@@ -159,6 +162,52 @@ export interface BonusDef {
   description_en?: string;
   active?: number | boolean;
   sort_order?: number;
+}
+
+/** A partner as the lists of partner accounts return it. */
+export interface PartnerRow {
+  id: number;
+  name: string;
+  email: string;
+  company?: string;
+  phone?: string;
+  bio?: string;
+  tier_id: number | null;
+  tier_name?: string | null;
+  tier_name_en?: string | null;
+  base_rate?: number | null;
+  bonus_percent: number;
+  bonus_cash: number;
+  total_percent: number;
+  active_bonus_count: number;
+  created_at?: string;
+  rejected_at?: string | null;
+  /** Only in the full roster. */
+  state?: "invited_pending" | "self_registered" | "active" | "suspended" | "rejected";
+}
+
+export interface PartnerBonus {
+  id: number;
+  bonus_def_id?: number;
+  custom_value?: number | null;
+  name: string;
+  name_en?: string;
+  effective_value: number;
+}
+
+/** One partner's rate, taken apart. */
+export interface PartnerCard {
+  id: number;
+  name: string;
+  company?: string;
+  tier_id: number | null;
+  tier_name?: string | null;
+  tier_name_en?: string | null;
+  base_rate?: number | null;
+  bonus_percent: PartnerBonus[];
+  bonus_cash: PartnerBonus[];
+  total_percent: number;
+  total_cash: number;
 }
 
 export interface BonusAward {

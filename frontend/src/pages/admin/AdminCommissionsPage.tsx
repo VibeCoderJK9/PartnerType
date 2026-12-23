@@ -5,6 +5,7 @@ import { AppShell } from "../../components/AppShell";
 import { Button, Card } from "../../components/FormControls";
 import { useToast } from "../../components/Toast";
 import { useI18n } from "../../i18n";
+import { PartnerRates } from "./commissions/PartnerRates";
 
 interface PendingWin {
   id: string;
@@ -50,7 +51,7 @@ export function AdminCommissionsPage() {
   const { lang, t, formatCurrency, formatDate } = useI18n();
   const { showToast } = useToast();
 
-  const [activeTab, setActiveTab] = useState<"tab-wins" | "tab-settle" | "tab-evidence">("tab-wins");
+  const [activeTab, setActiveTab] = useState<"tab-wins" | "tab-settle" | "tab-evidence" | "tab-rates">("tab-wins");
   const [wins, setWins] = useState<PendingWin[]>([]);
   const [selectedWins, setSelectedWins] = useState<Set<string>>(new Set());
   const [settlement, setSettlement] = useState<OutstandingPartner[]>([]);
@@ -168,7 +169,7 @@ export function AdminCommissionsPage() {
         </a>
       }
     >
-      <div className="tabs" style={{ display: "flex", gap: 8, marginBottom: 16 }}>
+      <div className="tabs" style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
         <Button
           variant={activeTab === "tab-wins" ? "primary" : "secondary"}
           size="sm"
@@ -192,6 +193,14 @@ export function AdminCommissionsPage() {
           onClick={() => setActiveTab("tab-evidence")}
         >
           {t("cm_pay_summary")} ({evidence.length})
+        </Button>
+        <Button
+          variant={activeTab === "tab-rates" ? "primary" : "secondary"}
+          size="sm"
+          data-tab="tab-rates"
+          onClick={() => setActiveTab("tab-rates")}
+        >
+          {t("stawki_partnerow")}
         </Button>
       </div>
 
@@ -368,6 +377,12 @@ export function AdminCommissionsPage() {
           </table>
         </Card>
       </section>
+
+      {activeTab === "tab-rates" ? (
+        <section id="tab-rates" className="tab-pane active">
+          <PartnerRates onOwedChange={() => void loadAll()} />
+        </section>
+      ) : null}
     </AppShell>
   );
 }

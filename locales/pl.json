@@ -407,7 +407,7 @@
       "many": "produktów",
       "other": "produktów"
     },
-    "confirm_delete_partner": "Usuń partnera: {name}? Tej operacji nie można cofnąć. Aktywne leady i naliczone prowizje partnera pozostaną w systemie, ale konto straci dostęp.",
+    "confirm_deactivate_partner": "Dezaktywować konto {name}? Partner straci dostęp, dopóki nie przywrócisz konta. Jego leady i prowizje pozostaną w systemie.",
     "reg_status_pending": "Oczekujący",
     "reg_status_needs_info": "Prośba o dodatkowe informacje",
     "reg_status_accepted": "Zaakceptowany",

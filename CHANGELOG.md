@@ -143,6 +143,15 @@ address.
 - The new-lead form warns about duplicates, previews the commission with the queue share, and sends
   number and yes/no answers to the producer's own questions as such.
 - Comments support internal notes and deleting, in both panels.
+- The Partners screen shows every account with its state, including invitations and registrations
+  waiting for approval, and accepts, rejects, restores or deactivates it. Partner details are back,
+  with sales figures, leads per stage, rate, tier, contact and editing, and an invitation shows its
+  link together with whether the e-mail went out.
+- Commissions has the Partner rates tab again: tiers, percentage bonuses with a value of their own,
+  cash awards, changes for many partners at once and the list of accrued commissions. An
+  administrator can take back a cash award that has not been paid out.
+- The profile shows the QR code for two-factor sign-in, the number of backup codes left, the partner
+  tiers and the note for staff. Changing the password asks for it twice and then for a new sign-in.
 - The second-factor hint in Settings says that the requirement covers administrators too.
 - Pages become visible once the React application has mounted, and shared cards, buttons and logos
   follow the product stylesheet.

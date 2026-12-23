@@ -387,7 +387,7 @@
       "one": "product",
       "other": "products"
     },
-    "confirm_delete_partner": "Delete partner: {name}? This cannot be undone. The partner's active leads and accrued commissions stay in the system, but the account loses access.",
+    "confirm_deactivate_partner": "Deactivate {name}? The account loses access until you restore it. Its leads and commissions stay in the system.",
     "reg_status_pending": "Awaiting decision",
     "reg_status_needs_info": "More information requested",
     "reg_status_accepted": "Accepted",
