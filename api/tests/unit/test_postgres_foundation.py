@@ -38,6 +38,7 @@ def test_concurrent_payouts_cannot_pay_twice(sample_lead, admin_user, partner_us
 
 
 def test_ai_busy_does_not_block_crm(admin_user, monkeypatch):
+    from fastapi.testclient import TestClient
     from server import create_app
     entered=threading.Event();release=threading.Event()
     def fake_chat(*args):
@@ -49,7 +50,7 @@ def test_ai_busy_does_not_block_crm(admin_user, monkeypatch):
         try:
             assert entered.wait(2)
             assert agent.handle_chat(None,admin_user,{'prompt':'test'})[0]==429
-            assert create_app().test_client().get('/health').status_code==200
+            assert TestClient(create_app()).get('/health').status_code==200
         finally:release.set()
         assert future.result()[0]==200
 
@@ -62,12 +63,13 @@ def test_configuration_is_fail_closed(monkeypatch):
 
 
 def test_schema_mismatch_is_not_ready(monkeypatch):
+    from fastapi.testclient import TestClient
     from psycopg import connect
     import os
     from server import create_app
     with connect(os.environ['MIGRATION_DATABASE_URL']) as conn:
         conn.execute("UPDATE alembic_version SET version_num='future'")
-    assert create_app().test_client().get('/health').status_code==503
+    assert TestClient(create_app()).get('/health').status_code==503
 
 
 def test_migration_is_idempotent_and_does_not_seed_customers():

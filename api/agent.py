@@ -8,14 +8,17 @@ authenticated confirmation endpoint performs the canonical domain operation.
 import json
 import logging
 import os
-import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
-from api import audit
+from contextlib import contextmanager
+
+from api import agent_providers, audit
+from api.agent_providers import ProviderBusyError, ProviderUnavailableError
 from api.agent_tools import TOOL_REGISTRY, execute_tool, tools_for_user
+from api.db import get_conn
 from api.i18n import current_language, language_meta, normalize as normalize_language, t, use_language
 
 
@@ -47,20 +50,17 @@ OLLAMA_TIMEOUT_SECONDS = int(os.environ.get("OLLAMA_TIMEOUT_SECONDS", "120"))
 # Ceiling for the whole chat turn, tool rounds included. Without it four rounds
 # could block for 4 x OLLAMA_TIMEOUT_SECONDS while gunicorn's own timeout is
 # 180s: the single worker gets killed and every concurrent request dies with it.
-# Keep this below gunicorn's timeout in gunicorn.conf.py.
+# Keep this below Uvicorn's graceful shutdown timeout in uvicorn_server.py.
 AGENT_REQUEST_BUDGET_SECONDS = int(
     os.environ.get("AGENT_REQUEST_BUDGET_SECONDS", "150")
 )
 _local_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 _SESSION_TTL_SECONDS = 30 * 60
-_MAX_SESSIONS = 50
 _MAX_HISTORY_MESSAGES = 40
 _MAX_TOOL_ROUNDS = 4
 _MAX_PROMPT_LENGTH = 4000
-
-_sessions = {}
-_sessions_lock = threading.RLock()
+_GENERATION_LOCK_KEY = "partnertype_agent_generation"
 
 
 class OllamaUnavailableError(RuntimeError):
@@ -154,47 +154,85 @@ def _session_key(user):
     return user["id"], user["role"]
 
 
-def _cleanup_sessions_locked(now):
-    expired = [
-        key for key, session in _sessions.items()
-        if now - session["last_active"] > _SESSION_TTL_SECONDS
-    ]
-    for key in expired:
-        del _sessions[key]
-    if len(_sessions) > _MAX_SESSIONS:
-        oldest = sorted(_sessions, key=lambda key: _sessions[key]["last_active"])
-        for key in oldest[:len(_sessions) - _MAX_SESSIONS]:
-            del _sessions[key]
+def _trim_messages(messages):
+    if len(messages) > _MAX_HISTORY_MESSAGES:
+        return [messages[0], *messages[-(_MAX_HISTORY_MESSAGES - 1):]]
+    return list(messages)
+
+
+def _load_conversation(user):
+    """Read this user's active conversation from PostgreSQL, pruning it if expired."""
+    user_id, role = _session_key(user)
+    with get_conn() as conn:
+        row = conn.execute(
+            """SELECT lang, messages_json, last_active,
+                      (last_active < now() - make_interval(secs => ?)) AS expired
+                 FROM agent_conversations
+                WHERE user_id = ? AND role = ?""",
+            (_SESSION_TTL_SECONDS, user_id, role),
+        ).fetchone()
+        if row is None:
+            return None
+        if row["expired"]:
+            conn.execute(
+                "DELETE FROM agent_conversations WHERE user_id = ? AND role = ?",
+                (user_id, role),
+            )
+            return None
+        try:
+            messages = json.loads(row["messages_json"])
+        except (TypeError, ValueError):
+            messages = []
+        if not isinstance(messages, list):
+            messages = []
+        return {
+            "lang": row["lang"],
+            "messages": messages,
+            "last_active": row["last_active"],
+        }
+
+
+def _save_conversation(user, lang, messages):
+    """Upsert this user's bounded conversation history into PostgreSQL."""
+    user_id, role = _session_key(user)
+    bounded = _trim_messages(messages)
+    payload = json.dumps(bounded, ensure_ascii=False)
+    with get_conn() as conn:
+        conn.execute(
+            """INSERT INTO agent_conversations (user_id, role, lang, messages_json, last_active)
+               VALUES (?, ?, ?, ?, now())
+               ON CONFLICT (user_id, role) DO UPDATE
+                  SET lang = EXCLUDED.lang,
+                      messages_json = EXCLUDED.messages_json,
+                      last_active = now()""",
+            (user_id, role, lang, payload),
+        )
+
+
+def _delete_conversation(user):
+    """Delete this user's conversation row from PostgreSQL."""
+    user_id, role = _session_key(user)
+    with get_conn() as conn:
+        conn.execute(
+            "DELETE FROM agent_conversations WHERE user_id = ? AND role = ?",
+            (user_id, role),
+        )
 
 
 def _messages_for(user, prompt, lang="en"):
-    now = time.time()
-    key = _session_key(user)
-    with _sessions_lock:
-        _cleanup_sessions_locked(now)
-        session = _sessions.get(key)
-        if session is None:
-            session = {
-                "last_active": now,
-                "lang": lang,
-                "messages": [{"role": "system", "content": _system_instruction(user, lang)}],
-            }
-            _sessions[key] = session
-        elif session.get("lang") != lang:
-            # He switched the app's language mid-conversation. Rewriting the
-            # system message keeps the rest of the thread: the history is what
-            # he already asked, and it does not become wrong in another
-            # language.
-            session["lang"] = lang
-            session["messages"][0] = {
-                "role": "system", "content": _system_instruction(user, lang)
-            }
-        session["last_active"] = now
-        messages = session["messages"]
-        if len(messages) > _MAX_HISTORY_MESSAGES:
-            messages[:] = [messages[0], *messages[-(_MAX_HISTORY_MESSAGES - 1):]]
-        messages.append({"role": "user", "content": prompt})
-        return messages
+    session = _load_conversation(user)
+    if session is None or not session["messages"]:
+        messages = [{"role": "system", "content": _system_instruction(user, lang)}]
+    else:
+        messages = list(session["messages"])
+        if session.get("lang") != lang:
+            # The caller switched the app's language mid-conversation. Rewriting
+            # the system message keeps the rest of the thread intact.
+            messages[0] = {"role": "system", "content": _system_instruction(user, lang)}
+    messages = _trim_messages(messages)
+    messages.append({"role": "user", "content": prompt})
+    _save_conversation(user, lang, messages)
+    return messages
 
 
 def _request_json(path, payload=None, timeout=None):
@@ -248,11 +286,24 @@ def ai_enabled():
 
 
 def ollama_status():
-    """Return local engine/model readiness without any cloud fallback."""
+    """Return engine/model readiness for the active AI provider."""
+    try:
+        provider = agent_providers.active_provider_name()
+    except ValueError:
+        return {
+            "available": False,
+            "engine": "invalid",
+            "model": "",
+            "message": t("The AI provider is not configured correctly."),
+        }
     if not ai_enabled():
-        return {"available": False, "disabled": True, "engine": "ollama",
-                "model": OLLAMA_MODEL, "message": t("The assistant is not enabled on this "
-                                                    "account.")}
+        return {"available": False, "disabled": True, "engine": provider,
+                "model": OLLAMA_MODEL if provider == "ollama" else "",
+                "message": t("The assistant is not enabled on this account.")}
+    if provider == "vllm":
+        return agent_providers.vllm_status()
+    if provider == "claude":
+        return agent_providers.claude_status()
     try:
         tags = _request_json("/api/tags", timeout=2)
     except OllamaUnavailableError:
@@ -288,6 +339,7 @@ def _parse_tool_arguments(value):
 
 
 def _ollama_chat(user, prompt, lang="en"):
+    provider = agent_providers.active_provider_name()
     messages = _messages_for(user, prompt, lang)
     declarations = tools_for_user(user)
     pending_action = None
@@ -297,50 +349,77 @@ def _ollama_chat(user, prompt, lang="en"):
         remaining = deadline - time.monotonic()
         if remaining <= 1:
             raise AgentBudgetExceededError()
-        result = _request_json("/api/chat", {
-            "model": OLLAMA_MODEL,
-            "messages": messages,
-            "tools": declarations,
-            "stream": False,
-            "think": False,
-            "options": {"temperature": 0.2, "num_ctx": 8192},
-        }, timeout=min(remaining, OLLAMA_TIMEOUT_SECONDS))
+        call_timeout = min(remaining, OLLAMA_TIMEOUT_SECONDS)
+
+        if provider == "ollama":
+            result = _request_json("/api/chat", {
+                "model": OLLAMA_MODEL,
+                "messages": messages,
+                "tools": declarations,
+                "stream": False,
+                "think": False,
+                "options": {"temperature": 0.2, "num_ctx": 8192},
+            }, timeout=call_timeout)
+            message = result.get("message")
+            if not isinstance(message, dict):
+                raise OllamaUnavailableError("Ollama returned no model response.")
+            content = str(message.get("content") or "")
+            raw_calls = message.get("tool_calls")
+            tool_calls = raw_calls if isinstance(raw_calls, list) else []
+            prompt_tokens = result.get("prompt_eval_count")
+            eval_tokens = result.get("eval_count")
+            duration_s = (result.get("total_duration") or 0) / 1e9
+        else:
+            try:
+                turn = (
+                    agent_providers.vllm_chat_round(messages, declarations, call_timeout)
+                    if provider == "vllm"
+                    else agent_providers.claude_chat_round(messages, declarations, call_timeout)
+                )
+            except ProviderBusyError as exc:
+                raise OllamaBusyError("The assistant is busy.") from exc
+            except ProviderUnavailableError as exc:
+                raise OllamaUnavailableError(str(exc)) from exc
+            content = turn.content
+            tool_calls = turn.tool_calls
+            prompt_tokens = turn.prompt_tokens
+            eval_tokens = turn.eval_tokens
+            duration_s = turn.duration_seconds
+
         # Counters only -- never the prompt, the answer or any CRM value. This
         # is how a slow turn gets diagnosed without reading anyone's data.
         logger.info(
-            "agent_generation round=%s prompt_tokens=%s eval_tokens=%s "
+            "agent_generation provider=%s round=%s prompt_tokens=%s eval_tokens=%s "
             "seconds=%.1f user_id=%s",
-            round_number, result.get("prompt_eval_count"),
-            result.get("eval_count"),
-            (result.get("total_duration") or 0) / 1e9, user["id"],
+            provider, round_number, prompt_tokens, eval_tokens, duration_s, user["id"],
         )
-        message = result.get("message")
-        if not isinstance(message, dict):
-            raise OllamaUnavailableError("Ollama returned no model response.")
 
         assistant_message = {
             "role": "assistant",
-            "content": str(message.get("content") or ""),
+            "content": content,
         }
-        tool_calls = message.get("tool_calls")
-        if not isinstance(tool_calls, list):
-            tool_calls = []
         if tool_calls:
             assistant_message["tool_calls"] = tool_calls
         messages.append(assistant_message)
 
         if not tool_calls:
+            _save_conversation(user, lang, messages)
             response = assistant_message["content"].strip()
             return {
                 "response": response or t("Could not prepare an answer."),
                 "action": pending_action,
             }
 
-        for tool_call in tool_calls:
+        for tc_idx, tool_call in enumerate(tool_calls):
             function = tool_call.get("function", {}) if isinstance(tool_call, dict) else {}
             name = function.get("name")
             if not isinstance(name, str):
                 name = ""
+            call_id = (
+                str(tool_call.get("id"))
+                if isinstance(tool_call, dict) and tool_call.get("id")
+                else f"call_{round_number}_{tc_idx}"
+            )
             arguments = _parse_tool_arguments(function.get("arguments", {}))
             spec = TOOL_REGISTRY.get(name)
 
@@ -370,6 +449,7 @@ def _ollama_chat(user, prompt, lang="en"):
 
             messages.append({
                 "role": "tool",
+                "tool_call_id": call_id,
                 "tool_name": str(name or "unknown"),
                 "content": json.dumps(
                     tool_output["result"], ensure_ascii=False, separators=(",", ":")
@@ -379,12 +459,14 @@ def _ollama_chat(user, prompt, lang="en"):
         if pending_action is not None:
             # Do not send the confirmation token or card back into the model.
             # The browser receives it out-of-band and only a human click can use it.
+            _save_conversation(user, lang, messages)
             return {
                 "response": t("I have prepared a proposal. Check the card and confirm it "
                               "deliberately.", lang=lang),
                 "action": pending_action,
             }
 
+    _save_conversation(user, lang, messages)
     return {
         "response": t("I could not finish the analysis. Try a shorter instruction.", lang=lang),
         "action": None,
@@ -411,10 +493,8 @@ def handle_history(handler, user):
     """
     if user["role"] not in ("admin", "partner"):
         return 403, {"error": t("No access to the assistant.")}
-    with _sessions_lock:
-        _cleanup_sessions_locked(time.time())
-        session = _sessions.get(_session_key(user))
-        messages = list(session["messages"]) if session else []
+    session = _load_conversation(user)
+    messages = list(session["messages"]) if session else []
     return 200, {"messages": [
         {"role": message["role"], "content": message.get("content") or ""}
         for message in messages
@@ -423,12 +503,33 @@ def handle_history(handler, user):
 
 
 def handle_reset(handler, user, body):
-    with _sessions_lock:
-        _sessions.pop(_session_key(user), None)
+    if user.get("role") in ("admin", "partner"):
+        _delete_conversation(user)
     return 200, {"response": t("The conversation was cleared.")}
 
 
-_generation_lock = threading.BoundedSemaphore(1)
+@contextmanager
+def _generation_turn_lock():
+    """Coordinate single-turn local model access across worker processes."""
+    conn = get_conn()
+    acquired = False
+    try:
+        row = conn.execute(
+            "SELECT pg_try_advisory_lock(hashtextextended(?, 0)) AS locked",
+            (_GENERATION_LOCK_KEY,),
+        ).fetchone()
+        acquired = bool(row and row["locked"])
+        yield acquired
+    finally:
+        if acquired:
+            try:
+                conn.execute(
+                    "SELECT pg_advisory_unlock(hashtextextended(?, 0))",
+                    (_GENERATION_LOCK_KEY,),
+                )
+            except Exception:
+                pass
+        conn.close()
 
 
 def handle_chat(handler, user, body):
@@ -436,12 +537,16 @@ def handle_chat(handler, user, body):
         return 403, {"error": t("No access to the assistant.")}
     if not ai_enabled():
         return 404, {"error": t("The assistant is not enabled on this account."), "code": "assistant_disabled"}
-    if not _generation_lock.acquire(blocking=False):
-        return 429, {"error": t("The assistant is busy. Try again in a moment."), "code": "local_model_busy"}
     try:
-        return _handle_chat(handler, user, body)
-    finally:
-        _generation_lock.release()
+        provider = agent_providers.active_provider_name()
+    except ValueError:
+        return 503, {"error": t("The AI provider is not configured correctly."), "code": "local_model_unavailable"}
+    if provider == "ollama":
+        with _generation_turn_lock() as acquired:
+            if not acquired:
+                return 429, {"error": t("The assistant is busy. Try again in a moment."), "code": "local_model_busy"}
+            return _handle_chat(handler, user, body)
+    return _handle_chat(handler, user, body)
 
 
 def _handle_chat(handler, user, body):
@@ -462,11 +567,13 @@ def _handle_chat(handler, user, body):
     lang = normalize_language(body.get("lang") or current_language())
 
     status = ollama_status()
+    active_model = status.get("model") or OLLAMA_MODEL
+    active_engine = status.get("engine") or "ollama"
     if not status["available"]:
         return 503, {
             "error": status["message"],
             "code": "local_model_unavailable",
-            "model": OLLAMA_MODEL,
+            "model": active_model,
         }
 
     try:
@@ -480,43 +587,43 @@ def _handle_chat(handler, user, body):
                 t("The assistant ran out of time. Try a shorter or simpler instruction.")
             ),
             "code": "local_model_timeout",
-            "model": OLLAMA_MODEL,
+            "model": active_model,
         }
     except OllamaBusyError:
         # The conversation is kept, minus the question that got no answer, so
         # asking again does not leave it in the history twice.
-        with _sessions_lock:
-            session = _sessions.get(_session_key(user))
-            if session and session["messages"] and session["messages"][-1].get("role") == "user":
-                session["messages"].pop()
+        session = _load_conversation(user)
+        if session and session["messages"] and session["messages"][-1].get("role") == "user":
+            trimmed = list(session["messages"])
+            trimmed.pop()
+            _save_conversation(user, session["lang"], trimmed)
         return 429, {"error": t("The assistant is busy. Try again in a moment."), "code": "local_model_busy"}
     except OllamaUnavailableError as exc:
-        with _sessions_lock:
-            _sessions.pop(_session_key(user), None)
+        _delete_conversation(user)
         logger.error(
-            "agent_local_error exception=%s user_id=%s",
-            type(exc).__name__, user["id"],
+            "agent_local_error provider=%s exception=%s user_id=%s",
+            active_engine, type(exc).__name__, user["id"],
         )
         return 503, {
             "error": t("The local model is not responding right now."),
             "code": "local_model_unavailable",
-            "model": OLLAMA_MODEL,
+            "model": active_model,
         }
     except Exception as exc:
-        with _sessions_lock:
-            _sessions.pop(_session_key(user), None)
+        _delete_conversation(user)
         logger.error(
             "agent_unexpected_error exception=%s user_id=%s",
             type(exc).__name__, user["id"],
         )
         return 500, {"error": t("The assistant could not prepare an answer.")}
 
-    audit.log(user, "agent.chat", "agent", "", "local model; no conversation content",
+    provider_label = "ollama-local" if active_engine == "ollama" else active_engine
+    audit.log(user, "agent.chat", "agent", "", f"{provider_label}; no conversation content",
               detail_key="audit_detail_agent_chat")
     response = {
         "response": result["response"],
-        "provider": "ollama-local",
-        "model": OLLAMA_MODEL,
+        "provider": provider_label,
+        "model": active_model,
     }
     if result.get("action") is not None:
         response["action"] = result["action"]

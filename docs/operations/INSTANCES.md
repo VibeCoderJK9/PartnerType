@@ -183,9 +183,10 @@ then refresh the edge server (`tools.edge … reload`) if you use it. Until then
 
 ## Database roles and migrations
 
-`api/postgres.py` uses Psycopg 3 and at most 32 connections. One Gunicorn process runs eight threads
-and one AI generation at a time. Threads waiting for the pool have a timeout; connections never grow
-without bound.
+`api/postgres.py` uses Psycopg 3 and at most 32 connections per worker. Uvicorn runs multiple ASGI
+worker processes (`PARTNERTYPE_WORKERS`, default 2), and a PostgreSQL advisory lock limits AI
+generation to one turn at a time across workers. Threads waiting for the pool have a timeout;
+connections never grow without bound.
 
 The application has DML, schema version reads and sequence usage; it has no DDL. Only the `migrate`
 service receives the database owner's credentials. An advisory lock covers reading the version, the
@@ -209,8 +210,10 @@ status is checked by the authenticated `/api/agent/status`; `/health` stays inde
 returns 429 with `local_model_busy`. App logs record the error type and request ID, without URLs,
 tokens or content. Caddy removes the request object and response headers from its logs, and
 PostgreSQL does not log parameter values of failed queries.
-[Caddy log filter](https://caddyserver.com/docs/caddyfile/directives/log#filter). A restart clears
-the in-memory conversation history, not CRM data. Actions still need a separate click and fresh
+[Caddy log filter](https://caddyserver.com/docs/caddyfile/directives/log#filter). Assistant
+conversations are stored per user and role in PostgreSQL (`agent_conversations`, under forced
+row-level security, 30-minute idle TTL), so transcripts survive worker switches and restarts while
+expired conversations are swept by maintenance. Actions still need a separate click and fresh
 authorisation.
 
 ### Assistant modes
@@ -333,12 +336,12 @@ python3 -m tools.instance --env staging --id load load-test \
 ```
 
 The report has p50/p95/p99, errors, a run with the real AI and a run without it, and `docker stats`
-samples for the containers. It measures Gunicorn/API/DB HTTP without the TLS proxy overhead. An AI
+samples for the containers. It measures Uvicorn/API/DB HTTP without the TLS proxy overhead. An AI
 status other than 200 means the "during AI" criterion failed. The tool leaves synthetic data behind;
 remove it only with `destroy-data`.
 
 ## Technical sources
 
-[Flask + Gunicorn](https://flask.palletsprojects.com/en/stable/deploying/gunicorn/),
+[FastAPI](https://fastapi.tiangolo.com/) and [Uvicorn](https://www.uvicorn.org/),
 [Compose services](https://docs.docker.com/reference/compose-file/services/),
 [Psycopg pools](https://www.psycopg.org/psycopg3/docs/advanced/pool.html).

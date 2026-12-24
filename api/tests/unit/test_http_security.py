@@ -95,8 +95,10 @@ def test_unsafe_method_accepts_allowed_origin_or_referer_only():
 
 
 def test_options_uses_exact_origin_policy(monkeypatch):
+    from fastapi.testclient import TestClient
+
     monkeypatch.setenv('PARTNERTYPE_ALLOWED_ORIGINS', ','.join(ALLOWED))
-    response = create_app().test_client().options('/api/auth/login', headers={'Origin': 'https://partners.example.com'})
+    response = TestClient(create_app()).options('/api/auth/login', headers={'Origin': 'https://partners.example.com'})
     assert response.status_code == 204
     assert response.headers['Access-Control-Allow-Origin'] == 'https://partners.example.com'
     assert response.headers['Access-Control-Allow-Credentials'] == 'true'

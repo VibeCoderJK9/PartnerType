@@ -298,10 +298,12 @@ def accept_invitation(raw_token, password):
             notif.create_notification(
                 created_by,
                 "success",
-                t("The invited partner activated the account"),
+                t("The invited partner activated the account") if role == "partner"
+                else t("The invited team member activated the account"),
                 t("{name} ({email}) set a password and can sign in now.", name=name, email=email),
-                "users.html",
-                title_key="ntf_invite_redeemed_title",
+                "partners.html" if role == "partner" else "users.html",
+                title_key="ntf_invite_redeemed_title" if role == "partner"
+                else "ntf_invite_redeemed_team_title",
                 body_key="ntf_invite_redeemed_body",
                 params={"name": name, "email": email},
             )

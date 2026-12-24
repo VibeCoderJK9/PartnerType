@@ -27,16 +27,18 @@ import logging
 import os
 import re
 import unicodedata
+import uuid
 import zipfile
 from datetime import datetime, timezone
 from urllib.parse import quote
 
 from psycopg import errors as database_errors
 
-from api import audit
+from api import audit, storage
 from api.authz import is_staff
 from api.db import get_conn
 from api.i18n import N_, t
+from api.storage import StorageError
 
 logger = logging.getLogger(__name__)
 
@@ -305,6 +307,10 @@ def upload(body, user):
         raise QuotaError(t("The space for documents is set incorrectly on the server. "
                            "Contact the operator."))
 
+    store = storage.storage_from_env()
+    digest = hashlib.sha256(data).hexdigest()
+    uploaded_key = None
+
     conn = get_conn()
     try:
         conn.begin()
@@ -321,14 +327,35 @@ def upload(body, user):
                 "There is no room for this file: {used} of {quota} used. "
                 "Delete old documents or move to a larger plan.",
                 used=_megabytes_text(used), quota=_megabytes_text(limit)))
-        cursor = conn.execute(
-            """INSERT INTO knowledge_documents
-                 (title, description, filename, kind, size_bytes, sha256, content, uploaded_by)
-               VALUES (?,?,?,?,?,?,?,?)""",
-            (title, description, filename, kind, len(data), hashlib.sha256(data).hexdigest(),
-             data, user["id"]))
+        if store is not None:
+            object_key = store.full_key(f"knowledge/{uuid.uuid4().hex}-{digest[:16]}.{kind}")
+            store.put_object(object_key, data, content_type=CONTENT_TYPES[kind])
+            uploaded_key = object_key
+            cursor = conn.execute(
+                """INSERT INTO knowledge_documents
+                     (title, description, filename, kind, size_bytes, sha256,
+                      storage_backend, object_key, content, uploaded_by)
+                   VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                (title, description, filename, kind, len(data), digest,
+                 "s3", object_key, None, user["id"]))
+        else:
+            cursor = conn.execute(
+                """INSERT INTO knowledge_documents
+                     (title, description, filename, kind, size_bytes, sha256,
+                      storage_backend, object_key, content, uploaded_by)
+                   VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                (title, description, filename, kind, len(data), digest,
+                 "db", None, data, user["id"]))
         document_id = cursor.lastrowid
         conn.commit()
+        uploaded_key = None
+    except Exception:
+        if uploaded_key is not None and store is not None:
+            try:
+                store.delete_object(uploaded_key)
+            except Exception:
+                logger.warning("knowledge_s3_cleanup_failed key=%s", uploaded_key)
+        raise
     finally:
         conn.close()
     audit.log(user, "knowledge.upload", "knowledge_document", str(document_id),
@@ -374,14 +401,25 @@ def delete(document_id, user):
         raise PermissionError(t("Only the producer removes documents."))
     conn = get_conn()
     try:
-        row = conn.execute("DELETE FROM knowledge_documents WHERE id = ? RETURNING title, filename",
-                           (document_id,)).fetchone()
+        row = conn.execute(
+            """DELETE FROM knowledge_documents
+                WHERE id = ?
+            RETURNING title, filename, storage_backend, object_key""",
+            (document_id,)).fetchone()
         if row is None:
             raise LookupError(t("No such document."))
         conn.commit()
         result = {"deleted": document_id, "usage": usage(conn)}
     finally:
         conn.close()
+    if row["storage_backend"] == "s3" and row["object_key"]:
+        try:
+            store = storage.storage_from_env()
+            if store is not None:
+                store.delete_object(row["object_key"])
+        except Exception as exc:
+            logger.warning("knowledge_s3_delete_failed key=%s error=%s",
+                           row["object_key"], type(exc).__name__)
     audit.log(user, "knowledge.delete", "knowledge_document", str(document_id),
               f"{row['title']} ({row['filename']})")
     return result
@@ -400,14 +438,23 @@ def open_file(document_id, user):
     conn = get_conn()
     try:
         row = conn.execute(
-            "SELECT filename, kind, octet_length(content) AS size FROM knowledge_documents WHERE id = ?",
+            """SELECT filename, kind, size_bytes, storage_backend, object_key,
+                      octet_length(content) AS db_size
+                 FROM knowledge_documents
+                WHERE id = ?""",
             (document_id,)).fetchone()
     finally:
         conn.close()
     if row is None:
         raise LookupError(t("No such document."))
+    if row["storage_backend"] == "s3":
+        store = storage.storage_from_env()
+        if store is None or not row["object_key"]:
+            raise StorageError("Object storage is not configured for this document.")
+        pieces = store.get_object_stream(row["object_key"], DOWNLOAD_CHUNK_BYTES)
+        return row["filename"], row["kind"], int(row["size_bytes"]), pieces
     scope = contextvars.copy_context()
-    return row["filename"], row["kind"], row["size"], _pieces(scope, document_id, row["size"])
+    return row["filename"], row["kind"], row["db_size"], _pieces(scope, document_id, row["db_size"])
 
 
 def _read_piece(document_id, offset):
@@ -458,10 +505,14 @@ def _errors(call):
         return 403, {"error": str(error)}
     except LookupError as error:
         return 404, {"error": str(error)}
+    except StorageError:
+        return 503, {"error": t("Document storage is temporarily unavailable."), "code": "storage_unavailable"}
     except QuotaError as error:
         return 413, {"error": str(error), "code": "knowledge_quota"}
     except BusyError as error:
         return 503, {"error": str(error), "code": "knowledge_busy"}
+    except StorageError:
+        return 503, {"error": t("Document storage is temporarily unavailable."), "code": "storage_unavailable"}
     except ValueError as error:
         return 400, {"error": str(error)}
 
@@ -495,6 +546,8 @@ def handle_download(handler, user, raw_id):
         return 403, {"error": str(error)}
     except LookupError as error:
         return 404, {"error": str(error)}
+    except StorageError:
+        return 503, {"error": t("Document storage is temporarily unavailable."), "code": "storage_unavailable"}
     handler.send_response(200)
     handler.send_header("Content-Type", CONTENT_TYPES[kind])
     handler.send_header("Content-Length", str(size))

@@ -7,11 +7,39 @@ All notable changes to this project are documented here. The format follows
 
 Partner named links, discount codes, outgoing webhooks and affiliate orders to review. Database
 migrations `0023_affiliate_coupons`, `0024_webhooks`, `0025_affiliate_campaigns`,
-`0026_affiliate_fraud_flags` and `0027_webhook_order_events` are applied automatically on start;
-webhooks start once an administrator adds and switches on an address.
+`0026_affiliate_fraud_flags`, `0027_webhook_order_events` and `0028_agent_conversations` are
+applied automatically on start; webhooks start once an administrator adds and switches on an
+address.
 
 ### Added
 
+- Hosting-agnostic cloud readiness (`docs/operations/CLOUD-OPERATIONS.md`):
+  - S3-compatible object storage for knowledge-base files (`api/storage.py` pure-stdlib AWS SigV4,
+    migration `0029_knowledge_object_storage`, `tools/migrate_knowledge_to_s3.py`, and optional
+    pinned MinIO overlay `compose.cloud.yaml`), preserving legacy `BYTEA` read compatibility and
+    PostgreSQL forced RLS metadata policies.
+  - Configurable AI model providers (`api/agent_providers.py`) selectable via
+    `PARTNERTYPE_AI_PROVIDER` between local loopback `ollama` (default), shared OpenAI-compatible
+    `vllm`, and Anthropic `claude` Messages API, preserving role-scoped tools and human-confirmed
+    actions across every backend.
+  - Cloud liveness/readiness endpoints (`GET /healthz`, `GET /readyz` checking PostgreSQL schema
+    and optional S3 reachability), unified PostgreSQL + S3 backup/verify/restore tooling
+    (`tools/cloud_backup.py`, `scripts/backup.sh`, `scripts/restore.sh`), and safe update script
+    (`scripts/safe-update.sh`).
+- Full React 19 + TypeScript + Vite single-page application (`frontend/`, `vite.config.ts`,
+  `tsconfig.json`), migrating all 22 screens (4 auth/OAuth, 7 partner portal, and 11 admin panel
+  screens) onto a shared component library (`AppShell`, `DataTable`, `Modal`, `ToastProvider`,
+  form controls, and `AssistantDock`), compiled in a pinned Node 22 multi-stage `Dockerfile` step
+  and served under strict CSP from `/` with backwards-compatible legacy `.html` URL aliases.
+  Removed legacy `pages/` HTML documents and vanilla `js/` app modules while keeping the external
+  merchant storefront snippet `js/pt-ref.js`. `scripts/security-sink-audit.mjs --mode final` now
+  passes with zero allowlisted or unreviewed XSS findings across the entire frontend.
+- Dockerized Playwright end-to-end test suite (`./scripts/test-e2e.sh`, `compose.e2e.yaml`, `e2e/`):
+  verifies the core referral funnel (partner sign-in, lead submission, acceptance, win transition,
+  commission calculation, win confirmation, payout settlement, and partner earnings), affiliate
+  order review (self-referral flagging, confirmed approval, and rejection), and outgoing webhook
+  endpoint settings (creation, one-time secret reveal, toggle, persistence across reload, and
+  deletion) in both Polish and English against an isolated throwaway PostgreSQL container.
 - Outgoing webhooks follow every affiliate order to its end with three new events:
   `affiliate.conversion_rejected` for each order an administrator rejects,
   `affiliate.conversion_refunded` whenever the refunded total of an order grows (with the order
@@ -81,6 +109,12 @@ webhooks start once an administrator adds and switches on an address.
 
 ### Changed
 
+- Migrated the HTTP server from Flask and single-worker Gunicorn to FastAPI, Pydantic v2, and
+  multi-worker Uvicorn ASGI (`server.py`, `uvicorn_server.py`, `api/fastapi_routes.py`,
+  `api/schemas.py`), preserving every route, authentication, CSRF, MFA, rate-limit, streaming, and
+  security-header contract. Assistant conversations now persist per user and role in PostgreSQL
+  (`agent_conversations`, migration `0028_agent_conversations`, under forced row-level security)
+  with a PostgreSQL advisory lock serialising model turns across workers.
 - The MCP tool `list_affiliate_orders` returns `is_renewal`, `attribution`, `link_id` and
   `link_name` for every order, with the same keys for administrator, manager and partner tokens.
 - An order an administrator assigns by hand is checked for review reasons at that moment with the
@@ -96,6 +130,31 @@ webhooks start once an administrator adds and switches on an address.
 
 ### Fixed
 
+- The Settings screen edits lead stages, lead and registration fields, partner tiers and bonus
+  definitions again, and shows company details, partner links, the company logo and plugin options.
+  The second-factor requirement, the review deadline and the duplicate queue are saved under the
+  names the API reads.
+- The leads screens work in full again. Producers page, sort and filter the list on the server, open
+  it from dashboard and notification links, decide from the row or for many leads at once, ask for
+  named missing details, correct the commission rate or amount, review a settlement and reopen a
+  closed lead, and assign a lead with every field the API needs.
+- Partners get back the sales board with drag and drop, the registration table with answers to the
+  producer, and lead details with editing, commission state and queue position.
+- The new-lead form warns about duplicates, previews the commission with the queue share, and sends
+  number and yes/no answers to the producer's own questions as such.
+- Comments support internal notes and deleting, in both panels.
+- The Partners screen shows every account with its state, including invitations and registrations
+  waiting for approval, and accepts, rejects, restores or deactivates it. Partner details are back,
+  with sales figures, leads per stage, rate, tier, contact and editing, and an invitation shows its
+  link together with whether the e-mail went out.
+- Commissions has the Partner rates tab again: tiers, percentage bonuses with a value of their own,
+  cash awards, changes for many partners at once and the list of accrued commissions. An
+  administrator can take back a cash award that has not been paid out.
+- The profile shows the QR code for two-factor sign-in, the number of backup codes left, the partner
+  tiers and the note for staff. Changing the password asks for it twice and then for a new sign-in.
+- The second-factor hint in Settings says that the requirement covers administrators too.
+- Pages become visible once the React application has mounted, and shared cards, buttons and logos
+  follow the product stylesheet.
 - The bell notice a partner gets when an affiliate order is approved shows the commission with the
   order's currency code, for example `14 PLN`, in the reader's own number format.
 - A partner's data export keeps review reasons with staff in audit entries as well, also when an
@@ -104,6 +163,25 @@ webhooks start once an administrator adds and switches on an address.
   the partner's address keeps another partner's order, id and commission out of the export. In
   notification texts and in the details of affiliate audit entries, every e-mail address other than
   the partner's own reads `[e-mail]`.
+- The page frame of the React panels has its phone menu, remembered menu width, grouped entries and
+  saved theme from the first paint again. Notifications open translated and lead to the right screen,
+  the assistant shows its proposals as confirmation cards, and registration, invitation, password
+  reset and team screens check, explain and report every step. The new-partner notification leads to
+  Partners. Dates and ages read the server's times as UTC on every screen.
+- The audit log lists who changed what and when again, with filters and pages, and personal data of
+  one e-mail address can be exported, or erased after a preview and a confirmation.
+- The affiliate screens show orders to review with their reasons, discount codes, partner links with
+  their results, the shop connection and every programme setting; partners see their link limit,
+  codes and commission per link. Webhook history shows event, result, reason and attempts.
+- Integrations have their switches, connection address, connected applications, API keys, data scope,
+  limits, call log and usage back, and the consent page shows its safety warnings.
+- The knowledge base shows space used and new documents, and downloads work for producers too.
+- The dashboards and analytics show the same figures, charts, ranking and quick decisions as before
+  the React rebuild, and links from them open the matching list. Partners see where the money for
+  each lead stands.
+- The assistant's texts fit every AI provider, a team member's accepted invitation is no longer
+  announced as a partner's, the sign-in page has its logo in the dark theme, and the profile form
+  keeps what is being typed when the account is read again.
 
 ## [0.2.0] - 2026-12-01
 

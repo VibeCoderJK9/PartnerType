@@ -7,7 +7,7 @@ from api.postgres import Connection, system_context
 from api.i18n import t
 
 REJECTED_RETENTION_DAYS = 7
-SCHEMA_VERSION = '0027_webhook_order_events'
+SCHEMA_VERSION = '0029_knowledge_object_storage'
 
 
 def get_conn():
@@ -278,6 +278,9 @@ def run_maintenance():
         removed['expired_sessions'] = conn.execute(
             'DELETE FROM sessions WHERE expires_at < ? OR absolute_expires_at < ?',
             (now, now)).rowcount
+        removed['expired_agent_conversations'] = conn.execute(
+            "DELETE FROM agent_conversations WHERE last_active < now() - INTERVAL '30 minutes'"
+        ).rowcount
         removed['spent_password_resets'] = conn.execute(
             'DELETE FROM password_resets WHERE used_at IS NOT NULL OR expires_at < ?',
             (now,)).rowcount

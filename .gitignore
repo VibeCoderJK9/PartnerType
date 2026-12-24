@@ -4,6 +4,7 @@ __pycache__/
 .coverage
 htmlcov/
 node_modules/
+dist/
 coverage/
 .DS_Store
 
@@ -30,3 +31,7 @@ instances/
 
 # Local operator binaries (age)
 tools/bin/
+
+# Playwright artifacts
+playwright-report/
+test-results/

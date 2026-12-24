@@ -710,7 +710,7 @@ def register_partner(data: dict):
             t("A new partner is waiting for approval"),
             t("{name} ({company}) registered and is waiting for the account to be activated.",
               name=data['name'], company=data['company']),
-            "users.html?status=pending",
+            "partners.html?status=pending",
             title_key="ntf_partner_pending_title",
             body_key="ntf_partner_pending_body",
             params={"name": data["name"], "company": data["company"]},

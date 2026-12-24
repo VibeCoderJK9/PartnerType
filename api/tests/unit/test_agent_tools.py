@@ -132,7 +132,7 @@ class TestRoleBoundaries:
             return {"message": {"role": "assistant", "content": "Masz 0 leadów."}}
 
         monkeypatch.setattr(agent, "_request_json", fake_request)
-        agent._sessions.clear()
+        agent._delete_conversation(partner_user)
 
         result = agent._ollama_chat(partner_user, "Pokaż moje statystyki")
 

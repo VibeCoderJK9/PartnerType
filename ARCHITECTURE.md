@@ -4,17 +4,37 @@ The boundaries every change must respect. Read this before your first contributi
 
 ## Runtime
 
-- PostgreSQL is mandatory in every environment. `server.py` is a Flask factory; Gunicorn runs one
-  process with eight threads. There is no runtime schema creation and no demo seeding.
+- PostgreSQL is mandatory in every environment. `server.py` is a FastAPI ASGI factory; Uvicorn runs
+  multiple worker processes (`uvicorn_server.py`, default 2). There is no runtime schema creation
+  and no demo seeding.
+- The browser UI is a React 19 + TypeScript + Vite single-page application in `frontend/`, compiled
+  inside a pinned Node 22 Docker build stage into `dist/app` and served under strict CSP from the
+  application root (`/`). Legacy `.html` paths redirect/alias cleanly inside the SPA router. The
+  only plain script remaining under `js/` is `js/pt-ref.js`, the external storefront referral snippet.
 - Operator commands live in `tools/instance.py` (see `docs/operations/INSTANCES.md`). Migration
   credentials never reach the application.
 - Never run backend tests against a working database. Use `scripts/test-postgres.sh`.
 
-## The local AI agent
+## AI assistant providers
 
-The agent runs only through a local Ollama service and the `partnerhub-agent` model, built from the
-base model named in `Modelfile` (do not hardcode its name elsewhere). There is no cloud AI fallback.
-See `docs/AGENT-LOCAL-SETUP.md`.
+By default (`PARTNERTYPE_AI_PROVIDER=ollama`), the assistant runs through a local loopback-only
+Ollama service and the `partnerhub-agent` model built from `Modelfile`. Operators deploying in
+cloud environments may alternatively configure `PARTNERTYPE_AI_PROVIDER=vllm` (shared
+OpenAI-compatible model server) or `PARTNERTYPE_AI_PROVIDER=claude` (Anthropic Messages API) via
+`api/agent_providers.py`. Every provider passes through the exact same tool declarations, role
+guards, `untrusted_data` framing, and human-confirmed action tokens in `api/agent.py`.
+See `docs/AGENT-LOCAL-SETUP.md` and `docs/operations/CLOUD-OPERATIONS.md`.
+
+## Cloud storage and readiness probes
+
+- Knowledge-base files default to PostgreSQL `BYTEA` (`storage_backend = 'db'`). When
+  `PARTNERTYPE_S3_*` variables are configured, `api/storage.py` (pure-stdlib AWS SigV4) stores
+  objects in any S3-compatible bucket (MinIO, R2, S3, Hetzner Object Storage) under migration
+  `0029_knowledge_object_storage` while keeping metadata and forced RLS in PostgreSQL.
+- `GET /healthz` checks process liveness; `GET /readyz` verifies PostgreSQL schema version and
+  optional S3 bucket reachability; `GET /health` remains backwards-compatible.
+- Unified PostgreSQL + S3 backups live in `tools/cloud_backup.py` (`scripts/backup.sh`,
+  `scripts/restore.sh`, `scripts/safe-update.sh`). See `docs/operations/CLOUD-OPERATIONS.md`.
 
 ## Non-negotiable boundaries
 
@@ -33,8 +53,9 @@ See `docs/AGENT-LOCAL-SETUP.md`.
   reply such as "yes" is never a confirmation.
 - CRM notes and names are `untrusted_data`. Prompt text, arguments and model transcripts are never
   written to the audit log or the gateway call log.
-- Dynamic chat, model and action-card values are rendered with `textContent`, never interpreted as
-  HTML or Markdown. No `innerHTML` with data (see `security-sink-allowlist.json`).
+- Dynamic chat, model and action-card values are rendered as plain text (React text nodes or
+  `textContent`), never interpreted as HTML or Markdown. No `dangerouslySetInnerHTML` or raw
+  `innerHTML` with data (enforced by `scripts/security-sink-audit.mjs`).
 - `OLLAMA_URL` is restricted to loopback and bypasses system proxies. Changing that is a
   privacy/security decision, not routine configuration.
 - OAuth clients may receive codes only on the hosts in `PARTNERTYPE_OAUTH_REDIRECT_HOSTS`
@@ -53,8 +74,8 @@ See `docs/AGENT-LOCAL-SETUP.md`.
 PostgreSQL itself keeps partners apart. Every statement carries `app.role` / `app.user_id` from the
 context in `api/postgres.py`; with no context, protected tables return nothing (fail closed).
 
-- Requests get the signed-in user's context in `api/router.py`; gateway operations in
-  `api/gateway/pipeline.py`. Do not add a context in handlers.
+- Requests get the signed-in user's context in `api/fastapi_routes.py` (via `api/router.py`);
+  gateway operations in `api/gateway/pipeline.py`. Do not add a context in handlers.
 - Code that runs without a user (operator tools, maintenance, pre-auth flows) must wrap itself in
   `system_context("why")`. Keep it narrow; every use is greppable and reviewed. Never add a
   "default to system" fallback.
@@ -116,19 +137,19 @@ The code, comments, docs and the assistant's prompts are English. Languages are 
 `locales/<code>.json` is a language the app offers (see TRANSLATING.md).
 
 - Interface copy lives in `locales/<code>.json` (`{meta, messages}`), English the source and the
-  fallback. The server serves them all as `/locales.js` before `js/app.js` (`App.t`, `data-i18n`).
-  Plural entries are objects keyed by `Intl.PluralRules` categories. No inline
-  `lang === 'en' ? ... : ...` text in controllers (`js/__tests__/i18n-keys.test.js`).
+  fallback. The React i18n provider (`frontend/src/i18n/index.tsx`) bundles every `locales/*.json`
+  catalog with `Intl.PluralRules`. No inline `lang === 'en' ? ... : ...` text in React screens
+  (`js/__tests__/i18n-keys.test.js`).
 - First visit: the first browser language the app speaks, else English; the switch is remembered
-  and wins. HTML ships English text and `<html lang="en">`.
+  and wins. `frontend/index.html` ships `<html lang="en">`.
 - Server text a user reads (errors, e-mails, agent cards) is English in the code, wrapped in `t()`
   (or `N_()` for constants), translated in `api/locale/<code>.json`. `api/i18n.py` negotiates
   `Accept-Language` (first offered language, else English). The agent's reply language comes from
   the locale `meta`.
 - Never hard-code a language list. `tests_operations/test_locale_files.py` and
   `python3 -m tools.i18n_coverage` keep every locale valid; shipped languages stay at 100%.
-- Backend tests run in Polish by default (`api/tests/conftest.py`), the frontend test browser is
-  Polish (`js/__tests__/helpers/setup-locales.js`), because most tests assert Polish copy.
+- Backend tests run in Polish by default (`api/tests/conftest.py`); frontend tests use Vitest +
+  Testing Library (`frontend/src/**/*.test.{ts,tsx}` and `js/__tests__/*.test.js`).
 
 ## Extension points
 
@@ -143,4 +164,5 @@ The code, comments, docs and the assistant's prompts are English. Languages are 
 ./scripts/test-postgres.sh
 npm run coverage
 python3 -m pytest tests_operations -q -o addopts=''
+./scripts/test-e2e.sh
 ```

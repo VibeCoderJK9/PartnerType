@@ -56,6 +56,7 @@ SHARED_TABLES = (
     "webhook_endpoints",
     "webhook_events",
     "webhook_deliveries",
+    "agent_conversations",
 )
 
 
@@ -1194,3 +1195,64 @@ def test_webhooks_wanted_answers_any_role_and_nobody_without_a_context(two_partn
 
     with user_context(partner_a), get_conn() as conn:
         assert _one(conn, "SELECT webhooks_wanted('lead.created')") is False
+
+
+def test_agent_conversations_are_strictly_private_to_each_user_and_role(
+        two_partners, admin_user, manager_user, observer_user):
+    partner_a, partner_b, *_ = two_partners
+    with system_context("seed agent conversations"), get_conn() as conn:
+        conn.execute(
+            """INSERT INTO agent_conversations (user_id, role, lang, messages_json)
+               VALUES (?, 'partner', 'pl', '[{"role":"user","content":"A secret"}]'),
+                      (?, 'partner', 'pl', '[{"role":"user","content":"B secret"}]'),
+                      (?, 'admin', 'en', '[{"role":"user","content":"Admin secret"}]')""",
+            (partner_a["id"], partner_b["id"], admin_user["id"]),
+        )
+
+    # Partner A sees only Partner A's row and cannot mutate or insert for Partner B or admin.
+    with user_context(partner_a), get_conn() as conn:
+        rows = conn.execute("SELECT user_id, role FROM agent_conversations").fetchall()
+        assert [(r["user_id"], r["role"]) for r in rows] == [(partner_a["id"], "partner")]
+        assert conn.execute(
+            "UPDATE agent_conversations SET lang = 'en' WHERE user_id = ?",
+            (partner_b["id"],),
+        ).rowcount == 0
+        assert conn.execute(
+            "DELETE FROM agent_conversations WHERE user_id = ?",
+            (admin_user["id"],),
+        ).rowcount == 0
+    with user_context(partner_a), get_conn() as conn, pytest.raises(errors.InsufficientPrivilege):
+        conn.execute(
+            "INSERT INTO agent_conversations (user_id, role, lang, messages_json) VALUES (?, 'admin', 'pl', '[]')",
+            (partner_a["id"],),
+        )
+
+    # Even the administrator sees only their own conversation row, never a partner's.
+    with user_context(admin_user), get_conn() as conn:
+        rows = conn.execute("SELECT user_id, role FROM agent_conversations").fetchall()
+        assert [(r["user_id"], r["role"]) for r in rows] == [(admin_user["id"], "admin")]
+        assert conn.execute(
+            "DELETE FROM agent_conversations WHERE user_id = ?",
+            (partner_a["id"],),
+        ).rowcount == 0
+
+    # Manager, observer and no_context see zero rows and cannot insert.
+    for make_scope in (
+        lambda: user_context(manager_user),
+        lambda: user_context(observer_user),
+        no_context,
+    ):
+        with make_scope(), get_conn() as conn:
+            assert _one(conn, "SELECT count(*) FROM agent_conversations") == 0
+        with make_scope(), get_conn() as conn, pytest.raises(errors.InsufficientPrivilege):
+            conn.execute(
+                "INSERT INTO agent_conversations (user_id, role, lang, messages_json) VALUES (?, 'partner', 'pl', '[]')",
+                (manager_user["id"],),
+            )
+
+    # System context can prune/erase across users.
+    with system_context("maintenance"), get_conn() as conn:
+        assert _one(conn, "SELECT count(*) FROM agent_conversations") == 3
+        assert conn.execute(
+            "DELETE FROM agent_conversations WHERE user_id = ?", (partner_b["id"],)
+        ).rowcount == 1
