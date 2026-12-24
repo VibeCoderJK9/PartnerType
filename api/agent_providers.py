@@ -32,6 +32,10 @@ class ProviderBusyError(ProviderUnavailableError):
     """Raised when a configured AI provider signals rate limiting (HTTP 429)."""
 
 
+class ProviderQuotaError(ProviderUnavailableError):
+    """The shared AI server says this instance has used its allowance for the month."""
+
+
 @dataclass(frozen=True)
 class ProviderTurnResult:
     content: str
@@ -72,6 +76,15 @@ def _opener_for(url: str):
     return urllib.request.build_opener()
 
 
+def _quota_spent(error: urllib.error.HTTPError) -> bool:
+    """Whether a 429 carries `{"code": "quota"}`: waiting a moment will not help."""
+    try:
+        body = json.loads(error.read(4096))
+    except (OSError, ValueError):
+        return False
+    return isinstance(body, dict) and body.get("code") == "quota"
+
+
 def _http_json(
     url: str,
     *,
@@ -99,6 +112,8 @@ def _http_json(
             return decoded
     except urllib.error.HTTPError as exc:
         if exc.code == 429:
+            if _quota_spent(exc):
+                raise ProviderQuotaError("The AI allowance is used up.") from exc
             raise ProviderBusyError("The AI provider is rate-limited.") from exc
         raise ProviderUnavailableError(f"AI provider returned HTTP {exc.code}.") from exc
     except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as exc:
