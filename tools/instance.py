@@ -228,6 +228,36 @@ def update_config(directory, **changes):
     return config
 
 
+AI_MODEL_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}')
+
+
+def check_ai_model(name, shared):
+    if name is None:
+        return
+    if not shared:
+        raise ValueError('--ai-model belongs to the shared AI server')
+    if not AI_MODEL_NAME.fullmatch(name):
+        raise ValueError('Invalid AI model name')
+
+
+def ensure_ai_token(directory):
+    """This instance's own key to the shared AI server; an existing one is kept."""
+    if not (directory/'secrets'/'ai_token').exists():
+        write_new(directory/'secrets'/'ai_token', secrets.token_hex(32), 0o444)
+
+
+def assistant(directory, shared, model_name=None):
+    """Move an existing instance onto the shared AI server, or switch its assistant off."""
+    check_ai_model(model_name, shared)
+    if shared:
+        ensure_ai_token(directory)
+    update_config(directory, ai='shared' if shared else False, ai_model=model_name)
+    # The app lives in the ollama container's network namespace, so a change
+    # of that container's networks reaches it only when both are replaced.
+    database(directory)
+    compose(directory, 'up', '-d', '--force-recreate', '--no-deps', 'ollama', 'app')
+
+
 def create(args, directory):
     check_id(args.id)
     if not re.fullmatch(r'(?:sha256:[a-f0-9]{64}|[^\s]+@sha256:[a-f0-9]{64})', args.image):
@@ -250,7 +280,12 @@ def create(args, directory):
     # Recorded only when they differ from the default, so instances created
     # before these options compare equal on a re-run of the same command.
     if edge: config['edge'] = True
+    shared_ai = getattr(args, 'shared_ai', False)
+    ai_model = getattr(args, 'ai_model', None)
+    check_ai_model(ai_model, shared_ai)
     if getattr(args, 'no_ai', False): config['ai'] = False
+    if shared_ai: config['ai'] = 'shared'
+    if ai_model: config['ai_model'] = ai_model
     directory.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     # Re-running create after destroy-data initialises an empty set again; the
     # instance stops counting as destroyed once that has worked, or the edge
@@ -283,6 +318,7 @@ def create(args, directory):
         for key,value in values.items():
             # Parent directory is 0700. Readable within the non-root container.
             write_new(staging/'secrets'/key, value, 0o444)
+        if shared_ai: ensure_ai_token(staging)
         write_new(staging/'config.json',json.dumps(config,indent=2))
         write_new(staging/'compose.json',json.dumps(document(config,directory),indent=2))
         write_caddyfile(staging, config)
@@ -304,6 +340,9 @@ def create(args, directory):
     if revived: update_config(directory, destroyed=None)
     if config.get('ai', True) is False:
         print('Instance ready without the assistant:',config['base_url'])
+        return
+    if config.get('ai') == 'shared':
+        print('Instance ready; its assistant answers once the shared AI server joins its network:',config['base_url'])
         return
     print('CRM ready. Preparing local AI model.')
     if not getattr(args,'skip_model',False):model(directory)
@@ -431,7 +470,14 @@ def main():
     new.add_argument('--image',required=True);new.add_argument('--prepare-only',action='store_true')
     new.add_argument('--skip-model',action='store_true',help='Start CRM first; run model explicitly later')
     new.add_argument('--edge',action='store_true',help='Behind the public HTTPS proxy (tools/edge.py)')
-    new.add_argument('--no-ai',action='store_true',help='No assistant, no model')
+    new_ai=new.add_mutually_exclusive_group()
+    new_ai.add_argument('--no-ai',action='store_true',help='No assistant, no model')
+    new_ai.add_argument('--shared-ai',action='store_true',help='Assistant on an AI server shared by the instances of this host')
+    new.add_argument('--ai-model',help='Model name on the shared AI server')
+    ai=sub.add_parser('assistant',help='Move an existing instance to the shared AI server, or switch the assistant off')
+    ai_kind=ai.add_mutually_exclusive_group(required=True)
+    ai_kind.add_argument('--shared',action='store_true');ai_kind.add_argument('--off',action='store_true')
+    ai.add_argument('--ai-model',help='Model name on the shared AI server')
     quota=sub.add_parser('knowledge-quota',help='Space for the knowledge base, in MB')
     quota_kind=quota.add_mutually_exclusive_group(required=True)
     quota_kind.add_argument('--mb',type=int);quota_kind.add_argument('--default',action='store_true')
@@ -516,7 +562,11 @@ def main():
         mode=json.loads((directory/'config.json').read_text()).get('ai',True)
         if mode is False:
             raise ValueError('This instance was created without the assistant')
+        if mode=='shared':
+            raise ValueError('This instance uses the shared AI server; the model is prepared there')
         model(directory)
+    elif args.command=='assistant':
+        assistant(directory,args.shared,args.ai_model)
     elif args.command=='mail':
         # After editing instances/<env>/mail.json or mail_password.
         apply_mail(directory)

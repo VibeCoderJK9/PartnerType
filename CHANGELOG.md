@@ -13,6 +13,9 @@ address.
 
 ### Added
 
+- Shared assistant for hosts with several instances (`tools/instance.py create --shared-ai`,
+  `assistant --shared | --off`): each instance reaches one OpenAI-compatible server over its own
+  internal network with its own token. A used-up monthly allowance has its own message.
 - Hosting-agnostic cloud readiness (`docs/operations/CLOUD-OPERATIONS.md`):
   - S3-compatible object storage for knowledge-base files (`api/storage.py` pure-stdlib AWS SigV4,
     migration `0029_knowledge_object_storage`, `tools/migrate_knowledge_to_s3.py`, and optional
@@ -109,6 +112,7 @@ address.
 
 ### Changed
 
+- E-mails sent by an instance use the app's current colours and typeface.
 - Migrated the HTTP server from Flask and single-worker Gunicorn to FastAPI, Pydantic v2, and
   multi-worker Uvicorn ASGI (`server.py`, `uvicorn_server.py`, `api/fastapi_routes.py`,
   `api/schemas.py`), preserving every route, authentication, CSRF, MFA, rate-limit, streaming, and

@@ -222,6 +222,22 @@ authorisation.
 |---|---|---|
 | own model | (default) | the instance has its own Ollama, about 3.5–5 GB RAM |
 | no assistant | `--no-ai` | no model, the `ollama` container is only a network namespace (256 MB); the assistant button disappears |
+| shared assistant | `--shared-ai`, optional `--ai-model <name>` | the assistant uses one OpenAI-compatible server for all instances of the host; see below |
+
+### Shared assistant
+
+With `--shared-ai` the instance gets its own token (`secrets/ai_token`) and its own internal network
+`ph-ai-<env>-<id>`. The app calls `http://ai-gateway:11434/v1` with that token as a bearer key, so
+the operator's AI server joins each of those networks under the name `ai-gateway` and checks the
+token. Instances never share a network. The server answers 429 when it is busy, and 429 with
+`{"code": "quota"}` when the instance has used its monthly allowance; the assistant then says so.
+
+```sh
+python3 -m tools.instance --env production --id <id> assistant --shared   # move an existing instance
+python3 -m tools.instance --env production --id <id> assistant --off      # switch the assistant off
+```
+
+### Mail
 
 Development/test/staging **always** send through `mail:1025` (Mailpit), whatever is set in the CRM.
 Mailpit has no relay and no public port. You can temporarily expose the message viewer with a
