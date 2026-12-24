@@ -1,8 +1,8 @@
-FROM mcr.microsoft.com/playwright:v1.52.0-noble
+FROM mcr.microsoft.com/playwright:v1.66.1-noble
 
 WORKDIR /e2e
 RUN npm init -y >/dev/null 2>&1 \
- && npm install --no-save --no-audit --no-fund @playwright/test@1.52.0
+ && npm install --no-save --no-audit --no-fund @playwright/test@1.66.1
 
 COPY playwright.config.mjs ./
 COPY locales/ ./locales/

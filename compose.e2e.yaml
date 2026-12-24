@@ -24,7 +24,7 @@ services:
       PARTNERTYPE_ENV: development
       PARTNERTYPE_INSTANCE_ID: e2e
       PARTNERTYPE_INSTANCE_NAME: PartnerType E2E
-      PARTNERTYPE_BASE_URL: http://app:8000
+      PARTNERTYPE_BASE_URL: http://e2e-app:8000
       DATABASE_URL: postgresql://partnertype_demo_app:local-demo-app-only@db/partnertype_demo
       MIGRATION_DATABASE_URL: postgresql://partnertype_demo_owner:local-demo-owner-only@db/partnertype_demo
       PARTNERTYPE_DB_ROLE: partnertype_demo_app
@@ -39,6 +39,10 @@ services:
       timeout: 3s
       retries: 30
       start_period: 5s
+    # Browsers force HTTPS on the .app domain, the bare name "app" included.
+    networks:
+      default:
+        aliases: [e2e-app]
     depends_on:
       db:
         condition: service_healthy
@@ -51,7 +55,7 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
-      E2E_BASE_URL: http://app:8000
+      E2E_BASE_URL: http://e2e-app:8000
       CI: "${CI:-}"
     depends_on:
       app:

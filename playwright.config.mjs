@@ -1,6 +1,6 @@
 import { defineConfig } from '@playwright/test';
 
-const baseURL = process.env.E2E_BASE_URL || 'http://app:8000';
+const baseURL = process.env.E2E_BASE_URL || 'http://e2e-app:8000';
 const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined;
 
 const launchOptions = executablePath ? { executablePath } : {};
