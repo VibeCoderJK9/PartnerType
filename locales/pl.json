@@ -2163,6 +2163,9 @@
     "data_requests_erased": "Dane osoby zostały usunięte",
     "close": "Zamknij",
     "pages": "Strony",
-    "ntf_invite_redeemed_team_title": "Zaproszony członek zespołu aktywował konto"
+    "ntf_invite_redeemed_team_title": "Zaproszony członek zespołu aktywował konto",
+    "trial_label": "Okres próbny",
+    "trial_ends_on": "Okres próbny trwa do {date} włącznie.",
+    "trial_buy_plan": "Wykup plan"
   }
 }

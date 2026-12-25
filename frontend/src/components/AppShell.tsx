@@ -9,6 +9,7 @@ import { AssistantDock } from "./AssistantDock";
 import { LanguageSwitch } from "./LanguageSwitch";
 import { NAVIGATION, type Area } from "./navigation";
 import { NotificationBell } from "./NotificationBell";
+import { TrialNotice } from "./TrialNotice";
 
 const ROLE_LABEL_KEYS: Record<string, string> = {
   admin: "users_role_admin",
@@ -217,6 +218,7 @@ export function AppShell({
           </div>
         </header>
 
+        {area === "admin" ? <TrialNotice /> : null}
         <main className="page-content">{children}</main>
       </div>
     </div>

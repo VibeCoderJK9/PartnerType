@@ -5,6 +5,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Trial notice for hosted instances: `tools.instance … trial --ends DATE --billing-url URL` shows the
+  administrator the last day of the trial with a link to the page where the plan is bought, and
+  `trial --off` takes it away.
+
 ## [0.3.0] - 2026-12-25
 
 A new React interface, a FastAPI server, partner named links, discount codes, outgoing webhooks and

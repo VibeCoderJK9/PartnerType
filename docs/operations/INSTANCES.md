@@ -150,6 +150,17 @@ The command writes `knowledge_quota_mb` to `config.json` and recreates the app w
 `PARTNERTYPE_KNOWLEDGE_QUOTA_MB`. The files live in the database, so backup and restore cover them
 with no extra step. An invalid value in the environment stops uploads instead of guessing a limit.
 
+A hosted trial can remind the administrator of its last day, with a link to the page where the plan is
+bought. The app shows the notice and switches nothing off; stopping an instance stays with the operator:
+
+```sh
+python3 -m tools.instance --env production --id vendor-a trial --ends 2027-01-08 --billing-url https://panel.example.com/plan
+python3 -m tools.instance --env production --id vendor-a trial --ends 2027-01-15   # a later day, the same page
+python3 -m tools.instance --env production --id vendor-a trial --off               # the plan is paid
+```
+
+Each change recreates the app, which takes a few seconds.
+
 Rolling the database back past migration `0019_knowledge_base` drops the `knowledge_documents`
 table, and with it every document the producer has uploaded. Take a backup first; upgrading again
 does not bring the files back, only restoring that backup does.
