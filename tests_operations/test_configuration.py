@@ -732,6 +732,40 @@ def test_the_knowledge_quota_command_refuses_a_space_out_of_range(tmp_path,monke
     assert 'knowledge_quota_mb' not in json.loads((root/'production/firma-a/config.json').read_text())
 
 
+def test_the_trial_command_tells_the_app_when_the_trial_ends_and_where_to_pay(tmp_path,monkeypatch):
+    root=lifecycle_instance(tmp_path)
+    directory=root/'production'/'firma-a'
+    config=lambda:json.loads((directory/'config.json').read_text())
+    environment=lambda:json.loads((directory/'compose.json').read_text())['services']['app']['environment']
+    calls=run_cli(monkeypatch,root,'trial','--ends','2027-01-08','--billing-url','https://panel.example.test/plan/firma-a')
+    assert calls==[('up','-d','--force-recreate','--no-deps','app')]
+    assert environment()['PARTNERTYPE_TRIAL_ENDS']=='2027-01-08'
+    assert environment()['PARTNERTYPE_BILLING_URL']=='https://panel.example.test/plan/firma-a'
+    # The operator set it later, so a repeated create still meets the same instance.
+    create(args(env='production',id='firma-a',base_url='https://a.inpartner.test',port=18001,edge=True,no_ai=True),directory)
+    run_cli(monkeypatch,root,'trial','--ends','2027-01-15')
+    assert config()['trial']=={'ends_on':'2027-01-15','billing_url':'https://panel.example.test/plan/firma-a'}
+    run_cli(monkeypatch,root,'trial','--off')
+    assert 'trial' not in config()
+    assert 'PARTNERTYPE_TRIAL_ENDS' not in environment() and 'PARTNERTYPE_BILLING_URL' not in environment()
+
+
+def test_ending_a_trial_that_was_never_set_leaves_the_app_running(tmp_path,monkeypatch):
+    assert run_cli(monkeypatch,lifecycle_instance(tmp_path),'trial','--off')==[]
+
+
+@pytest.mark.parametrize('arguments',[
+    ('--ends','8.01.2027'),('--ends','2027-02-30'),
+    ('--ends','2027-01-08','--billing-url','http://panel.example.test/plan'),
+    ('--ends','2027-01-08','--billing-url','javascript:alert(1)'),
+    ('--ends','2027-01-08','--billing-url','https://user:pass@panel.example.test/')])
+def test_the_trial_command_refuses_a_wrong_date_or_address(tmp_path,monkeypatch,arguments):
+    root=lifecycle_instance(tmp_path)
+    with pytest.raises(ValueError):
+        run_cli(monkeypatch,root,'trial',*arguments)
+    assert 'trial' not in json.loads((root/'production/firma-a/config.json').read_text())
+
+
 def shared_ai(tmp_path,**overrides):
     create(args(env='production',edge=True,base_url='https://a.example.test',port=18001,shared_ai=True,**overrides),tmp_path/'a')
     return (json.loads((tmp_path/'a/config.json').read_text()),

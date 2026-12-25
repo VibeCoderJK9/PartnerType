@@ -85,6 +85,11 @@ def can_manage_integrations(user) -> bool:
     return _role(user) == "admin"
 
 
+def can_manage_plan(user) -> bool:
+    """May see the trial and the page where the plan is paid. Admin only."""
+    return _role(user) == "admin"
+
+
 def can_view_audit(user) -> bool:
     """May read the audit log. Admin only."""
     return _role(user) == "admin"
@@ -202,6 +207,7 @@ ROUTE_PREDICATES = {
         can_configure_lead_fields,
         can_manage_users,
         can_manage_integrations,
+        can_manage_plan,
         can_view_audit,
         can_handle_data_requests,
         can_pay_commission,

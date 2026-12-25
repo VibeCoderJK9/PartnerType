@@ -49,6 +49,7 @@ AUTHENTICATED_ROUTES = [
     ("GET", "/api/settings"),
     ("GET", "/api/stats"),
     ("GET", "/api/auth/me"),
+    ("GET", "/api/trial"),
     ("POST", "/api/auth/logout"),
 ]
 
