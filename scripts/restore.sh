@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Verified PostgreSQL + S3 object storage restore wrapper.
 # Usage: ./scripts/restore.sh <archive-path>
+# The target (MIGRATION_DATABASE_URL or DATABASE_URL) must be an empty database.
 set -euo pipefail
 
 if [[ $# -lt 1 ]]; then

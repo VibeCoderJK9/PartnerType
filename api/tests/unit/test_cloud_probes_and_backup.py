@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import tarfile
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,6 +15,7 @@ from api.tests.unit.test_storage_s3 import _start_fake_s3
 from tools.cloud_backup import (
     create_backup_bundle,
     restore_backup_bundle,
+    restore_postgres,
     verify_backup_bundle,
 )
 
@@ -133,3 +135,30 @@ def test_cloud_backup_verify_tamper_detection_and_restore_roundtrip(tmp_path):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_restore_refuses_a_database_that_already_has_tables(monkeypatch):
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(kwargs.get("input"))
+        return SimpleNamespace(returncode=0, stdout=b"41\n", stderr=b"")
+
+    monkeypatch.setattr("tools.cloud_backup.subprocess.run", run)
+    with pytest.raises(RuntimeError, match="empty database"):
+        restore_postgres("postgresql://db.example/partnertype", b"-- dump")
+    assert b"-- dump" not in calls
+
+
+def test_restore_loads_the_dump_into_an_empty_database(monkeypatch):
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append((command, kwargs.get("input")))
+        return SimpleNamespace(returncode=0, stdout=b"0\n", stderr=b"")
+
+    monkeypatch.setattr("tools.cloud_backup.subprocess.run", run)
+    restore_postgres("postgresql://db.example/partnertype", b"-- dump")
+    assert calls[-1][1] == b"-- dump"
+    # All or nothing: a dump that breaks half-way leaves the database empty.
+    assert "--single-transaction" in calls[-1][0]

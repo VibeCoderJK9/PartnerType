@@ -95,9 +95,13 @@ archives with `age`.
 # Verify integrity without modifying live data:
 python3 -m tools.cloud_backup verify --input /var/backups/partnertype/partnertype-YYYYMMDD-HHMMSSZ.tar.gz
 
-# Restore PostgreSQL + S3 objects:
+# Restore PostgreSQL + S3 objects into an empty database, then set the app role's rights:
+export MIGRATION_DATABASE_URL=postgresql://OWNER@HOST/NEW_EMPTY_DATABASE
 ./scripts/restore.sh /var/backups/partnertype/partnertype-YYYYMMDD-HHMMSSZ.tar.gz
+python3 -m tools.migrate
 ```
+
+The restore loads everything or nothing, and it refuses a database that already has tables.
 
 Run periodic restore drills (`tools/restore_drill.py`) into a throwaway
 instance before major upgrades.
@@ -114,4 +118,8 @@ Use `./scripts/safe-update.sh` to update a Compose deployment safely:
 
 The script validates Compose syntax, captures a pre-upgrade backup, builds the
 new image, runs `python -m tools.migrate`, recreates `app`, polls `/readyz`,
-and prints exact rollback instructions if readiness fails.
+and prints exact rollback instructions if readiness fails: how to stop the app,
+bring the database back from the backup it has just taken, and start the
+previous version. The backup is `pre-update-*.sql.gz` when the script dumps the
+Compose database itself, and `pre-update-*.tar.gz` when `DATABASE_URL` is set.
+Both are readable by their owner only.

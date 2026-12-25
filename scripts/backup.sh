@@ -2,6 +2,8 @@
 # Automated PostgreSQL + S3 object storage backup wrapper.
 # Usage: ./scripts/backup.sh [output-directory]
 set -euo pipefail
+# The archive holds everyone's data: readable by its owner only.
+umask 077
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT_DIR="${1:-$ROOT/backups}"

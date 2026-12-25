@@ -12,6 +12,8 @@
 # Usage:
 #   ./scripts/safe-update.sh [--compose-file FILE] [--project NAME] [--url URL] [--skip-backup]
 set -euo pipefail
+# The backup holds everyone's data: readable by its owner only.
+umask 077
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 COMPOSE_FILE="${PARTNERTYPE_COMPOSE_FILE:-$ROOT/compose.demo.yaml}"
@@ -51,17 +53,30 @@ echo "==> [1/5] Pre-flight check ($COMPOSE_FILE)"
 "${DC[@]}" config -q
 
 BACKUP_FILE=""
+RESTORE_STEPS=()
 if [[ "$SKIP_BACKUP" -eq 0 ]]; then
   echo "==> [2/5] Taking pre-upgrade backup"
   BACKUP_DIR="${PARTNERTYPE_BACKUP_DIR:-$ROOT/backups}"
   mkdir -p "$BACKUP_DIR"
-  BACKUP_FILE="$BACKUP_DIR/pre-update-$(date -u +%Y%m%d-%H%M%SZ).tar.gz"
+  BACKUP_FILE="$BACKUP_DIR/pre-update-$(date -u +%Y%m%d-%H%M%SZ)"
   if [[ -n "${MIGRATION_DATABASE_URL:-${DATABASE_URL:-}}" ]]; then
+    BACKUP_FILE="$BACKUP_FILE.tar.gz"
     python3 -m tools.cloud_backup backup --output "$BACKUP_FILE"
     python3 -m tools.cloud_backup verify --input "$BACKUP_FILE"
+    RESTORE_STEPS=(
+      "Create an empty database, point DATABASE_URL and MIGRATION_DATABASE_URL at it, then run:"
+      "   ./scripts/restore.sh $BACKUP_FILE"
+    )
   else
     echo "    (No host DATABASE_URL set; running pg_dump inside db container)"
-    "${DC[@]}" exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' | gzip > "$BACKUP_FILE"
+    BACKUP_FILE="$BACKUP_FILE.sql.gz"
+    # Recreates the database on restore, so tables added by the update go too.
+    "${DC[@]}" exec -T db sh -c \
+      'pg_dump --clean --if-exists --create -U "$POSTGRES_USER" "$POSTGRES_DB"' | gzip > "$BACKUP_FILE"
+    RESTORE_STEPS=(
+      "Bring the database back to the state from before the update:"
+      "   gzip -dc $BACKUP_FILE | ${DC[*]} exec -T db sh -c 'psql -v ON_ERROR_STOP=1 -U \"\$POSTGRES_USER\" postgres'"
+    )
   fi
   echo "    Backup saved: $BACKUP_FILE"
 else
@@ -88,8 +103,12 @@ done
 echo "ERROR: Application did not pass readiness check within ${READY_TIMEOUT}s." >&2
 echo "Rollback steps:" >&2
 echo "  1. Inspect logs: ${DC[*]} logs --tail=100 app" >&2
-echo "  2. Restore previous git commit/image and rebuild: ${DC[*]} up -d --build app" >&2
+echo "  2. Stop the app: ${DC[*]} stop app" >&2
 if [[ -n "$BACKUP_FILE" ]]; then
-  echo "  3. Restore pre-upgrade backup if schema changed: ./scripts/restore.sh $BACKUP_FILE" >&2
+  echo "  3. ${RESTORE_STEPS[0]}" >&2
+  echo "  ${RESTORE_STEPS[1]}" >&2
+else
+  echo "  3. No backup was taken: bring back your own one if the schema changed." >&2
 fi
+echo "  4. Check out the previous version and start it: ${DC[*]} up -d --build app" >&2
 exit 1
