@@ -30,7 +30,7 @@ latest commit or release.
 
 ## Scope
 
-In scope: the application (`api/`, `js/`, `pages/`, `server.py`), the API gateway and MCP endpoint,
+In scope: the application (`api/`, `frontend/`, `js/`, `server.py`), the API gateway and MCP endpoint,
 and the operator tooling (`tools/`, `deploy/`, `Dockerfile`).
 
 Out of scope: the local demo in `compose.demo.yaml` (it uses fixed, public passwords by design),

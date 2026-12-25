@@ -118,8 +118,10 @@ with `age` and can be checked with a restore drill.
 ## AI assistant and MCP
 
 **Local first.** The assistant runs on Ollama inside your installation, with a small open model
-(`partnerhub-agent`, built from the `Modelfile`). There is no cloud AI fallback. Prompts and tool
-results go only to Ollama on `127.0.0.1`. CRM notes are treated as data, never as instructions.
+(`partnerhub-agent`, built from the `Modelfile`). With this default, prompts and tool results go
+only to Ollama on `127.0.0.1`. An operator can choose a shared model server or Claude
+instead ([docs/operations/CLOUD-OPERATIONS.md](docs/operations/CLOUD-OPERATIONS.md)); the same role
+checks and confirmations apply. CRM notes are treated as data, never as instructions.
 
 **The AI proposes, a human confirms.** Every change is shown as a summary card. Only a separate,
 signed-in click on a short-lived token carries it out. A typed "yes" in the chat is never a
@@ -144,12 +146,12 @@ OpenAPI 3.1 description in [docs/openapi.json](docs/openapi.json).
 |---|---|
 | Backend | Python 3.12, FastAPI, Pydantic v2, Uvicorn (ASGI) |
 | Database | PostgreSQL 17, Alembic migrations, row-level security |
-| Frontend | React 19, TypeScript, Vite (coexisting at `/app` beside legacy HTML/JS); strict Content Security Policy |
-| AI | Ollama with a local open model |
+| Frontend | React 19, TypeScript, Vite; strict Content Security Policy |
+| AI | Ollama with a local open model by default; a shared model server or Claude by configuration |
 | Delivery | Docker image, one Compose project per installation, Caddy for HTTPS |
 
-Code map: `api/` server and business rules, `api/gateway/` MCP, OAuth and `/api/v1`, `js/` and
-`pages/` the screens, `migrations/` the schema, `tools/` and `deploy/` operator tooling. The rules
+Code map: `api/` server and business rules, `api/gateway/` MCP, OAuth and `/api/v1`, `frontend/` the
+screens, `migrations/` the schema, `tools/` and `deploy/` operator tooling. The rules
 every change must respect are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 <p align="center"><img src="docs/img/commissions.jpg" alt="Commissions in PartnerType" width="100%" /></p>

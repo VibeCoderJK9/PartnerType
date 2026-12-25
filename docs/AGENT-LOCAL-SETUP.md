@@ -78,6 +78,10 @@ python3 server.py
 
 ## What happens to the data
 
+This describes the default provider, `PARTNERTYPE_AI_PROVIDER=ollama`. With `vllm` or `claude`,
+prompts and tool results go to the server you configure; see
+[operations/CLOUD-OPERATIONS.md](operations/CLOUD-OPERATIONS.md).
+
 - Conversation text and tool results go only from the PartnerType backend to Ollama at the local
   address `127.0.0.1`.
 - The integration sends no prompts to Google, OpenAI or any other cloud provider.
