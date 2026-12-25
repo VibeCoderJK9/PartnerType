@@ -29,6 +29,13 @@ internet ──443──▶ Caddy (tools/edge.py) ──▶ 127.0.0.1:18001 ─�
 1. **A Linux server with Docker and Docker Compose.**
    - Without the AI assistant, about 1–1.5 GB RAM is enough, plus headroom for the system.
    - With the assistant add about 4 GB.
+   - Several instances on one server: Docker's default address ranges hold about 30 networks, and an
+     instance takes two (three with `--shared-ai`). For more than ten instances, give Docker smaller
+     ranges before you create them, in `/etc/docker/daemon.json`, then restart Docker:
+
+     ```json
+     {"default-address-pools": [{"base": "10.200.0.0/16", "size": 26}]}
+     ```
 2. **A domain and an A record** (e.g. `prm.your-company.example`) pointing to the server's IP address.
 3. **Open ports 80 and 443.** The instance port (e.g. 18001) stays closed from outside.
 4. **A transactional mail provider**, e.g. Brevo, Postmark or Amazon SES.

@@ -13,28 +13,33 @@ from email.mime.text import MIMEText
 from html import escape
 from api.i18n import t
 
-# The app's Sharp Business palette (css/theme-v1.1.2.css) as hex.
-BRAND = '#b55000'
-INK = '#12161c'
-MUTED = '#565f6e'
-FAINT = '#7a8290'
-LINE = '#e9ebee'
-PAGE = '#f4f5f7'
+# The app's palette (css/theme-v1.1.2.css) as hex: deep honey on slate greys.
+# Honey is too light to carry white text or to be a link on white, hence the
+# dark text on the button and the darker honey for the address under it.
+BRAND = '#da9348'
+BRAND_BORDER = '#c98232'
+BRAND_TEXT = '#8e5303'
+ON_BRAND = '#181b1f'
+INK = '#181b1f'
+MUTED = '#5a5e63'
+FAINT = '#6e7378'
+LINE = '#dbe0e6'
+PAGE = '#f6f9ff'
 LOGO_CID = 'logo'
-FONT = "Inter,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
+FONT = "'Schibsted Grotesk',-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
 
 
 def button(label, url):
     """A bulletproof button: a padded table cell, so Outlook draws it too."""
     return (f'<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:28px 0 8px">'
-            f'<tr><td bgcolor="{BRAND}" style="background:{BRAND}">'
+            f'<tr><td bgcolor="{BRAND}" style="background:{BRAND};border:1px solid {BRAND_BORDER};border-radius:6px">'
             f'<a href="{escape(url, quote=True)}" style="display:inline-block;padding:14px 28px;font-family:{FONT};'
-            f'font-size:15px;font-weight:600;color:#ffffff;text-decoration:none">{escape(label)}</a>'
+            f'font-size:15px;font-weight:600;color:{ON_BRAND};text-decoration:none">{escape(label)}</a>'
             f'</td></tr></table>'
             f'<p style="margin:16px 0 0;font-size:13px;line-height:1.5;color:{FAINT}">'
             f'{escape(t("The button does not work? Copy this address into your browser:"))}'
             f'<br><a href="{escape(url, quote=True)}" '
-            f'style="color:{BRAND};word-break:break-all">{escape(url)}</a></p>')
+            f'style="color:{BRAND_TEXT};word-break:break-all">{escape(url)}</a></p>')
 
 
 def render(heading, body_html, sender_name='PartnerType', footer=None,

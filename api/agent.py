@@ -16,7 +16,7 @@ import urllib.request
 from contextlib import contextmanager
 
 from api import agent_providers, audit
-from api.agent_providers import ProviderBusyError, ProviderUnavailableError
+from api.agent_providers import ProviderBusyError, ProviderQuotaError, ProviderUnavailableError
 from api.agent_tools import TOOL_REGISTRY, execute_tool, tools_for_user
 from api.db import get_conn
 from api.i18n import current_language, language_meta, normalize as normalize_language, t, use_language
@@ -69,6 +69,10 @@ class OllamaUnavailableError(RuntimeError):
 
 class OllamaBusyError(OllamaUnavailableError):
     """The engine is answering others; the same words as our own lock."""
+
+
+class AssistantQuotaError(OllamaBusyError):
+    """The month's allowance is spent: treated like busy, but said as it is."""
 
 
 class AgentBudgetExceededError(RuntimeError):
@@ -376,6 +380,8 @@ def _ollama_chat(user, prompt, lang="en"):
                     if provider == "vllm"
                     else agent_providers.claude_chat_round(messages, declarations, call_timeout)
                 )
+            except ProviderQuotaError as exc:
+                raise AssistantQuotaError("The AI allowance is used up.") from exc
             except ProviderBusyError as exc:
                 raise OllamaBusyError("The assistant is busy.") from exc
             except ProviderUnavailableError as exc:
@@ -589,7 +595,7 @@ def _handle_chat(handler, user, body):
             "code": "local_model_timeout",
             "model": active_model,
         }
-    except OllamaBusyError:
+    except OllamaBusyError as exc:
         # The conversation is kept, minus the question that got no answer, so
         # asking again does not leave it in the history twice.
         session = _load_conversation(user)
@@ -597,6 +603,11 @@ def _handle_chat(handler, user, body):
             trimmed = list(session["messages"])
             trimmed.pop()
             _save_conversation(user, session["lang"], trimmed)
+        if isinstance(exc, AssistantQuotaError):
+            return 429, {
+                "error": t("This month's assistant allowance is used up. It renews at the start of next month."),
+                "code": "assistant_quota",
+            }
         return 429, {"error": t("The assistant is busy. Try again in a moment."), "code": "local_model_busy"}
     except OllamaUnavailableError as exc:
         _delete_conversation(user)

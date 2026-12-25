@@ -70,6 +70,24 @@ def gateway_environment(config):
     return environment
 
 
+# The model the shared AI server offers unless the instance names another one.
+SHARED_AI_MODEL = 'partnerhub-agent'
+
+
+def shared_ai_network(config):
+    """The internal network one instance shares with the AI gateway, and with nobody else."""
+    return 'ph-ai-'+config['environment']+'-'+config['id']
+
+
+def shared_ai_environment(config):
+    """The assistant answers from an OpenAI-compatible server named `ai-gateway`."""
+    if config.get('ai') != 'shared':
+        return {}
+    return {'PARTNERTYPE_AI_PROVIDER': 'vllm', 'PARTNERTYPE_VLLM_URL': 'http://ai-gateway:11434',
+            'PARTNERTYPE_VLLM_MODEL': config.get('ai_model') or SHARED_AI_MODEL,
+            'PARTNERTYPE_VLLM_API_KEY_FILE': '/run/secrets/ai_token'}
+
+
 def document(config, directory):
     root = Path(__file__).resolve().parents[1]
     directory = Path(directory).resolve()
@@ -95,6 +113,7 @@ def document(config, directory):
             # instance's Caddy; the client is the one the edge reported.
             'PARTNERTYPE_PROXY_HOPS': '2' if config.get('edge') else '1',
             'PARTNERTYPE_AI': 'on' if config.get('ai', True) else 'off',
+            **shared_ai_environment(config),
             # Space for the knowledge base, set by the operator (api/knowledge.py).
             **({'PARTNERTYPE_KNOWLEDGE_QUOTA_MB': str(config['knowledge_quota_mb'])}
                if config.get('knowledge_quota_mb') else {}),
@@ -146,13 +165,21 @@ def document(config, directory):
     for name, service in services.items():
         service['logging'] = LOGGING
         service.update(LIMITS.get(name, {}))
-    if not config.get('ai', True):
+    shared_ai = config.get('ai') == 'shared'
+    if shared_ai or not config.get('ai', True):
         # The container stays: the app lives in its network namespace.
         # Without a model it idles, and the ceiling keeps one from being loaded.
         services['ollama'].update(LIMITS_WITHOUT_AI)
     secrets = {name: {'file': str(directory/'secrets'/name)} for name in
                ('database_url','session_secret','smtp_password','migration_database_url','db_owner_password','db_password')}
     networks = {'private': {'internal': True}, 'egress': {}}
+    if shared_ai:
+        # A network of its own per instance, so no two instances can meet on it.
+        # The gateway joins it from outside, hence the fixed name.
+        networks['ai'] = {'name': shared_ai_network(config), 'internal': True}
+        services['ollama']['networks'] = [*services['ollama']['networks'], 'ai']
+        app['secrets'] = [*app['secrets'], 'ai_token']
+        secrets['ai_token'] = {'file': str(directory/'secrets'/'ai_token')}
     return literal({'name': config.get('project_name','ph-'+environment+'-'+config['id']), 'services': services,
             'networks': networks,
             'volumes': {x: {} for x in ('postgres','caddy','ollama')}, 'secrets': secrets})
