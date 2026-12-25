@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { useI18n } from "../i18n";
 
@@ -23,8 +23,20 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const { t } = useI18n();
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const nextId = useRef(1);
+  const timers = useRef(new Map<number, number>());
+
+  // A timer that outlives the provider would set state on a screen that no longer exists.
+  useEffect(() => {
+    const running = timers.current;
+    return () => {
+      running.forEach((timer) => window.clearTimeout(timer));
+      running.clear();
+    };
+  }, []);
 
   const dismissToast = useCallback((id: number) => {
+    window.clearTimeout(timers.current.get(id));
+    timers.current.delete(id);
     setToasts((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
@@ -33,12 +45,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       const id = nextId.current++;
       setToasts((prev) => [...prev, { id, kind, title, message }]);
       if (durationMs > 0) {
-        window.setTimeout(() => {
-          setToasts((prev) => prev.filter((item) => item.id !== id));
-        }, durationMs);
+        timers.current.set(id, window.setTimeout(() => dismissToast(id), durationMs));
       }
     },
-    [],
+    [dismissToast],
   );
 
   const value = useMemo<ToastContextValue>(
