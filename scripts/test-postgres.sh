@@ -8,7 +8,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 TEST_PROJECT="ph-tests-$(date +%s)-$$"
-cleanup() { docker compose -p "$TEST_PROJECT" -f compose.test.yaml down --volumes; }
+cleanup() { docker compose -p "$TEST_PROJECT" -f compose.test.yaml down --volumes; ./scripts/remove-test-images.sh "$TEST_PROJECT" || true; }
 trap cleanup EXIT INT TERM
 if [ $# -eq 0 ]; then
     docker compose -p "$TEST_PROJECT" -f compose.test.yaml up --build --abort-on-container-exit --exit-code-from tests

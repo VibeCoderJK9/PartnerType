@@ -11,7 +11,7 @@ if [ "${1:-}" = "--url" ]; then
   TARGET_URL="${1:?missing URL after --url}"
   shift
   E2E_PROJECT="ph-e2e-url-$(date +%s)-$$"
-  cleanup_url() { docker compose -p "$E2E_PROJECT" -f compose.e2e.yaml down --remove-orphans >/dev/null 2>&1 || true; }
+  cleanup_url() { docker compose -p "$E2E_PROJECT" -f compose.e2e.yaml down --remove-orphans >/dev/null 2>&1 || true; ./scripts/remove-test-images.sh "$E2E_PROJECT" || true; }
   trap cleanup_url EXIT INT TERM
   docker compose -p "$E2E_PROJECT" -f compose.e2e.yaml build e2e
   mkdir -p playwright-report
@@ -46,7 +46,7 @@ if [ "${1:-}" = "--url" ]; then
 fi
 
 E2E_PROJECT="ph-e2e-$(date +%s)-$$"
-cleanup() { docker compose -p "$E2E_PROJECT" -f compose.e2e.yaml down --volumes --remove-orphans >/dev/null 2>&1 || true; }
+cleanup() { docker compose -p "$E2E_PROJECT" -f compose.e2e.yaml down --volumes --remove-orphans >/dev/null 2>&1 || true; ./scripts/remove-test-images.sh "$E2E_PROJECT" || true; }
 trap cleanup EXIT INT TERM
 
 if [ "$#" -gt 0 ]; then
