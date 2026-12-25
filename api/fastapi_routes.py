@@ -263,6 +263,8 @@ def _dispatch_action(action: str, handler, user, groups: dict, qs: dict, body: d
     if action == "regfields_delete":
         return r.regfields_delete(handler, user, groups["id"])
 
+    if action == "trial_get":
+        return r.trial_get(handler, user)
     if action == "branding_public":
         return r.branding_public(handler)
     if action == "branding_logo_file":

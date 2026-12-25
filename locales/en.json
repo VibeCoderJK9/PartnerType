@@ -2125,6 +2125,9 @@
     "data_requests_erased": "The person's data was erased",
     "close": "Close",
     "pages": "Pages",
-    "ntf_invite_redeemed_team_title": "An invited team member activated their account"
+    "ntf_invite_redeemed_team_title": "An invited team member activated their account",
+    "trial_label": "Trial",
+    "trial_ends_on": "Your trial runs through {date}.",
+    "trial_buy_plan": "Buy the plan"
   }
 }

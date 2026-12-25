@@ -32,6 +32,7 @@ RULE_ROLES = {
     "can_configure_lead_fields": {"admin"},
     "can_manage_users": {"admin"},
     "can_manage_integrations": {"admin"},
+    "can_manage_plan": {"admin"},
     "can_view_audit": {"admin"},
     "can_handle_data_requests": {"admin"},
     "can_pay_commission": {"admin"},
