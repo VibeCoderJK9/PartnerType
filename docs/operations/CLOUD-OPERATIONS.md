@@ -50,6 +50,8 @@ PARTNERTYPE_S3_SECRET_KEY_FILE=/run/secrets/s3_secret_key
 PARTNERTYPE_S3_PREFIX=instance-a          # optional key namespace
 ```
 
+- The server creates the bucket on start when it is missing. With an access key that may not create
+  buckets, create it first; `/readyz` shows `"storage":"ok"` once it is reachable.
 - New uploads write bytes to S3 (`storage_backend = 's3'`, `content = NULL`)
   while keeping metadata, quotas, audit logs, and forced RLS in PostgreSQL.
 - Existing `storage_backend = 'db'` rows stay downloadable with zero downtime.

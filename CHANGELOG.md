@@ -157,6 +157,8 @@ administrator adds and switches on an address.
   (`0030_default_stage_names_en`); stages with a name of their own keep it.
 - The two-step sign-in screen puts the cursor in the code field, says that a backup code works too
   and asks for a code when the field is empty.
+- The server creates the configured S3 bucket on start when it is missing, so the first file added to
+  the knowledge base is saved on a new object storage too.
 - On a phone, long page titles wrap to a second line and wide tables slide inside their card.
 - The commissions card on the dashboard opens the tab with partner rates, partner revenue counts won
   deals only, and the question before confirming wins states their number and amount.

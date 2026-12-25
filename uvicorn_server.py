@@ -8,6 +8,8 @@ import os
 
 import uvicorn
 
+from api import storage
+
 
 def worker_count() -> int:
     raw = os.environ.get("PARTNERTYPE_WORKERS", "2")
@@ -21,6 +23,8 @@ def worker_count() -> int:
 
 
 def main():
+    # Before the workers exist, so it happens once.
+    storage.prepare_bucket()
     uvicorn.run(
         "server:create_app",
         factory=True,
