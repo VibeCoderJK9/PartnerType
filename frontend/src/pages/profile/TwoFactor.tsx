@@ -127,7 +127,7 @@ export function TwoFactor() {
       ) : null}
 
       {enrolment ? (
-        <div>
+        <div className="stack-sm">
           <p className="text-sm">{t("mfa_apps")}</p>
           <p className="text-sm font-semibold">{t("mfa_step_scan")}</p>
           <QrCode svg={enrolment.qr_svg} label={t("mfa_step_scan")} />

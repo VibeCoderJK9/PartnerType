@@ -89,6 +89,7 @@ export function PartnersTable({ partners, leads, tiers, highlight, busy, onDetai
         <tbody id="partners-tbody">
           {partners.map((partner) => {
             const own = leads.filter((lead) => lead.partner_id === partner.id);
+            const revenue = own.reduce((sum, lead) => sum + (lead.won_at ? Number(lead.value || 0) : 0), 0);
             const latest = own.map((lead) => lead.created_at ?? "").sort().at(-1);
             const mark = partner.id === highlight;
             return (
@@ -113,7 +114,7 @@ export function PartnersTable({ partners, leads, tiers, highlight, busy, onDetai
                     {latest ? t("ap_last_submission", { date: labels.date(latest) }) : t("ap_no_submissions")}
                   </div>
                 </td>
-                <td className="font-semibold">{formatCurrency(own.reduce((sum, lead) => sum + Number(lead.value || 0), 0))}</td>
+                <td className="font-semibold">{formatCurrency(revenue)}</td>
                 <td>{Number(partner.total_percent || 0).toFixed(2)}%</td>
                 <td>
                   <div className="row-actions">

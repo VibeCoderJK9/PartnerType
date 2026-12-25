@@ -140,6 +140,10 @@ describe("Admin core screens (leads, commissions)", () => {
       await user.click(document.querySelector("#wins-tbody input[type='checkbox']") as HTMLElement);
       await user.click(document.getElementById("confirm-wins-btn") as HTMLElement);
 
+      expect(String(confirmMock.mock.lastCall?.[0]).replace(/\s/g, " ")).toBe(
+        "Confirm 1 win worth PLN 600.00 in commission? They go to settlement.",
+      );
+
       await user.click(document.querySelector('[data-tab="tab-settle"]') as HTMLElement);
       await waitFor(() => {
         expect(document.getElementById("settlement-tbody")?.textContent).toContain("Katarzyna Lis");

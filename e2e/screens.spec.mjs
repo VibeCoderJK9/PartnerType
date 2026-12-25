@@ -202,16 +202,47 @@ test.describe('Screens a producer and a partner use every day', () => {
 
   test('a phone gets the menu and pages that fit its width', async ({ page }, testInfo) => {
     const lang = projectLang(testInfo);
+    const fits = async (area, paths) => {
+      for (const path of paths) {
+        await page.goto(`/pages/${area}/${path}.html`, { waitUntil: 'networkidle' });
+        const seen = await page.evaluate(() => {
+          const heading = document.querySelector('.top-header h1');
+          // A table wider than its card must slide inside it; anything else is cut off.
+          const cut = [...document.querySelectorAll('.data-table')].filter((table) => {
+            let box = table.parentElement;
+            while (box && !/auto|scroll/.test(getComputedStyle(box).overflowX)) box = box.parentElement;
+            return table.offsetWidth > 0 && !box?.closest('.card');
+          });
+          return {
+            width: document.documentElement.scrollWidth,
+            headingCut: heading.scrollWidth > heading.clientWidth,
+            tablesCut: cut.length,
+          };
+        });
+        expect(seen, path).toEqual({ width: PHONE.width, headingCut: false, tablesCut: 0 });
+      }
+    };
     await login(page, { ...DEMO_USERS.admin, lang });
     await page.setViewportSize(PHONE);
-    for (const path of ['dashboard', 'analytics', 'leads', 'settings']) {
-      await page.goto(`/pages/admin/${path}.html`, { waitUntil: 'networkidle' });
-      const width = await page.evaluate(() => document.documentElement.scrollWidth);
-      expect(width, `${path} scrolls sideways`).toBeLessThanOrEqual(PHONE.width);
-    }
+    await fits('admin', ['dashboard', 'analytics', 'partners', 'commissions', 'settings', 'audit', 'users', 'leads']);
+
+    // The buttons at the end of a row leave the client's name in view.
+    const covered = await page.locator('.data-table tbody .cell-primary').first().evaluate((cell) => {
+      const { right, top, height } = cell.getBoundingClientRect();
+      return !cell.closest('td').contains(document.elementFromPoint(right - 4, top + height / 2));
+    });
+    expect(covered).toBe(false);
+
     await page.locator('#mobile-menu-btn').click();
     await expect(page.locator('#sidebar')).toHaveClass(/open/);
     await page.locator('#sidebar .nav-item', { hasText: t(lang, 'nav_dashboard') }).click();
     await expect(page).toHaveURL(/\/admin\/dashboard/);
+    await page.locator('#mobile-menu-btn').click();
+    await logout(page);
+
+    await page.setViewportSize({ width: 1366, height: 900 });
+    await login(page, { ...DEMO_USERS.partnerGold, lang });
+    await page.setViewportSize(PHONE);
+    await fits('partner', ['dashboard', 'leads', 'new-lead', 'earnings', 'profile']);
   });
 });

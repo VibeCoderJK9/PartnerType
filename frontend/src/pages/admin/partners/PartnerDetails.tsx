@@ -25,7 +25,7 @@ function Figures({ leads, stages }: { leads: Lead[]; stages: LeadStage[] }) {
     ["ap_fig_conversion", accepted.length ? `${Math.round((won.length / accepted.length) * 100)}%` : "—"],
     ["ap_fig_won_revenue", formatCurrency(sum(won, (lead) => lead.value))],
     ["ap_fig_commission_earned", formatCurrency(sum(leads, (lead) => lead.commission))],
-    ["ap_fig_payable", formatCurrency(sum(leads.filter((lead) => lead.won_at && !lead.commission_paid_at), (lead) => lead.commission))],
+    ["ap_fig_payable", formatCurrency(sum(leads.filter((lead) => lead.win_confirmed_at && !lead.commission_paid_at), (lead) => lead.commission))],
   ];
   return (
     <div id="pd-figures" className="hub-figures">

@@ -98,6 +98,11 @@ def _encoded_detail_params(params):
     return encoded if len(encoded) <= 1000 else ""
 
 
+def changes(values: dict) -> str:
+    """Field names with their values, as a person would write them down."""
+    return ", ".join(f"{name}: {'—' if value in (None, '') else value}" for name, value in values.items())
+
+
 def log(user, action: str, entity: str = "", entity_id: str = "", detail: str = "",
         ip: str = "", *, detail_key: str = "", detail_params=None):
     """Write one audit log entry. Silently absorbs DB errors so it never breaks flow.

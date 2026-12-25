@@ -35,6 +35,7 @@ from api import lead_stages  # noqa: E402
 from api import bonus_awards  # noqa: E402
 from api import bonus_defs  # noqa: E402
 from api import partner_bonuses  # noqa: E402
+from api import products  # noqa: E402
 from api import settings_api  # noqa: E402
 from api.db import get_conn  # noqa: E402
 from api.postgres import system_context  # noqa: E402
@@ -313,17 +314,19 @@ LEADS = [
 # Upper bound on the demo board: a believable board has to show four
 # registration decisions AND an occupant on each sales stage. Still small enough to read as one real week.
 MAX_DEMO_LEADS = 12
+# Longer than the oldest demo lead has been waiting.
+ACCOUNT_AGE_DAYS = 45
 
 SPARE_LEADS = [
     {
         "key": "ekomedia",
         "partner_key": "silver",
-        "client_name": "Marek Zielinski",
+        "client_name": "Marek Zieliński",
         "client_email": "m.zielinski@ekomedia-poznan.example",
         "client_phone": "+48 000 000 015",
-        "company": "EkoMedia Poznan sp. z o.o.",
+        "company": "EkoMedia Poznań sp. z o.o.",
         "value": 31000,
-        "notes": "Pytaja o modul raportowania sprzedazy dla sieci punktow.",
+        "notes": "Pytają o moduł raportowania sprzedaży dla sieci punktów.",
         "sector": "Handel",
         "nip_raw": "0000001100",
         "website_raw": "ekomedia-poznan.example",
@@ -555,6 +558,23 @@ DEMO_TIERS = [
 ]
 
 
+# What a partner can pick when submitting a lead.
+DEMO_PRODUCTS = [
+    {"name": "Wdrożenie ERP", "name_en": "ERP implementation", "category": "Wdrożenie", "base_price": 45000},
+    {"name": "System CRM", "name_en": "CRM system", "category": "Licencja", "base_price": 18000},
+    {"name": "Szkolenie zespołu", "name_en": "Team training", "category": "Usługa", "base_price": 6000},
+    {"name": "Opieka serwisowa", "name_en": "Support plan", "category": "Wsparcie", "base_price": 2400},
+]
+
+
+def _ensure_demo_products(producer):
+    """Offer the demo products; a product the producer already has stays as it is."""
+    existing = {product["name"].casefold() for product in products.get_all(producer)}
+    for order, spec in enumerate(DEMO_PRODUCTS):
+        if spec["name"].casefold() not in existing:
+            products.create_product({**spec, "offered": 1, "sort_order": order}, producer)
+
+
 def _ensure_demo_tiers(producer):
     """Return {tier name: id}, creating the demo tiers that do not exist yet."""
     existing = {tier["name"]: tier["id"] for tier in commission_tiers.get_all()}
@@ -570,6 +590,7 @@ def _create_accounts():
     producer = create_user(dict(PRODUCER))
 
     tier_ids = _ensure_demo_tiers(producer)
+    _ensure_demo_products(producer)
 
     partners = {}
     for spec in PARTNERS:
@@ -674,10 +695,16 @@ def _create_leads(partners, active_leads):
 
 
 def _backdate_leads(lead_ids, active_leads):
-    """Spread submission dates so age/deadline columns show a real range."""
+    """Spread submission dates so age/deadline columns show a real range.
+
+    The accounts are moved back too: a partner joins before the first lead."""
     conn = get_conn()
     try:
         now = datetime.utcnow()
+        conn.execute(
+            "UPDATE users SET created_at=? WHERE email LIKE ?",
+            ((now - timedelta(days=ACCOUNT_AGE_DAYS)).isoformat(), f"%@{DEMO_EMAIL_DOMAIN}"),
+        )
         for spec in active_leads:
             days_ago = spec.get("days_ago")
             if not days_ago:

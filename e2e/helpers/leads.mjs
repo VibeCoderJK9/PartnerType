@@ -2,7 +2,7 @@ import { expect } from '@playwright/test';
 
 import { makeValidNip } from './auth.mjs';
 
-/** A fresh demo starts with an empty catalogue, and a lead needs a product. Needs a signed-in admin. */
+/** A lead needs a product, so add one when none is offered. Needs a signed-in admin. */
 export async function ensureProduct(page) {
   const response = await page.request.get('/api/products');
   expect(response.ok()).toBeTruthy();

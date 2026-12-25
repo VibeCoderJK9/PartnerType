@@ -215,7 +215,7 @@ def update_bonus(bonus_id, data, user):
         params.append(bonus_id)
         conn.execute(f"UPDATE bonus_definitions SET {', '.join(updates)} WHERE id=?", params)
         conn.commit()
-        audit.log(user, "bonus.update", "bonus_def", str(bonus_id), str(data))
+        audit.log(user, "bonus.update", "bonus_def", str(bonus_id), audit.changes(data))
         return get_by_id(bonus_id)
     finally:
         conn.close()

@@ -31,7 +31,7 @@ export function useKnowledge() {
 export function useFileSize() {
   const { formatNumber } = useI18n();
   return (bytes: number) => {
-    if (bytes < MB) return `${formatNumber(Math.max(1, Math.round(bytes / 1024)))} KB`;
+    if (bytes < MB) return `${formatNumber(bytes > 0 ? Math.max(1, Math.round(bytes / 1024)) : 0)} KB`;
     const size = bytes / MB;
     return `${formatNumber(size < 10 ? Math.round(size * 10) / 10 : Math.round(size))} MB`;
   };

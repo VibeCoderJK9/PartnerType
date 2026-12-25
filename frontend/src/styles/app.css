@@ -547,6 +547,20 @@ ul.notif-list {
     gap: 8px;
   }
 
+  /* The whole name of the screen, on two lines if it needs them. */
+  .header-left .page-heading {
+    font-size: 1rem;
+    line-height: 1.25;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  /* Pinned here, the buttons would cover the client's name. */
+  .data-table--sticky-actions :is(th, td):last-child {
+    position: static;
+    box-shadow: none;
+  }
+
   .header-right {
     display: contents;
   }
@@ -1061,6 +1075,41 @@ input[type="file"].form-input::file-selector-button {
 
 .copy-row {
   margin-block: 8px;
+}
+
+/* ─── Space between neighbours ─── */
+.tab-pane > .card + .card,
+#affiliate-card + .card,
+#affiliate-links-card + .card {
+  margin-top: 20px;
+}
+
+:is(p, .form-hint) + .form-group,
+p + .btn {
+  margin-top: 14px;
+}
+
+.spaced-form > .form-group,
+.spaced-form > .btn {
+  margin-top: 14px;
+}
+
+.card:not(.two-factor) > .card-body > p + div {
+  margin-top: 12px;
+}
+
+td > .text-xs + .btn {
+  margin-top: 6px;
+}
+
+/* Figures that do not fill the last row leave plain card colour behind, not the colour of the lines. */
+.kpi-grid {
+  overflow: hidden;
+  background: var(--bg-secondary);
+}
+
+.kpi-grid > * {
+  box-shadow: 0 0 0 1px var(--border-default);
 }
 
 .inline-form > .btn {

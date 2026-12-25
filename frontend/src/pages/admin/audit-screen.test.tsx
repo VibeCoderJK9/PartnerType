@@ -25,7 +25,7 @@ describe("Change history", () => {
     expect(who).toContain("Test Admin");
     expect(who).toContain("Administrator");
     expect([change, object, id, detail, ip]).toEqual([
-      "Lead accepted", "lead", "LD-001", entry.detail, "10.0.0.1",
+      "Lead accepted", "Lead", "LD-001", entry.detail, "10.0.0.1",
     ]);
     expect(el("audit-total")).toHaveTextContent("1 entry");
   });
@@ -39,6 +39,11 @@ describe("Change history", () => {
       }]),
     });
     expect(await screen.findByText("Jan → More information requested")).toBeInTheDocument();
+  });
+
+  it("names the kind of record in the reader's language and shows an unknown one as it is", async () => {
+    open({ [`GET ${first}`]: page(["lead_stage", "bonus_def", "new_kind"].map((entity, id) => ({ ...entry, id, entity }))) }, { lang: "pl" });
+    await waitFor(() => expect(cells().map((row) => row[3])).toEqual(["Etap leada", "Bonus", "new_kind"]));
   });
 
   it("names the moves of a lead through the funnel and the plugins", () => {

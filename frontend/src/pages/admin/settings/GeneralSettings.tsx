@@ -218,6 +218,7 @@ function LogoSettings() {
         <input
           id="st-logo-file"
           type="file"
+          className="form-input"
           aria-label={t("st_logo_choose")}
           accept="image/png,image/jpeg"
           onChange={(e) => void upload(e.target.files?.[0])}

@@ -228,7 +228,7 @@ def update_stage(stage_id, data, user):
     if not data:
         raise ValueError(t("No data to update."))
 
-    audit_detail = str(data)
+    audit_detail = audit.changes(data)
 
     conn = get_conn()
     try:

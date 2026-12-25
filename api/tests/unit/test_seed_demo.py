@@ -16,7 +16,7 @@ from collections import Counter
 import pytest
 
 import scripts.seed_demo as seed_demo
-from api import lead_stages
+from api import lead_stages, products
 from api.db import get_conn
 
 
@@ -326,6 +326,28 @@ class TestWorkingDatabaseIsolation:
         # asserting it stays absent fails loudly on that kind of regression.
         sentinel_path = tempfile.mktemp(suffix=".sentinel.db")
         assert not os.path.exists(sentinel_path)
+
+
+class TestReadyToClickThrough:
+    def test_a_partner_has_products_to_choose_from(self, seeded_db):
+        offered = [p for p in products.get_all({"role": "admin"}) if p["offered"] and p["active"]]
+        assert sorted(p["name"] for p in offered) == sorted(
+            spec["name"] for spec in seed_demo.DEMO_PRODUCTS)
+        assert all(p["name_en"] and p["base_price"] for p in offered)
+
+    def test_products_the_producer_already_offers_stay_as_they_are(self, test_db_path, admin_user):
+        name = seed_demo.DEMO_PRODUCTS[0]["name"]
+        mine = products.create_product(
+            {"name": name, "category": "Usługa", "base_price": 7}, admin_user)
+        seed_demo.main()
+        assert products.get_by_id(mine["id"])["base_price"] == 7
+
+    def test_accounts_are_older_than_their_first_lead(self, seeded_db):
+        with get_conn() as conn:
+            early = conn.execute(
+                """SELECT COUNT(*) FROM leads l JOIN users u ON u.id = l.partner_id
+                   WHERE l.created_at < u.created_at""").fetchone()[0]
+        assert early == 0
 
 
 def test_demo_contact_data_is_obviously_fictional():

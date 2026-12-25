@@ -1489,6 +1489,8 @@ def _commission_projection(row, data, target_stage):
         "total_percent": None,
         "queue_share": None,
         "context": None,
+        "context_key": None,
+        "context_params": None,
     }
     is_win = bool(target_stage and target_stage["kind"] == "win")
 
@@ -1529,6 +1531,8 @@ def _commission_projection(row, data, target_stage):
         "total_percent": forecast["total_percent"],
         "queue_share": forecast["queue_share"],
         "context": forecast["context"],
+        "context_key": forecast["context_key"],
+        "context_params": forecast["context_params"],
     })
     return projection
 
@@ -1869,7 +1873,8 @@ def update_lead(lead_id: str, user: dict, data: dict,
                               detail_params={"client": client_name,
                                              "status_key": f"reg_status_{new_registration}"})
                 elif "status" in data:
-                    detail = f"{client_name} → {data['status']}"
+                    stage_name = target_stage["name"] if target_stage else data["status"]
+                    detail = f"{client_name} → {stage_name}"
                     if commission_context:
                         detail += f" | {commission_context}"
                     action_key = (
@@ -1882,10 +1887,10 @@ def update_lead(lead_id: str, user: dict, data: dict,
                     if commission_context:
                         audit.log(
                             user, action_key, "lead", lead_id, detail,
-                            detail_key=commission_projection.get("context_key"),
+                            detail_key=commission_projection["context_key"] or "",
                             detail_params={
                                 "client": client_name,
-                                "stage": data["status"],
+                                "stage": stage_name,
                                 **(commission_projection.get("context_params") or {}),
                             },
                         )

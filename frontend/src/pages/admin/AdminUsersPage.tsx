@@ -182,7 +182,7 @@ function InviteMember({ onClose, onInvited }: { onClose: () => void; onInvited: 
           onClose={onClose}
         />
       ) : (
-        <form onSubmit={(event) => void send(event)} noValidate>
+        <form className="spaced-form" onSubmit={(event) => void send(event)} noValidate>
           <p className="text-sm text-secondary">{t("osoba_dostanie_link_ktorym_sama_ustawi_sobie_has")}</p>
           <FormField label={t("imie_i_nazwisko_2")} htmlFor="invite-name" required>
             <TextInput id="invite-name" placeholder={t("ph_full_name")} value={name} onChange={(event) => setName(event.target.value)} />

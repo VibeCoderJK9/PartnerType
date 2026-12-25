@@ -111,7 +111,7 @@ describe("Admin operations screens (settings, users, profile)", () => {
     await user.type(document.getElementById("p-price") as HTMLElement, "10000");
     await user.click(document.getElementById("product-save-btn") as HTMLElement);
     await waitFor(() => expect(document.getElementById("products-tbody")).toHaveTextContent("ERP rollout"));
-    await user.click(screen.getByRole("button", { name: "Yes" }));
+    await user.click(screen.getByRole("button", { name: "Hide ERP rollout from partners" }));
     await user.click(screen.getByRole("button", { name: "Edit" }));
     await user.click(document.getElementById("product-save-btn") as HTMLElement);
     await user.click(screen.getByRole("button", { name: "Withdraw" }));

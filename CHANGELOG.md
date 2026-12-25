@@ -15,7 +15,7 @@ All notable changes to this project are documented here. The format follows
 
 A new React interface, a FastAPI server, partner named links, discount codes, outgoing webhooks and
 affiliate orders to review. Database migrations `0023_affiliate_coupons` to
-`0029_knowledge_object_storage` are applied automatically on start; webhooks start once an
+`0030_default_stage_names_en` are applied automatically on start; webhooks start once an
 administrator adds and switches on an address.
 
 ### Upgrading from 0.2.0
@@ -150,6 +150,16 @@ administrator adds and switches on an address.
 
 ### Fixed
 
+- The change history reads as text: kinds of records have names, products, stages, tiers and bonuses
+  are described by their fields and values, and a won lead shows its stage and rate in the reader's
+  language.
+- The default lead stages have English names in the English interface
+  (`0030_default_stage_names_en`); stages with a name of their own keep it.
+- The two-step sign-in screen puts the cursor in the code field, says that a backup code works too
+  and asks for a code when the field is empty.
+- On a phone, long page titles wrap to a second line and wide tables slide inside their card.
+- The commissions card on the dashboard opens the tab with partner rates, partner revenue counts won
+  deals only, and the question before confirming wins states their number and amount.
 - `scripts/safe-update.sh` prints rollback steps that fit the backup it took. Its own database dump is
   now `pre-update-*.sql.gz`, recreates the whole database when loaded, and, like the archives of
   `scripts/backup.sh`, is readable by its owner only.

@@ -152,7 +152,7 @@ describe("Partner core screens (dashboard, leads, new lead, earnings)", () => {
       </MemoryRouter>,
     );
     await waitFor(() => expect(document.getElementById("earnings-content")?.querySelector(".spinner")).toBeNull());
-    expect(document.querySelector(".page-title")).toBeTruthy();
+    expect(document.querySelector(".page-heading")).toBeTruthy();
     expect(screen.getByText("6%")).toBeInTheDocument();
   });
 

@@ -163,7 +163,7 @@ def update_tier(tier_id, data, user):
         params.append(tier_id)
         conn.execute(f"UPDATE commission_tiers SET {', '.join(updates)} WHERE id=?", params)
         conn.commit()
-        audit.log(user, "tier.update", "tier", str(tier_id), str(data))
+        audit.log(user, "tier.update", "tier", str(tier_id), audit.changes(data))
         return get_by_id(tier_id)
     finally:
         conn.close()

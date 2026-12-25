@@ -85,7 +85,6 @@ export function PartnerEarningsPage() {
     <AppShell
       area="partner"
       heading={t("earn_heading")}
-      headingClassName="page-title"
       headerActions={
         <a className="btn btn-secondary btn-sm" href="/api/export/commissions" download>
           CSV
