@@ -21,7 +21,7 @@ Then open http://localhost:8000. The demo accounts are printed in the log.
 
 ## Run the tests
 
-Requirements: Docker with Compose v2, Python 3.12, Node.js 22.
+Requirements: Docker with Compose v2, Python 3.12, Node.js 26.
 
 ```sh
 pip install -r requirements-dev.txt

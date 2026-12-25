@@ -158,7 +158,7 @@ class TestLogin:
 def _wrong_code(secret):
     """Six digits that no current step of this secret accepts."""
     totp = pyotp.TOTP(secret)
-    valid = {totp.at(time.time(), offset) for offset in (-1, 0, 1)}
+    valid = {totp.at(time.time(), counter_offset=offset) for offset in (-1, 0, 1)}
     return next(c for c in ("000000", "111111", "222222", "333333") if c not in valid)
 
 
@@ -250,7 +250,7 @@ class TestCodeReuse:
         now = time.time()
 
         assert mfa.verify_for_login(admin_user["id"], totp.at(now)) is True
-        assert mfa.verify_for_login(admin_user["id"], totp.at(now, -1)) is False
+        assert mfa.verify_for_login(admin_user["id"], totp.at(now, counter_offset=-1)) is False
 
     def test_a_code_seen_at_one_login_cannot_finish_the_next(self, admin_user):
         secret, _codes = _enrol(admin_user)

@@ -8,7 +8,7 @@ The boundaries every change must respect. Read this before your first contributi
   multiple worker processes (`uvicorn_server.py`, default 2). There is no runtime schema creation
   and no demo seeding.
 - The browser UI is a React 19 + TypeScript + Vite single-page application in `frontend/`, compiled
-  inside a pinned Node 22 Docker build stage into `dist/app` and served under strict CSP from the
+  inside a pinned Node 26 Docker build stage into `dist/app` and served under strict CSP from the
   application root (`/`). Legacy `.html` paths redirect/alias cleanly inside the SPA router. The
   only plain script remaining under `js/` is `js/pt-ref.js`, the external storefront referral snippet.
 - Operator commands live in `tools/instance.py` (see `docs/operations/INSTANCES.md`). Migration
