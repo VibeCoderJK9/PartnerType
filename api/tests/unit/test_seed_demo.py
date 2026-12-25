@@ -9,7 +9,6 @@ The pipeline-coverage tests read ``api.lead_stages`` rather than literal status
 words, so a renamed stage cannot pass vacuously.
 """
 import os
-import tempfile
 import time
 from collections import Counter
 
@@ -281,7 +280,7 @@ class TestLevelTierAgreement:
 
 
 class TestWorkingDatabaseIsolation:
-    def test_routine_never_writes_the_working_database_path(self, test_db_path):
+    def test_routine_never_writes_the_working_database_path(self, test_db_path, tmp_path):
         import api.db as db_module
 
         real_working_path = os.path.join(
@@ -324,8 +323,7 @@ class TestWorkingDatabaseIsolation:
 
         # A distinct sentinel path a hardcoded fallback would plausibly hit;
         # asserting it stays absent fails loudly on that kind of regression.
-        sentinel_path = tempfile.mktemp(suffix=".sentinel.db")
-        assert not os.path.exists(sentinel_path)
+        assert not (tmp_path / "sentinel.db").exists()
 
 
 class TestReadyToClickThrough:
