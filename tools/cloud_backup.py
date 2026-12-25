@@ -55,9 +55,24 @@ def dump_postgres(database_url: str, pg_dump_bin: str = "pg_dump") -> bytes:
 
 
 def restore_postgres(database_url: str, sql_bytes: bytes, psql_bin: str = "psql") -> None:
-    """Restore a SQL dump into PostgreSQL using `psql -v ON_ERROR_STOP=1`."""
-    result = subprocess.run(
-        [psql_bin, "-v", "ON_ERROR_STOP=1", database_url],
+    """Load a SQL dump into an empty PostgreSQL database, all of it or nothing.
+
+    Over existing tables the dump would stop at the first one, and tables newer
+    than the dump would stay behind and block the next migration.
+    """
+    tables = subprocess.run(
+        [psql_bin, "-v", "ON_ERROR_STOP=1", "-Atc",
+         "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'", database_url],
+        capture_output=True,
+        check=False,
+    )
+    if tables.returncode == 0 and tables.stdout.strip() != b"0":
+        raise RuntimeError(
+            "The target database already has tables. Create an empty database, "
+            "point MIGRATION_DATABASE_URL at it and restore again."
+        )
+    result = tables if tables.returncode else subprocess.run(
+        [psql_bin, "-v", "ON_ERROR_STOP=1", "--single-transaction", database_url],
         input=sql_bytes,
         capture_output=True,
         check=False,

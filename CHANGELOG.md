@@ -5,11 +5,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-Partner named links, discount codes, outgoing webhooks and affiliate orders to review. Database
-migrations `0023_affiliate_coupons`, `0024_webhooks`, `0025_affiliate_campaigns`,
-`0026_affiliate_fraud_flags`, `0027_webhook_order_events` and `0028_agent_conversations` are
-applied automatically on start; webhooks start once an administrator adds and switches on an
-address.
+## [0.3.0] - 2026-12-25
+
+A new React interface, a FastAPI server, partner named links, discount codes, outgoing webhooks and
+affiliate orders to review. Database migrations `0023_affiliate_coupons` to
+`0029_knowledge_object_storage` are applied automatically on start; webhooks start once an
+administrator adds and switches on an address.
+
+### Upgrading from 0.2.0
+
+- Installations made with `tools/instance.py` or the bundled Compose files need no change of their
+  own: `tools.instance … upgrade --image …` or `scripts/safe-update.sh` moves the data over.
+- A Compose file of your own that names the start command must replace
+  `gunicorn --config gunicorn.conf.py 'server:create_app()'` with `python uvicorn_server.py`.
+- Take a backup first. Going back to 0.2.0 means restoring that backup; `scripts/safe-update.sh`
+  takes one and prints the exact steps.
 
 ### Added
 
@@ -134,6 +144,11 @@ address.
 
 ### Fixed
 
+- `scripts/safe-update.sh` prints rollback steps that fit the backup it took. Its own database dump is
+  now `pre-update-*.sql.gz`, recreates the whole database when loaded, and, like the archives of
+  `scripts/backup.sh`, is readable by its owner only.
+- `scripts/restore.sh` loads a backup completely or leaves the database as it was, and asks for an
+  empty database when the target already has tables.
 - The Settings screen edits lead stages, lead and registration fields, partner tiers and bonus
   definitions again, and shows company details, partner links, the company logo and plugin options.
   The second-factor requirement, the review deadline and the duplicate queue are saved under the
