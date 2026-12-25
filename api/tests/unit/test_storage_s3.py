@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
+import uvicorn_server
 from api.storage import ObjectStorage, S3Config, StorageError, storage_from_env
 
 
@@ -226,3 +227,29 @@ def test_sigv4_crud_streaming_and_listing(fake_s3, monkeypatch, tmp_path):
     state.fail_next_status = 500
     with pytest.raises(StorageError):
         store.put_object(key, b"x")
+
+
+def _s3_env(monkeypatch, endpoint):
+    monkeypatch.setenv("PARTNERTYPE_S3_ENDPOINT", endpoint)
+    monkeypatch.setenv("PARTNERTYPE_S3_BUCKET", "pt-new")
+    monkeypatch.setenv("PARTNERTYPE_S3_ACCESS_KEY", "pt-access")
+    monkeypatch.setenv("PARTNERTYPE_S3_SECRET_KEY", "test-secret")
+
+
+def test_the_server_creates_a_missing_bucket_before_it_takes_traffic(fake_s3, monkeypatch):
+    endpoint, _state = fake_s3
+    _s3_env(monkeypatch, endpoint)
+    seen = []
+    monkeypatch.setattr(
+        "uvicorn.run", lambda *_a, **_k: seen.append(storage_from_env().head_bucket()))
+    uvicorn_server.main()
+    assert seen == [True]
+
+
+@pytest.mark.parametrize("endpoint", ["http://127.0.0.1:1", "not an address"])
+def test_the_server_starts_when_the_storage_cannot_be_prepared(monkeypatch, endpoint):
+    _s3_env(monkeypatch, endpoint)
+    started = []
+    monkeypatch.setattr("uvicorn.run", lambda *_a, **_k: started.append(True))
+    uvicorn_server.main()
+    assert started == [True]

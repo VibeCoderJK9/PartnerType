@@ -63,7 +63,7 @@ export function DataTable<T>({
   }
 
   return (
-    <div className="table-wrap">
+    <div className="table-wrap table-scroll">
       <table className="data-table" id={tableId}>
         <thead>
           <tr>

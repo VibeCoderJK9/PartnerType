@@ -228,63 +228,66 @@ export function AdminSettingsPage() {
             </Button>
           }
         >
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>{t("form_lead_product")}</th>
-                <th>SKU</th>
-                <th>{t("st_base_price")}</th>
-                <th>{t("col_status")}</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody id="products-tbody">
-              {products.length === 0 ? (
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead>
                 <tr>
-                  <td colSpan={5} className="table-empty">
-                    {t("products_none")}
-                  </td>
+                  <th>{t("form_lead_product")}</th>
+                  <th>SKU</th>
+                  <th>{t("st_base_price")}</th>
+                  <th>{t("oferowany_partnerom")}</th>
+                  <th />
                 </tr>
-              ) : (
-                products.map((p) => {
-                  const displayName = lang === "en" && p.name_en ? p.name_en : p.name;
-                  const on = Number(p.offered) === 1;
-                  return (
-                    <tr key={p.id}>
-                      <td>
-                        <strong>{displayName}</strong>
-                        {Number(p.active) === 0 ? (
-                          <div className="text-xs text-muted">{t("products_archived")}</div>
-                        ) : null}
-                      </td>
-                      <td>{p.code || "—"}</td>
-                      <td>{p.base_price != null ? formatCurrency(p.base_price) : "—"}</td>
-                      <td>
-                        <Button
-                          type="button"
-                          variant={on ? "primary" : "secondary"}
-                          size="sm"
-                          onClick={() => void toggleOffered(p)}
-                        >
-                          {on ? t("products_yes") : t("products_no")}
-                        </Button>
-                      </td>
-                      <td>
-                        <div className="action-row">
-                          <Button type="button" variant="secondary" size="sm" onClick={() => openEditProduct(p)}>
-                            {t("products_edit")}
+              </thead>
+              <tbody id="products-tbody">
+                {products.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="table-empty">
+                      {t("products_none")}
+                    </td>
+                  </tr>
+                ) : (
+                  products.map((p) => {
+                    const displayName = lang === "en" && p.name_en ? p.name_en : p.name;
+                    const on = Number(p.offered) === 1;
+                    return (
+                      <tr key={p.id}>
+                        <td>
+                          <strong>{displayName}</strong>
+                          {Number(p.active) === 0 ? (
+                            <div className="text-xs text-muted">{t("products_archived")}</div>
+                          ) : null}
+                        </td>
+                        <td>{p.code || "—"}</td>
+                        <td>{p.base_price != null ? formatCurrency(p.base_price) : "—"}</td>
+                        <td>
+                          <Button
+                            type="button"
+                            variant={on ? "primary" : "secondary"}
+                            size="sm"
+                            aria-label={t(on ? "products_hide_aria" : "products_offer_aria", { name: displayName })}
+                            onClick={() => void toggleOffered(p)}
+                          >
+                            {on ? t("products_yes") : t("products_no")}
                           </Button>
-                          <Button type="button" variant="danger" size="sm" onClick={() => void archiveProduct(p)}>
-                            {t("products_withdraw")}
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+                        </td>
+                        <td>
+                          <div className="action-row">
+                            <Button type="button" variant="secondary" size="sm" onClick={() => openEditProduct(p)}>
+                              {t("products_edit")}
+                            </Button>
+                            <Button type="button" variant="danger" size="sm" onClick={() => void archiveProduct(p)}>
+                              {t("products_withdraw")}
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
         </Card>
       </section>
 

@@ -10,7 +10,7 @@ place for the two to disagree.
 """
 import pytest
 
-from api import audit
+from api import audit, commission_tiers, lead_stages, partner_bonuses, products
 from api.db import get_conn
 
 # Captured at import time, before the autouse mute_side_effects fixture
@@ -99,3 +99,31 @@ class TestTranslatableDetails:
 
         assert entries[0]["detail_key"] == ""
         assert entries[0]["detail_params"] == {}
+
+
+class TestDetailsReadAsText:
+    """The journal shows names and values, never the way the program stores them."""
+
+    def _latest(self, action):
+        return next(row for row in audit.get_logs()[1] if row["action"] == action)
+
+    def test_products_and_settings_of_stages_and_tiers(self, admin_user):
+        product = products.create_product(
+            {"name": "Szkolenie", "category": "Usługa", "base_price": 6000}, admin_user)
+        products.update_product(product["id"], {"base_price": 6500}, admin_user)
+        stage = lead_stages.create_stage({"name": "Audyt"}, admin_user)
+        lead_stages.update_stage(stage["id"], {"name": "Analiza", "color": "#112233"}, admin_user)
+        tier = commission_tiers.get_all()[0]
+        commission_tiers.update_tier(tier["id"], {"name": "Starter"}, admin_user)
+
+        assert self._latest("product.create")["detail"] == "Szkolenie"
+        assert self._latest("product.update")["detail"] == "base_price: 6000.0 → base_price: 6500.0"
+        assert self._latest("stage.update")["detail"] == "name: Analiza, color: #112233"
+        assert self._latest("tier.update")["detail"] == "name: Starter"
+
+    def test_a_new_partner_tier_is_named_in_the_readers_language(self, admin_user, partner_user):
+        tier = commission_tiers.get_all()[0]
+        partner_bonuses.update_tier(partner_user["id"], tier["id"], admin_user)
+        entry = self._latest("partner.tier")
+        assert entry["detail_key"] == "audit_detail_partner_tier"
+        assert entry["detail_params"] == {"tier": tier["name"], "rate": f"{tier['base_rate']:g}"}

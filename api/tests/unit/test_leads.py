@@ -10,6 +10,7 @@ import math
 
 import pytest
 
+from api import lead_stages
 import api.audit as audit
 import api.email_service as mailer
 import api.notifications as notif
@@ -872,6 +873,25 @@ class TestLeadUpdateSideEffects:
         update_lead(lead["id"], admin_user, {"commission": 1234})
 
         assert notif.create_notification.call_count == 0
+
+    def test_the_journal_names_the_stage_and_keeps_the_sentence_translatable(
+        self, admin_user, sample_lead,
+    ):
+        names = {stage["key"]: stage["name"] for stage in lead_stages.get_all()}
+        assert names["negotiation"] != "negotiation"
+        update_lead(sample_lead["id"], admin_user, {"registration_status": "accepted"})
+        audit.log.reset_mock()
+        update_lead(sample_lead["id"], admin_user, {"status": "negotiation"})
+        assert audit.log.call_args.args[4].endswith(f"→ {names['negotiation']}")
+
+        update_lead(sample_lead["id"], admin_user, {"status": "won"})
+        call = audit.log.call_args
+        assert call.args[4].split(" | ")[0].endswith(f"→ {names['won']}")
+        assert call.kwargs["detail_key"] == "audit_detail_commission_context"
+        assert call.kwargs["detail_params"] == {
+            "client": sample_lead["client_name"], "stage": names["won"],
+            "tier": "Gold", "rate": "7", "share": "100",
+        }
 
     def test_audit_action_key_differs_by_decision(
         self, admin_user, partner_user

@@ -36,7 +36,6 @@ function useNarrow() {
 export interface AppShellProps {
   area: Area;
   heading: string;
-  headingClassName?: string;
   headerActions?: ReactNode;
   children: ReactNode;
   onLoggedOut?: () => void;
@@ -45,7 +44,6 @@ export interface AppShellProps {
 export function AppShell({
   area,
   heading,
-  headingClassName = "page-heading",
   headerActions,
   children,
   onLoggedOut,
@@ -204,7 +202,7 @@ export function AppShell({
             >
               <Menu size={18} aria-hidden="true" />
             </button>
-            <h1 className={headingClassName}>{heading}</h1>
+            <h1 className="page-heading">{heading}</h1>
           </div>
 
           <div className="header-right">

@@ -157,7 +157,7 @@ export function AdminAnalyticsPage() {
               ? null
               : pluralize(channel.median_days_to_first_lead, "unit_day"),
           note: t("an_time_to_first_note") + t("an_time_to_first_note2"),
-          empty: t("an_time_to_first_empty"),
+          empty: t(channel.partners_activated ? "an_time_to_first_older" : "an_time_to_first_empty"),
         },
         {
           label: t("an_open_pipeline"),

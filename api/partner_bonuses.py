@@ -218,7 +218,9 @@ def update_tier(partner_id, tier_id, user):
         conn.execute("UPDATE users SET tier_id=? WHERE id=?", (tier_id, partner_id))
         conn.commit()
         audit.log(user, "partner.tier", "partner", str(partner_id),
-                  f"Tier → {tier['name']} ({tier['base_rate']}%)")
+                  f"tier: {tier['name']} ({tier['base_rate']:g}%)",
+                  detail_key="audit_detail_partner_tier",
+                  detail_params={"tier": tier["name"], "rate": f"{tier['base_rate']:g}"})
         return get_partner_summary(partner_id)
     finally:
         conn.close()

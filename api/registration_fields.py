@@ -147,7 +147,7 @@ def update_field(field_id, data, user):
         conn.commit()
     finally:
         conn.close()
-    audit.log(user, "reg_field.update", "registration_field", str(field_id), str(data))
+    audit.log(user, "reg_field.update", "registration_field", str(field_id), audit.changes(data))
     return get_by_id(field_id)
 
 

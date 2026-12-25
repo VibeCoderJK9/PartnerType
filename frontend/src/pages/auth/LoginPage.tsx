@@ -50,7 +50,7 @@ export function LoginPage() {
 
     if (mfaChallenge) {
       if (!mfaCode.trim()) {
-        setErrorMsg(t("mfa_code_label"));
+        setErrorMsg(t("err_fill_all_fields"));
         return;
       }
       setSubmitting(true);
@@ -216,8 +216,10 @@ export function LoginPage() {
                   className="form-input"
                   value={mfaCode}
                   onChange={(e) => setMfaCode(e.target.value)}
+                  autoFocus
                   required
                 />
+                <p className="form-hint">{t("mfa_backup_hint")}</p>
               </div>
             ) : (
               <>
@@ -287,16 +289,18 @@ export function LoginPage() {
 
             <button type="submit" className="btn btn-primary btn-full btn-lg" id="login-btn" disabled={submitting}>
               <LogIn size={16} aria-hidden="true" />
-              <span>{t("login_btn")}</span>
+              <span>{t(mfaChallenge ? "mfa_login_btn" : "login_btn")}</span>
             </button>
 
-            <p className="text-sm text-tertiary" style={{ textAlign: "center", marginTop: 16 }}>
-              <span>{t("auth_no_account")}</span>{" "}
-              <Link to="/register" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                <span>{t("auth_register_partner")}</span>
-                <ArrowRight size={14} aria-hidden="true" />
-              </Link>
-            </p>
+            {mfaChallenge ? null : (
+              <p className="text-sm text-tertiary" style={{ textAlign: "center", marginTop: 16 }}>
+                <span>{t("auth_no_account")}</span>{" "}
+                <Link to="/register" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                  <span>{t("auth_register_partner")}</span>
+                  <ArrowRight size={14} aria-hidden="true" />
+                </Link>
+              </p>
+            )}
           </form>
         </div>
       </div>

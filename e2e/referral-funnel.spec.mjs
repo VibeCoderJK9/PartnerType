@@ -140,7 +140,7 @@ test.describe('Core referral funnel (lead -> won -> commission -> payout)', () =
     await login(page, { ...DEMO_USERS.partnerSilver, lang });
     await page.goto('/pages/partner/earnings.html', { waitUntil: 'domcontentloaded' });
     await expect(page.locator('html')).toHaveAttribute('lang', lang);
-    await expect(page.locator('.page-title')).toHaveText(t(lang, 'earn_heading'));
+    await expect(page.locator('.page-heading')).toHaveText(t(lang, 'earn_heading'));
     await expect(page.locator('#earnings-content .spinner')).toHaveCount(0);
     await expect(page.locator('#earnings-content')).not.toBeEmpty();
   });

@@ -7,7 +7,7 @@ from api.postgres import Connection, system_context
 from api.i18n import t
 
 REJECTED_RETENTION_DAYS = 7
-SCHEMA_VERSION = '0029_knowledge_object_storage'
+SCHEMA_VERSION = '0030_default_stage_names_en'
 
 
 def get_conn():

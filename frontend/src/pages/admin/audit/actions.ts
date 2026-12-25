@@ -160,3 +160,14 @@ export function actionLook(action: string) {
   const [label, icon, tone] = Object.hasOwn(ACTIONS, action) ? ACTIONS[action]! : [null, Ellipsis, "info" as const];
   return { label, icon, tone };
 }
+
+/** The kinds of records with a name of their own on the screen (audit_entity_…). */
+const ENTITIES = new Set([
+  "user", "partner", "person", "lead", "lead_stage",
+  "product", "tier", "bonus_def", "bonus", "commission_payout",
+  "settings", "registration_field", "knowledge_document", "block", "agent",
+  "api_key", "oauth_grant", "oauth_client", "webhook_endpoint", "webhook_delivery",
+  "affiliate_conversion", "affiliate_link", "affiliate_coupon", "system",
+]);
+
+export const entityLabel = (entity: string) => (ENTITIES.has(entity) ? `audit_entity_${entity}` : undefined);

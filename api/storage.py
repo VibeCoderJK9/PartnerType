@@ -221,10 +221,11 @@ class ObjectStorage:
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise StorageError("Object storage is unreachable.") from exc
 
-    def ensure_bucket(self) -> None:
+    def ensure_bucket(self, timeout: int | None = None) -> None:
+        timeout = timeout or self.config.timeout
         req = self._signed_request("HEAD", None)
         try:
-            with self._opener.open(req, timeout=self.config.timeout):
+            with self._opener.open(req, timeout=timeout):
                 return
         except urllib.error.HTTPError as exc:
             if exc.code != 404:
@@ -234,7 +235,7 @@ class ObjectStorage:
 
         create_req = self._signed_request("PUT", None, body=b"")
         try:
-            with self._opener.open(create_req, timeout=self.config.timeout):
+            with self._opener.open(create_req, timeout=timeout):
                 return
         except urllib.error.HTTPError as exc:
             if exc.code not in (200, 409):
@@ -362,3 +363,17 @@ class ObjectStorage:
 def storage_from_env() -> ObjectStorage | None:
     cfg = S3Config.from_env()
     return ObjectStorage(cfg) if cfg is not None else None
+
+
+def prepare_bucket() -> None:
+    """Create the configured bucket when it is missing.
+
+    A failure leaves the server running without file storage: `/readyz` reports
+    it, and everything that needs only the database keeps working.
+    """
+    try:
+        store = storage_from_env()
+        if store is not None:
+            store.ensure_bucket(timeout=5)
+    except (StorageError, ValueError) as exc:
+        logger.warning("Object storage is not ready: %s", exc)

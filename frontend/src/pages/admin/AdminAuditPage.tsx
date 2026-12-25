@@ -4,7 +4,7 @@ import { AppShell } from "../../components/AppShell";
 import { Button, Card, FormField, SelectInput, TextInput } from "../../components/FormControls";
 import { useI18n } from "../../i18n";
 import { DATE_TIME } from "../../i18n/dateTime";
-import { actionLook, TONE_COLOR } from "./audit/actions";
+import { actionLook, entityLabel, TONE_COLOR } from "./audit/actions";
 import { DataRequests } from "./audit/DataRequests";
 import { ROLE_LABELS } from "./audit/roles";
 
@@ -186,6 +186,7 @@ export function AdminAuditPage() {
                         const color = TONE_COLOR[look.tone];
                         const detail = detailOf(log);
                         const role = log.user_role ?? "";
+                        const entity = entityLabel(log.entity ?? "");
                         return (
                           <tr key={log.id}>
                             <td className="text-xs text-tertiary nowrap">{formatDate(log.created_at, DATE_TIME)}</td>
@@ -202,7 +203,7 @@ export function AdminAuditPage() {
                                 {look.label ? t(look.label) : data.labels[log.action] || log.action}
                               </span>
                             </td>
-                            <td className="text-xs text-secondary">{log.entity || "—"}</td>
+                            <td className="text-xs text-secondary">{entity ? t(entity) : log.entity || "—"}</td>
                             <td className="text-xs text-secondary">{log.entity_id || "—"}</td>
                             <td>
                               <div className="audit-detail" title={detail}>

@@ -99,6 +99,11 @@ describe("Auth, registration, password reset, and OAuth consent pages", () => {
     await user.click(document.getElementById("login-btn") as HTMLElement);
 
     const codeInput = await screen.findByLabelText("Code from the app");
+    expect(codeInput).toHaveFocus();
+    expect(screen.getByText("No phone at hand? Enter one of your backup codes.")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Register/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Confirm code" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Fill in every field.");
     await user.type(codeInput, "123456");
     await user.click(document.getElementById("login-btn") as HTMLElement);
 

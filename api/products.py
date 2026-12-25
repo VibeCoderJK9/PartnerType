@@ -164,7 +164,7 @@ def create_product(data, user):
     finally:
         conn.close()
     product = get_by_id(product_id)
-    audit.log(user, "product.create", "product", str(product_id), f"∅ → {product}")
+    audit.log(user, "product.create", "product", str(product_id), product["name"])
     return product
 
 
@@ -206,7 +206,8 @@ def update_product(product_id, data, user):
         before = {key: previous.get(key) for key in changed}
         after = {key: product.get(key) for key in changed}
         audit.log(
-            user, "product.update", "product", str(product_id), f"{before} → {after}"
+            user, "product.update", "product", str(product_id),
+            f"{audit.changes(before)} → {audit.changes(after)}",
         )
     return product
 

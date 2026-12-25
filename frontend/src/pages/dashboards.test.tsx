@@ -56,8 +56,9 @@ describe("Producer dashboard", () => {
     expect(card("Overdue")).toHaveAttribute("href", "/admin/leads?overdue=1");
     expect(card("Waiting on partner").querySelector(".kpi-value")).toHaveTextContent("1");
     expect(card("Waiting on partner")).toHaveAttribute("href", "/admin/leads?registration_status=needs_info");
+    expect(card("Waiting on partner")).not.toHaveTextContent("10%");
     expect(digits(card("Accrued commissions").querySelector(".kpi-value")?.textContent)).toBe("1300");
-    expect(card("Accrued commissions")).toHaveAttribute("href", "/admin/commissions?tab=evidence");
+    expect(card("Accrued commissions")).toHaveAttribute("href", "/admin/commissions?tab=rates");
     expect(card("Accrued commissions")).not.toHaveTextContent("0%");
     expect(card("Partner-sourced revenue")).toHaveAttribute("href", "/admin/analytics");
   });
@@ -141,6 +142,16 @@ describe("Analytics", () => {
     expect(tile("Active partners")).toHaveTextContent("4");
     expect(screen.getByText("Partner channel health")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Export CSV" })).toHaveAttribute("href", "/api/export/leads");
+  });
+
+  it("says why the time to a first lead is missing when leads are older than the accounts", async () => {
+    const note = () => screen.getByText("Time to first lead").parentElement;
+    const channel = { ...figures.admin_stats.channel, median_days_to_first_lead: null };
+    const view = open({ channel: { ...channel, partners_activated: 0 } });
+    await waitFor(() => expect(note()).toHaveTextContent("No partner has submitted a lead yet."));
+    view.unmount();
+    open({ channel: { ...channel, partners_activated: 2 } });
+    await waitFor(() => expect(note()).toHaveTextContent("The first submissions are older than the partner accounts"));
   });
 
   it("splits the whole funnel, names included, empty parts too", async () => {

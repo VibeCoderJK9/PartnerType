@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import english from "../../locales/en.json";
 import polish from "../../locales/pl.json";
@@ -7,7 +7,8 @@ import { Modal } from "./components/Modal";
 import { Pagination } from "./components/FormControls";
 import { AdminCommissionsPage } from "./pages/admin/AdminCommissionsPage";
 import { AdminPartnersPage } from "./pages/admin/AdminPartnersPage";
-import { el, show } from "./test/harness";
+import { useFileSize } from "./pages/knowledge/DocumentList";
+import { el, Refusal, show } from "./test/harness";
 
 it("names shared controls in the reader's language", async () => {
   show(
@@ -30,9 +31,38 @@ it("does not tell which AI model answers, because the producer chooses it", () =
   }
 });
 
-it("opens the commission summary from the dashboard figure", async () => {
-  show(<AdminCommissionsPage />, { url: "/admin/commissions?tab=evidence" });
+it("opens the part of the commission screen that the address names", async () => {
+  const { unmount } = show(<AdminCommissionsPage />, { url: "/admin/commissions?tab=evidence" });
   await waitFor(() => expect(el("tab-evidence")).not.toHaveAttribute("hidden"));
+  unmount();
+  show(<AdminCommissionsPage />, { url: "/admin/commissions?tab=rates" });
+  await waitFor(() => expect(el("tab-rates")).not.toBeNull());
+});
+
+it("writes a won deal's commission like every other amount and says when a list is empty", async () => {
+  show(<AdminCommissionsPage />, {
+    lang: "pl",
+    routes: { "GET /api/payouts/pending-wins": { wins: [{ id: "LD-9", company: "MegaCorp", value: 62000, commission: 4340 }] } },
+  });
+  expect((await screen.findByText("MegaCorp")).closest("tr")).toHaveTextContent(/4\s?340,00\s?zł/);
+  expect(el("settlement-tbody")).toHaveTextContent(polish.messages.no_data);
+});
+
+it("says that commissions could not be read instead of showing none", async () => {
+  const { answers, user } = show(<AdminCommissionsPage />, {
+    routes: { "GET /api/payouts/pending-wins": new Refusal(500), "GET /api/payouts/outstanding": { partners: [] } },
+  });
+  const alert = await screen.findByRole("alert");
+  answers["GET /api/payouts/pending-wins"] = { wins: [{ id: "LD-9", company: "MegaCorp", value: 10, commission: 1 }] };
+  await user.click(within(alert).getByRole("button"));
+  await screen.findByText("MegaCorp");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("measures an empty knowledge base as empty", () => {
+  const Sizes = () => { const size = useFileSize(); return <p>{[0, 10, 4096].map(size).join(" | ")}</p>; };
+  show(<Sizes />);
+  expect(screen.getByText("0 KB | 1 KB | 4 KB")).toBeInTheDocument();
 });
 
 it("shows only waiting applications when a notification leads there", async () => {

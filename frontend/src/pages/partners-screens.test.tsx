@@ -34,7 +34,7 @@ const STAGES = [
 ];
 const lead = (over: object) => ({ ...leadContract.row, partner_id: 2, ...over });
 const LEADS = [
-  lead({ id: "LD-1", company: "Wonder", registration_status: "accepted", status: "won", value: 10000, commission: 800, won_at: "2026-12-01T10:00:00", commission_paid_at: null }),
+  lead({ id: "LD-1", company: "Wonder", registration_status: "accepted", status: "won", value: 10000, commission: 800, won_at: "2026-12-01T10:00:00", win_confirmed_at: "2026-12-02T10:00:00", commission_paid_at: null }),
   lead({ id: "LD-2", company: "Opening", registration_status: "accepted", status: "new", value: 5000, commission: null, won_at: null, commission_paid_at: null }),
   lead({ id: "LD-3", company: "Waiting", registration_status: "pending", status: null, value: 0, commission: null, won_at: null, commission_paid_at: null }),
   lead({ id: "LD-4", company: "Elsewhere", partner_id: 77, registration_status: "accepted", status: "won", value: 90000, commission: 9000, won_at: "2026-12-01T10:00:00", commission_paid_at: null }),
@@ -135,7 +135,7 @@ describe("Partners list", () => {
     expect(within(gold).getByLabelText("Change partner tier: Gold Partner")).toHaveValue("3");
     expect(within(gold).getByText("3 leads")).toBeInTheDocument();
     expect(within(gold).getByText("8.00%")).toBeInTheDocument();
-    expect(gold.textContent).toMatch(/15,000/);
+    expect(gold.textContent).toMatch(/10,000/);
     const fresh = await partnerRow("Fresh");
     expect(within(fresh).getByText("Awaiting approval")).toBeInTheDocument();
     expect(within(fresh).getByRole("option", { name: "No tier", selected: true })).toBeInTheDocument();
@@ -203,6 +203,11 @@ describe("Partners list", () => {
     expect(within(await partnerRow()).getByRole("combobox")).toHaveValue("3");
   });
 
+  it("adds up only won deals as the partner's revenue", async () => {
+    show(<AdminPartnersPage />);
+    expect(digits((await partnerRow()).querySelector("td:nth-child(5)"))).toBe("10000");
+  });
+
   it("marks the partner a link points at", async () => {
     show(<AdminPartnersPage />, { url: "/admin/partners?partner=2" });
     expect(await partnerRow()).toHaveClass("row-highlight");
@@ -222,6 +227,11 @@ describe("Partner details", () => {
     expect(figures).toEqual(["3", "2", "1", "50%", "10000", "800", "800"]);
     const stages = Array.from(el("pd-funnel").children).map((line) => line.textContent);
     expect(stages).toEqual(["Awaiting your decision1", "New1", "Won1"]);
+  });
+
+  it("counts a commission as payable once the win is confirmed", async () => {
+    await open({ routes: { "GET /api/leads": { leads: LEADS.map((row) => ({ ...row, win_confirmed_at: null })) } } });
+    expect(digits(el("pd-figures").lastElementChild!.firstElementChild)).toBe("0");
   });
 
   it("lists the tier rate, bonuses, unpaid cash and the total", async () => {
