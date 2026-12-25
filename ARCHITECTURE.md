@@ -166,3 +166,5 @@ npm run coverage
 python3 -m pytest tests_operations -q -o addopts=''
 ./scripts/test-e2e.sh
 ```
+
+CI runs the backend suite in six parts side by side; `./scripts/test-postgres.sh 2/6` runs one of them.

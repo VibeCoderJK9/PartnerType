@@ -13,14 +13,49 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  backend:
-    name: Backend tests (PostgreSQL)
+  # Six machines share the suite; tools/test_parts.py deals the files out.
+  backend-parts:
+    name: Backend tests, part ${{ matrix.part }} of 6
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Full backend suite in Docker with a throwaway PostgreSQL
-        run: ./scripts/test-postgres.sh
+      - name: One part of the backend suite in Docker with a throwaway PostgreSQL
+        run: ./scripts/test-postgres.sh ${{ matrix.part }}/6
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: backend-coverage-${{ matrix.part }}
+          path: .artifacts/coverage-${{ matrix.part }}
+          if-no-files-found: error
+          retention-days: 1
+
+  # The required check: every part passed and the coverage of all parts
+  # together is above the limit in .coveragerc.
+  backend:
+    name: Backend tests (PostgreSQL)
+    needs: backend-parts
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Every part passed
+        run: '[ "${{ needs.backend-parts.result }}" = success ]'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: backend-coverage-*
+          path: .artifacts
+          merge-multiple: true
+      - run: pip install -r requirements-dev.txt
+      - run: python -m coverage combine .artifacts/coverage-*
+      - run: python -m coverage report
 
   frontend:
     name: Frontend tests and HTML-sink gate
