@@ -88,6 +88,13 @@ def shared_ai_environment(config):
             'PARTNERTYPE_VLLM_API_KEY_FILE': '/run/secrets/ai_token'}
 
 
+def trial_environment(config):
+    """The last day of a trial and the page where the plan is bought, when the operator set them."""
+    trial = config.get('trial') or {}
+    return {variable: trial[key] for key, variable in
+            (('ends_on', 'PARTNERTYPE_TRIAL_ENDS'), ('billing_url', 'PARTNERTYPE_BILLING_URL')) if trial.get(key)}
+
+
 def document(config, directory):
     root = Path(__file__).resolve().parents[1]
     directory = Path(directory).resolve()
@@ -117,6 +124,8 @@ def document(config, directory):
             # Space for the knowledge base, set by the operator (api/knowledge.py).
             **({'PARTNERTYPE_KNOWLEDGE_QUOTA_MB': str(config['knowledge_quota_mb'])}
                if config.get('knowledge_quota_mb') else {}),
+            # A hosted trial: its last day and the page where the plan is bought (api/trial.py).
+            **trial_environment(config),
             # The operator's ceilings for the API gateway, only when
             # the instance config sets them; otherwise the app's defaults apply
             # (api/gateway/settings.py: operator_caps, mcp_allowed_origins).

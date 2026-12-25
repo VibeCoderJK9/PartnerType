@@ -4,6 +4,7 @@ An instance created with --edge is still bound to localhost only; the public
 side is the HTTPS proxy in tools/edge.py.
 """
 import argparse
+from datetime import date
 import json
 import os
 from pathlib import Path
@@ -172,7 +173,7 @@ def write_caddyfile(directory, config):
 # Keys the operator's tooling changes after creation (knowledge-quota,
 # destroy-data). A re-run of the same `create` must not read them as a
 # different configuration.
-LIFECYCLE_KEYS = ('project_name', 'db_name', 'mail', 'destroyed', 'knowledge_quota_mb')
+LIFECYCLE_KEYS = ('project_name', 'db_name', 'mail', 'destroyed', 'knowledge_quota_mb', 'trial')
 # The space the knowledge base may use, in MB: the same range api/knowledge.py
 # accepts, so the app never receives a value it would refuse.
 KNOWLEDGE_QUOTA_RANGE = (1, 1024 * 1024)
@@ -244,6 +245,30 @@ def ensure_ai_token(directory):
     """This instance's own key to the shared AI server; an existing one is kept."""
     if not (directory/'secrets'/'ai_token').exists():
         write_new(directory/'secrets'/'ai_token', secrets.token_hex(32), 0o444)
+
+
+def trial(directory, ends, billing_url):
+    """Set the last day of a trial and where the plan is bought; no date ends the trial."""
+    saved = json.loads((directory/'config.json').read_text()).get('trial')
+    if ends is None:
+        chosen = None
+    else:
+        if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', ends):
+            raise ValueError('--ends must be a date: YYYY-MM-DD')
+        date.fromisoformat(ends)
+        if billing_url is not None:
+            page = urlsplit(billing_url)
+            if page.scheme != 'https' or not page.hostname or page.username or page.password:
+                raise ValueError('--billing-url must be an HTTPS address')
+        chosen = {'ends_on': ends}
+        billing_url = billing_url or (saved or {}).get('billing_url')
+        if billing_url:
+            chosen['billing_url'] = billing_url
+    if chosen == saved:
+        return
+    config = update_config(directory, trial=chosen)
+    if startable(config):
+        compose(directory, 'up', '-d', '--force-recreate', '--no-deps', 'app')
 
 
 def assistant(directory, shared, model_name=None):
@@ -481,6 +506,11 @@ def main():
     quota=sub.add_parser('knowledge-quota',help='Space for the knowledge base, in MB')
     quota_kind=quota.add_mutually_exclusive_group(required=True)
     quota_kind.add_argument('--mb',type=int);quota_kind.add_argument('--default',action='store_true')
+    trial_date=sub.add_parser('trial',help='Tell the administrator when the trial ends and where to buy the plan')
+    trial_kind=trial_date.add_mutually_exclusive_group(required=True)
+    trial_kind.add_argument('--ends',help='Last day of the trial, YYYY-MM-DD')
+    trial_kind.add_argument('--off',action='store_true',help='The plan is paid; the notice goes away')
+    trial_date.add_argument('--billing-url',help='Page where the plan is bought; kept when only the date changes')
     for command in ('migrate','start','stop','model','maintenance','mail'):sub.add_parser(command)
     mail_test=sub.add_parser('mail-test');mail_test.add_argument('--to',required=True)
     retention=sub.add_parser('retention')
@@ -565,6 +595,8 @@ def main():
         if mode=='shared':
             raise ValueError('This instance uses the shared AI server; the model is prepared there')
         model(directory)
+    elif args.command=='trial':
+        trial(directory,args.ends,args.billing_url)
     elif args.command=='assistant':
         assistant(directory,args.shared,args.ai_model)
     elif args.command=='mail':

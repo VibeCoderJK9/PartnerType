@@ -42,6 +42,7 @@ from api.leads    import handle_list   as leads_list,   handle_get   as leads_ge
                          handle_move_stage as leads_move_stage, \
                          handle_reopen as leads_reopen, \
                          handle_reopen_eligibility as leads_reopen_eligibility
+from api.trial    import handle_get    as trial_get
 from api.partners import handle_list   as partners_list, handle_get  as partners_get
 from api.stats    import handle_stats
 from api.users    import handle_list   as users_list,   handle_create as users_create, \
@@ -489,6 +490,7 @@ ROUTES = [
 
     # The producer's name and logo (api/branding.py). Reading is open: the
     # login page shows them to people who are not signed in yet.
+    ("GET",    r"^/api/trial$",         "can_manage_plan", "trial_get"),
     ("GET",    r"^/api/branding$",      "public", "branding_public"),
     ("GET",    r"^/api/branding/logo$", "public", "branding_logo_file"),
     ("PUT",    r"^/api/branding/logo$", "can_configure",  "branding_upload"),
@@ -941,6 +943,9 @@ def _dispatch(handler, method: str, path: str):
                     status, data = bdefs_delete(handler, user, groups["id"])
                 elif action == "regfields_public":
                     status, data = regfields_public(handler, qs)
+
+                elif action == "trial_get":
+                    status, data = trial_get(handler, user)
 
                 elif action == "branding_public":
                     status, data = branding_public(handler)

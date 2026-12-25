@@ -28,6 +28,11 @@ export interface LoginResponse {
   mfa_setup_required?: boolean;
 }
 
+export interface TrialInfo {
+  ends_on: string;
+  billing_url: string | null;
+}
+
 export interface BrandingInfo {
   company_name?: string | null;
   logo_version?: string | null;
