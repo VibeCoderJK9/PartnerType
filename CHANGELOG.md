@@ -5,12 +5,6 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-### Added
-
-- Trial notice for hosted instances: `tools.instance … trial --ends DATE --billing-url URL` shows the
-  administrator the last day of the trial with a link to the page where the plan is bought, and
-  `trial --off` takes it away.
-
 ## [0.3.0] - 2026-12-25
 
 A new React interface, a FastAPI server, partner named links, discount codes, outgoing webhooks and
@@ -29,6 +23,9 @@ administrator adds and switches on an address.
 
 ### Added
 
+- Trial notice for hosted instances: `tools.instance … trial --ends DATE --billing-url URL` shows the
+  administrator the last day of the trial with a link to the page where the plan is bought, and
+  `trial --off` takes it away.
 - Shared assistant for hosts with several instances (`tools/instance.py create --shared-ai`,
   `assistant --shared | --off`): each instance reaches one OpenAI-compatible server over its own
   internal network with its own token. A used-up monthly allowance has its own message.
@@ -48,7 +45,7 @@ administrator adds and switches on an address.
 - Full React 19 + TypeScript + Vite single-page application (`frontend/`, `vite.config.ts`,
   `tsconfig.json`), migrating all 22 screens (4 auth/OAuth, 7 partner portal, and 11 admin panel
   screens) onto a shared component library (`AppShell`, `DataTable`, `Modal`, `ToastProvider`,
-  form controls, and `AssistantDock`), compiled in a pinned Node 22 multi-stage `Dockerfile` step
+  form controls, and `AssistantDock`), compiled in a pinned Node 26 multi-stage `Dockerfile` step
   and served under strict CSP from `/` with backwards-compatible legacy `.html` URL aliases.
   Removed legacy `pages/` HTML documents and vanilla `js/` app modules while keeping the external
   merchant storefront snippet `js/pt-ref.js`. `scripts/security-sink-audit.mjs --mode final` now
