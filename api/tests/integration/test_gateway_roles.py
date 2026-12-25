@@ -89,13 +89,13 @@ def test_detail_route_rejects_query_parameters(admin_user, partner_user):
 
 TOOLS = ("list_leads", "get_lead_details", "get_lead_stats", "list_products",
          "list_partners", "get_partners_count_by_tier", "list_reminders",
-         "list_affiliate_orders")
+         "list_affiliate_orders", "list_affiliate_links")
 EXPECTED_MATRIX = {
     "admin": set(TOOLS),
     "manager": set(TOOLS),
     "observer": {"list_leads", "get_lead_details", "list_products"},
     "partner": {"list_leads", "get_lead_details", "get_lead_stats", "list_products",
-                "list_affiliate_orders"},
+                "list_affiliate_orders", "list_affiliate_links"},
 }
 
 
@@ -150,8 +150,16 @@ def test_partner_schema_has_no_partner_id_and_status_lists_stage_keys(partner_us
     admin_tools = {t["name"]: t for t in agent_tools.gateway_tools_for_user(admin_user)}
     assert "partner_id" not in partner_tools["list_leads"]["inputSchema"]["properties"]
     assert "partner_id" in admin_tools["list_leads"]["inputSchema"]["properties"]
+    assert "partner_id" not in partner_tools["list_affiliate_links"]["inputSchema"]["properties"]
+    assert "partner_id" in admin_tools["list_affiliate_links"]["inputSchema"]["properties"]
     status_enum = admin_tools["list_leads"]["inputSchema"]["properties"]["status"]["enum"]
     assert status_enum and all(isinstance(key, str) for key in status_enum)
+    assert admin_tools["list_affiliate_links"]["inputSchema"]["properties"]["status"]["enum"] == [
+        "live", "revoked",
+    ]
+    assert admin_tools["list_affiliate_orders"]["inputSchema"]["properties"]["status"]["enum"] == (
+        list(agent_tools.AFFILIATE_STATUSES)
+    )
     # The registry itself is never tailored.
     registry_props = agent_tools.GATEWAY_TOOL_REGISTRY["list_leads"]["input_schema"]["properties"]
     assert "enum" not in registry_props["status"]

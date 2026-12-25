@@ -106,8 +106,12 @@ Instructions for owners and users: [../MCP.md](../MCP.md). This section covers o
   container).
 - **Traffic from Anthropic** comes from `160.79.104.0/21`. Do not restrict the firewall to this
   range: Claude Code and scripts connect from users' addresses.
-- **Maintenance.** The daily `maintenance` removes call log rows older than 90 days and expired OAuth
-  consent requests, codes and tokens. The log holds no request content.
+- **Maintenance.** The daily `maintenance` removes call log rows older than 90 days, expired OAuth
+  consent requests, codes and tokens, and webhook events with their deliveries older than 30 days.
+  The log holds no request content.
+- **Outgoing webhooks.** Receivers are reached over outbound HTTPS from the app container. An
+  egress firewall that allows only the receivers' addresses is optional extra protection; the app
+  itself refuses internal addresses.
 - **Quick test after deployment:** `PARTNERTYPE_KEY=ptk_… scripts/mcp-smoke.sh https://<address>`
   (key only in the variable; the script only reads). Use a 30-day test key and revoke it after the
   test.
@@ -150,6 +154,20 @@ Rolling the database back past migration `0019_knowledge_base` drops the `knowle
 table, and with it every document the producer has uploaded. Take a backup first; upgrading again
 does not bring the files back, only restoring that backup does.
 
+Rolling the database back past migration `0024_webhooks` drops the webhook addresses, their
+secrets and the delivery history. Take a backup first; only restoring that backup brings them back.
+
+Rolling the database back past migration `0026_affiliate_fraud_flags` drops the review reasons of
+affiliate orders; every order keeps its status. Upgrading again starts existing orders without
+reasons, so check the pending list by hand before switching auto-approval back on.
+
+Rolling the database back past migration `0027_webhook_order_events` deletes the stored and queued
+affiliate order events `affiliate.conversion_rejected`, `affiliate.conversion_refunded` and
+`affiliate.conversion_flagged` with their delivery history, and takes those three events off every
+webhook address. An address that listened only to them is switched off and keeps `lead.created` as
+its event, so its URL and secret stay; after upgrading again, an administrator ticks its events and
+switches it on.
+
 Deleting data is separate and requires repeating the identifier:
 
 ```sh
@@ -165,9 +183,10 @@ then refresh the edge server (`tools.edge … reload`) if you use it. Until then
 
 ## Database roles and migrations
 
-`api/postgres.py` uses Psycopg 3 and at most 32 connections. One Gunicorn process runs eight threads
-and one AI generation at a time. Threads waiting for the pool have a timeout; connections never grow
-without bound.
+`api/postgres.py` uses Psycopg 3 and at most 32 connections per worker. Uvicorn runs multiple ASGI
+worker processes (`PARTNERTYPE_WORKERS`, default 2), and a PostgreSQL advisory lock limits AI
+generation to one turn at a time across workers. Threads waiting for the pool have a timeout;
+connections never grow without bound.
 
 The application has DML, schema version reads and sequence usage; it has no DDL. Only the `migrate`
 service receives the database owner's credentials. An advisory lock covers reading the version, the
@@ -191,8 +210,10 @@ status is checked by the authenticated `/api/agent/status`; `/health` stays inde
 returns 429 with `local_model_busy`. App logs record the error type and request ID, without URLs,
 tokens or content. Caddy removes the request object and response headers from its logs, and
 PostgreSQL does not log parameter values of failed queries.
-[Caddy log filter](https://caddyserver.com/docs/caddyfile/directives/log#filter). A restart clears
-the in-memory conversation history, not CRM data. Actions still need a separate click and fresh
+[Caddy log filter](https://caddyserver.com/docs/caddyfile/directives/log#filter). Assistant
+conversations are stored per user and role in PostgreSQL (`agent_conversations`, under forced
+row-level security, 30-minute idle TTL), so transcripts survive worker switches and restarts while
+expired conversations are swept by maintenance. Actions still need a separate click and fresh
 authorisation.
 
 ### Assistant modes
@@ -201,6 +222,22 @@ authorisation.
 |---|---|---|
 | own model | (default) | the instance has its own Ollama, about 3.5–5 GB RAM |
 | no assistant | `--no-ai` | no model, the `ollama` container is only a network namespace (256 MB); the assistant button disappears |
+| shared assistant | `--shared-ai`, optional `--ai-model <name>` | the assistant uses one OpenAI-compatible server for all instances of the host; see below |
+
+### Shared assistant
+
+With `--shared-ai` the instance gets its own token (`secrets/ai_token`) and its own internal network
+`ph-ai-<env>-<id>`. The app calls `http://ai-gateway:11434/v1` with that token as a bearer key, so
+the operator's AI server joins each of those networks under the name `ai-gateway` and checks the
+token. Instances never share a network. The server answers 429 when it is busy, and 429 with
+`{"code": "quota"}` when the instance has used its monthly allowance; the assistant then says so.
+
+```sh
+python3 -m tools.instance --env production --id <id> assistant --shared   # move an existing instance
+python3 -m tools.instance --env production --id <id> assistant --off      # switch the assistant off
+```
+
+### Mail
 
 Development/test/staging **always** send through `mail:1025` (Mailpit), whatever is set in the CRM.
 Mailpit has no relay and no public port. You can temporarily expose the message viewer with a
@@ -315,12 +352,12 @@ python3 -m tools.instance --env staging --id load load-test \
 ```
 
 The report has p50/p95/p99, errors, a run with the real AI and a run without it, and `docker stats`
-samples for the containers. It measures Gunicorn/API/DB HTTP without the TLS proxy overhead. An AI
+samples for the containers. It measures Uvicorn/API/DB HTTP without the TLS proxy overhead. An AI
 status other than 200 means the "during AI" criterion failed. The tool leaves synthetic data behind;
 remove it only with `destroy-data`.
 
 ## Technical sources
 
-[Flask + Gunicorn](https://flask.palletsprojects.com/en/stable/deploying/gunicorn/),
+[FastAPI](https://fastapi.tiangolo.com/) and [Uvicorn](https://www.uvicorn.org/),
 [Compose services](https://docs.docker.com/reference/compose-file/services/),
 [Psycopg pools](https://www.psycopg.org/psycopg3/docs/advanced/pool.html).

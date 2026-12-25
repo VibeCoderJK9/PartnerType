@@ -36,5 +36,38 @@ def test_the_person_is_told_to_try_again_and_the_question_is_not_kept(monkeypatc
     status, body = agent.handle_chat(None, partner_user, {"prompt": "Pokaż moje leady"})
 
     assert status == 429 and body["code"] == "local_model_busy"
-    session = agent._sessions.get(agent._session_key(partner_user))
+    session = agent._load_conversation(partner_user)
+    assert session is not None
     assert all(message.get("content") != "Pokaż moje leady" for message in session["messages"])
+
+
+def test_a_used_up_allowance_is_not_called_busy(monkeypatch, partner_user):
+    monkeypatch.setattr(agent, "ollama_status", lambda: {"available": True, "model": "m", "message": ""})
+    monkeypatch.setenv("PARTNERTYPE_AI_PROVIDER", "vllm")
+
+    def spent(messages, declarations, timeout):
+        raise agent.agent_providers.ProviderQuotaError("spent")
+
+    monkeypatch.setattr(agent.agent_providers, "vllm_chat_round", spent)
+    status, body = agent.handle_chat(None, partner_user, {"prompt": "Show my leads", "lang": "en"})
+
+    assert status == 429 and body["code"] == "assistant_quota"
+    assert "limit asystenta" in body["error"]
+    session = agent._load_conversation(partner_user)
+    assert session is not None
+    assert all(message.get("content") != "Show my leads" for message in session["messages"])
+
+
+@pytest.mark.parametrize("answer,expected", [
+    (b'{"code": "quota", "error": "spent"}', "ProviderQuotaError"),
+    (b'{"code": "busy"}', "ProviderBusyError"),
+    (b'{"error": {"type": "rate_limit_error"}}', "ProviderBusyError"),
+    (b'["quota"]', "ProviderBusyError"),
+    (b"not json", "ProviderBusyError"),
+])
+def test_only_an_explicit_quota_answer_counts_as_a_used_up_allowance(monkeypatch, answer, expected):
+    refused = urllib.error.HTTPError("http://ai-gateway:11434/v1", 429, "no", {}, io.BytesIO(answer))
+    monkeypatch.setattr(agent.agent_providers, "_opener_for", lambda url: Captured(refused))
+    with pytest.raises(agent.agent_providers.ProviderUnavailableError) as caught:
+        agent.agent_providers._http_json("http://ai-gateway:11434/v1/chat/completions", payload={})
+    assert type(caught.value).__name__ == expected

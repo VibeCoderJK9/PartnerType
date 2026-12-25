@@ -1,0 +1,65 @@
+{
+  "roster_row": {
+    "id": 2, "name": "Gold Partner", "email": "gold@test.pl", "phone": "+48 600 100 200", "company": "Gold", "bio": "",
+    "tier_id": 3, "account_status": "active", "active": 1, "created_at": "2026-11-02 09:00:00", "rejected_at": null,
+    "tier_name": "Złoty", "base_rate": 7, "color": "#da9348", "tier_name_en": "Gold", "pending_invitation_id": null,
+    "bonus_percent": 1, "bonus_cash": 500, "total_percent": 8, "active_bonus_count": 1, "state": "active"
+  },
+  "summary_row": {
+    "id": 2, "name": "Gold Partner", "email": "gold@test.pl", "company": "Gold", "tier_id": 3, "account_status": "active",
+    "created_at": "2026-11-02 09:00:00", "tier_name": "Złoty", "base_rate": 7, "color": "#da9348", "tier_name_en": "Gold",
+    "bonus_percent": 1, "bonus_cash": 500, "total_percent": 8, "active_bonus_count": 1
+  },
+  "card": {
+    "id": 2, "name": "Gold Partner", "email": "gold@test.pl", "company": "Gold", "tier_id": 3, "tier_name": "Złoty",
+    "base_rate": 7, "color": "#da9348", "tier_name_en": "Gold",
+    "bonus_percent": [
+      {
+        "id": 11, "bonus_def_id": 21, "custom_value": null, "is_active": 1, "assigned_at": "2026-12-01T10:00:00",
+        "name": "Certyfikat", "name_en": "Certificate", "type": "percent", "default_value": 1,
+        "description": "", "description_en": "", "effective_value": 1
+      }
+    ],
+    "bonus_cash": [
+      { "id": 41, "name": "Premia", "name_en": "Reward", "type": "cash", "effective_value": 500, "granted_at": "2026-12-02T10:00:00" }
+    ],
+    "total_percent": 8, "total_cash": 500
+  },
+  "bulk": { "ok": [2], "errors": [{ "partner_id": 3, "error": "The bonus does not exist or is inactive." }], "processed": 1 },
+  "bulk_tier": { "processed": 1 },
+  "awards": {
+    "awards": [
+      { "id": 42, "partner_id": 2, "name": "Premia", "name_en": "Reward", "amount": 750, "granted_at": "2026-12-03T10:00:00" }
+    ]
+  },
+  "invitation": {
+    "user": {
+      "id": 9, "email": "jan@test.pl", "name": "Jan Nowak", "role": "partner", "company": "Nowak", "level": "bronze",
+      "phone": "", "bio": "", "account_status": "pending", "active": 0, "created_at": "2026-12-20 10:00:00",
+      "rejected_at": null, "tier_id": 3
+    },
+    "invite_url": "http://localhost:8000/set-password.html?token=abc", "sent": false, "reason": "disabled"
+  },
+  "account": {
+    "id": 2, "email": "gold@test.pl", "name": "Gold Partner", "role": "partner", "company": "Gold", "level": "gold",
+    "phone": "+48 600 100 200", "bio": "", "account_status": "active", "active": 1, "created_at": "2026-11-02 09:00:00",
+    "rejected_at": null, "tier_id": 3, "tier_name": "Złoty", "tier_color": "#da9348", "tier_name_en": "Gold"
+  },
+  "mfa": { "enabled": true, "pending": false, "backup_codes_left": 3, "required": false },
+  "mfa_begin": { "secret": "JBSWY3DPEHPK3PXP", "qr_svg": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"148\" height=\"148\" class=\"segno\"><path transform=\"scale(4)\" stroke=\"#111827\" class=\"qrline\" d=\"M4 4.5h7m1 0h1m2 0h2\"/></svg>\n" },
+  "mfa_codes": { "backup_codes": ["ABCD-1234", "EFGH-5678"] },
+  "writes": {
+    "activate": { "account_status": "active" },
+    "reject": { "account_status": "rejected" },
+    "suspend": { "account_status": "suspended" },
+    "details": { "name": "Gold Partner", "company": "Gold Ltd", "phone": "+48 600 100 200", "bio": "Spring fair" },
+    "invite": { "name": "Jan Nowak", "company": "Nowak", "email": "jan@test.pl", "phone": "", "bio": "", "tier_id": 3 },
+    "tier": { "tier_id": 4 },
+    "assign": { "bonus_def_id": 22, "custom_value": 2.5 },
+    "bulk_assign": { "action": "assign_bonus", "partner_ids": [2], "bonus_def_id": 22 },
+    "bulk_remove": { "action": "remove_bonus", "partner_ids": [2], "bonus_def_id": 22 },
+    "bulk_tier": { "action": "set_tier", "partner_ids": [2], "tier_id": 4 },
+    "award": { "partner_ids": [2], "bonus_def_id": 31 },
+    "password": { "current_password": "OldPass123!", "new_password": "NewPass123!" }
+  }
+}

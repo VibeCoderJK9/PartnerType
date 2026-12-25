@@ -44,10 +44,10 @@ import logging
 import re
 import unicodedata
 import uuid
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
-from flask import Response, has_request_context, request
-from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
+from fastapi import HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
 
 from api import audit
 from api.config import Config
@@ -115,9 +115,58 @@ def _resources(base):
     return (auth.resource_url(base, "mcp"), auth.resource_url(base, "api_v1"))
 
 
+class _FormParams:
+    """Minimal multi-value form parser using stdlib parse_qsl."""
+
+    def __init__(self, pairs):
+        self._map: dict[str, list[str]] = {}
+        for key, value in pairs:
+            self._map.setdefault(key, []).append(value)
+
+    def getlist(self, name: str) -> list[str]:
+        return list(self._map.get(name, ()))
+
+    def get(self, name: str, default=None):
+        values = self._map.get(name)
+        return values[0] if values else default
+
+
+def _mimetype(headers) -> str:
+    return (headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+
+
+def _declared_length(headers) -> int | None:
+    raw = headers.get("content-length")
+    if raw is None:
+        return None
+    try:
+        value = int(raw)
+        return value if value >= 0 else None
+    except ValueError:
+        return None
+
+
+async def _read_bounded_body(request: Request, limit: int) -> tuple[bytes | None, bool]:
+    declared = _declared_length(request.headers)
+    if declared is not None and declared > limit:
+        return None, True
+    chunks = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > limit:
+            return None, True
+        chunks.append(chunk)
+    return b"".join(chunks), False
+
+
 def _json(status, payload, headers=None):
-    return Response(json.dumps(payload, ensure_ascii=False), status=status,
-                    headers=headers or {}, content_type="application/json; charset=utf-8")
+    return Response(
+        content=json.dumps(payload, ensure_ascii=False),
+        status_code=status,
+        headers=headers or {},
+        media_type="application/json; charset=utf-8",
+    )
 
 
 def _oauth_error(status, error, description, headers=None):
@@ -125,7 +174,7 @@ def _oauth_error(status, error, description, headers=None):
 
 
 def _redirect(location):
-    return Response(status=302, headers={"Location": location})
+    return Response(status_code=302, headers={"Location": location})
 
 
 def _clean_text(value, limit):
@@ -243,7 +292,7 @@ _ERROR_TEXTS = {
 }
 
 
-def oauth_error_page(kind, status=400) -> Response:
+def oauth_error_page(kind, status=400, accept_language=None) -> Response:
     """A static page for errors that must not redirect.
 
     Written in the browser's language (Accept-Language), with the English
@@ -251,7 +300,7 @@ def oauth_error_page(kind, status=400) -> Response:
     outside application, so it cannot know the app's language switch.
     """
     title_en, text_en = _ERROR_TEXTS.get(kind, _ERROR_TEXTS["invalid_request"])
-    lang = language_from_header(request.headers.get("Accept-Language") if has_request_context() else None)
+    lang = language_from_header(accept_language)
     title, text = t(title_en, lang=lang), t(text_en, lang=lang)
     e = html.escape
     english = (f'<h2 lang="en">{e(title_en)}</h2><p lang="en">{e(text_en)}</p>'
@@ -267,33 +316,30 @@ def oauth_error_page(kind, status=400) -> Response:
         f"{english}"
         "</main></body></html>\n"
     )
-    return Response(body, status=status, content_type="text/html; charset=utf-8")
+    return Response(content=body, status_code=status, media_type="text/html; charset=utf-8")
 
 
 # ─── POST /oauth/register ────────────────────────────────────────────────────
 
-def _register_view():
+def _register_view(headers, remote_addr, raw_body, too_large=False):
     if not settings.integrations_enabled():
         return _oauth_error(403, "access_denied",
                             "Integrations are disabled on this instance")
 
     allowed, retry_after = limits.consume(
-        "register:ip:" + (request.remote_addr or "unknown"),
+        "register:ip:" + (remote_addr or "unknown"),
         settings.operator_caps()["register_per_hour"], REGISTER_WINDOW_SECONDS)
     if not allowed:
         return _oauth_error(429, "too_many_requests", "Too many client registrations",
                             headers={"Retry-After": str(retry_after)})
 
-    if request.mimetype != "application/json":
+    if _mimetype(headers) != "application/json":
         return _oauth_error(400, "invalid_client_metadata",
                             "Content-Type must be application/json")
-    if (request.content_length or 0) > MAX_REGISTRATION_BYTES:
-        return _oauth_error(413, "invalid_client_metadata", "Registration body too large")
-    raw = request.get_data(cache=False)
-    if len(raw) > MAX_REGISTRATION_BYTES:
+    if too_large or raw_body is None or len(raw_body) > MAX_REGISTRATION_BYTES:
         return _oauth_error(413, "invalid_client_metadata", "Registration body too large")
     try:
-        metadata = json.loads(raw.decode("utf-8"))
+        metadata = json.loads(raw_body.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
         return _oauth_error(400, "invalid_client_metadata", "Body is not valid JSON")
     if not isinstance(metadata, dict):
@@ -337,7 +383,7 @@ def _register_view():
                VALUES (?, ?, ?, ?, ?)
                RETURNING created_at""",
             (client_id, name, json.dumps(validated), app_type,
-             (request.remote_addr or "")[:64]),
+             (remote_addr or "")[:64]),
         ).fetchone()
     issued_at = int(row["created_at"].timestamp())
 
@@ -373,36 +419,36 @@ def _normalize_scope(raw):
     return SUPPORTED_SCOPE
 
 
-def _authorize_view(base):
-    args = request.args
+def _authorize_view(base, args, headers, remote_addr):
+    accept_language = headers.get("Accept-Language")
 
     # 1. Who is asking and where would we send the answer? Until both are
     #    proven, nothing may redirect anywhere.
     client_id = _single(args, "client_id")
     redirect_uri = _single(args, "redirect_uri")
     if client_id is _REPEATED or redirect_uri is _REPEATED:
-        return oauth_error_page("invalid_request")
+        return oauth_error_page("invalid_request", accept_language=accept_language)
     client = _load_client(client_id)
     if client is None:
-        return oauth_error_page("invalid_client")
+        return oauth_error_page("invalid_client", accept_language=accept_language)
     if not redirect_uri or not any(
             redirects.redirect_matches(registered, redirect_uri)
             for registered in _registered_uris(client)):
-        return oauth_error_page("invalid_redirect_uri")
+        return oauth_error_page("invalid_redirect_uri", accept_language=accept_language)
     # A client stored before the registration rules tightened may still hold
     # a URI they would refuse today; it must not reach the consent screen.
     try:
         redirects.validate_redirect_uri(redirect_uri)
     except ValueError:
-        return oauth_error_page("invalid_redirect_uri")
+        return oauth_error_page("invalid_redirect_uri", accept_language=accept_language)
     if not redirects.host_is_allowed(redirect_uri, settings.oauth_redirect_hosts()):
-        return oauth_error_page("invalid_redirect_uri")
+        return oauth_error_page("invalid_redirect_uri", accept_language=accept_language)
 
     # `state` goes back verbatim on every redirect below, so an oversized or
     # repeated one is refused before anything could reflect it.
     state = _single(args, "state")
     if state is _REPEATED or (state is not None and len(state) > MAX_STATE_CHARS):
-        return oauth_error_page("invalid_request")
+        return oauth_error_page("invalid_request", accept_language=accept_language)
 
     def fail(error, description):
         return _redirect(redirects.build_redirect(
@@ -436,10 +482,11 @@ def _authorize_view(base):
     # 3. Rate limits, only for requests that would be stored.
     for bucket, limit in (
             ("authorize:client:" + client["client_id"], AUTHORIZE_PER_CLIENT_PER_MINUTE),
-            ("authorize:ip:" + (request.remote_addr or "unknown"), AUTHORIZE_PER_IP_PER_MINUTE)):
+            ("authorize:ip:" + (remote_addr or "unknown"), AUTHORIZE_PER_IP_PER_MINUTE)):
         allowed, retry_after = limits.consume(bucket, limit, AUTHORIZE_WINDOW_SECONDS)
         if not allowed:
-            page = oauth_error_page("too_many_requests", status=429)
+            page = oauth_error_page("too_many_requests", status=429,
+                                    accept_language=accept_language)
             page.headers["Retry-After"] = str(retry_after)
             return page
 
@@ -832,17 +879,20 @@ _GRANT_HANDLERS = {
 }
 
 
-def handle_token(base=None) -> Response:
+def handle_token(headers, raw_body: bytes, base=None) -> Response:
     """POST /oauth/token for public clients: PKCE is the only proof.
 
     The form body and the URL are never logged: they carry codes, verifiers
     and refresh tokens.
     """
     base = base or _issuer()
-    if request.mimetype != FORM_MIMETYPE:
+    if _mimetype(headers) != FORM_MIMETYPE:
         return _token_error(400, "invalid_request",
                             "Content-Type must be application/x-www-form-urlencoded")
-    form = request.form
+    try:
+        form = _FormParams(parse_qsl(raw_body.decode("utf-8"), keep_blank_values=True))
+    except UnicodeDecodeError:
+        return _token_error(400, "invalid_request", "Invalid form encoding")
     try:
         client_id = _form_single(form, "client_id")
         if _load_client(client_id) is None:
@@ -868,7 +918,7 @@ def handle_token(base=None) -> Response:
 
 # ─── POST /oauth/revoke ──────────────────────────────────────────────────────
 
-def handle_revoke() -> Response:
+def handle_revoke(headers, raw_body: bytes) -> Response:
     """RFC 7009 revocation: always 200 `{}`, so it is never an oracle.
 
     Possession of a token is the authority to revoke it (public clients have
@@ -877,9 +927,13 @@ def handle_revoke() -> Response:
     changes nothing and still gets 200. The body is never logged.
     """
     raw = None
-    if request.mimetype == FORM_MIMETYPE:
-        values = request.form.getlist("token")
-        raw = values[0] if len(values) == 1 else None
+    if _mimetype(headers) == FORM_MIMETYPE:
+        try:
+            form = _FormParams(parse_qsl(raw_body.decode("utf-8"), keep_blank_values=True))
+            values = form.getlist("token")
+            raw = values[0] if len(values) == 1 else None
+        except UnicodeDecodeError:
+            raw = None
     if isinstance(raw, str) and raw.startswith((tokens.ACCESS_PREFIX, tokens.REFRESH_PREFIX)):
         with get_conn() as conn:
             row = conn.execute(
@@ -897,105 +951,128 @@ def handle_revoke() -> Response:
     return _json(200, {}, headers=dict(NO_STORE_HEADERS))
 
 
-def _no_store(view):
-    """Token-endpoint answers, error and 500 included, are never cached."""
-    @functools.wraps(view)
-    def wrapper(*args, **kwargs):
-        response = view(*args, **kwargs)
-        response.headers.update(NO_STORE_HEADERS)
-        return response
-    return wrapper
+# ─── FastAPI wiring ──────────────────────────────────────────────────────────
+
+def _apply_no_store(response: Response) -> Response:
+    for key, value in NO_STORE_HEADERS.items():
+        response.headers[key] = value
+    return response
 
 
-# ─── Flask wiring ────────────────────────────────────────────────────────────
-
-def _protocol_errors(view, *, page=False):
-    """Never the app's Polish 500 JSON on /oauth/* or /.well-known/*.
-
-    An unexpected exception becomes `{"error": "server_error"}` (or, for the
-    browser-facing authorize endpoint, the static error page -- never a
-    redirect), and the log line names only the endpoint, the exception type
-    and an opaque request id: the URL may carry a state or a code.
-    """
-    @functools.wraps(view)
-    def wrapper(*args, **kwargs):
-        try:
-            return view(*args, **kwargs)
-        except RequestEntityTooLarge:
-            return _oauth_error(413, "invalid_client_metadata", "Request body too large")
-        except HTTPException:
-            raise
-        except Exception as exc:  # noqa: BLE001 -- the boundary of the surface
-            request_id = uuid.uuid4().hex
-            logger.error("oauth_error request_id=%s endpoint=%s exception=%s",
-                         request_id, request.endpoint, type(exc).__name__)
-            if page:
-                return oauth_error_page("server_error", status=500)
-            return _json(500, {"error": "server_error",
-                               "error_description": "Unexpected server error",
-                               "request_id": request_id})
-    return wrapper
+def _run_with_protocol_errors(endpoint_name: str, fn, *, page: bool = False,
+                              accept_language=None, no_store: bool = False) -> Response:
+    """Never the app's Polish 500 JSON on /oauth/* or /.well-known/*."""
+    try:
+        response = fn()
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 -- the boundary of the surface
+        request_id = uuid.uuid4().hex
+        logger.error("oauth_error request_id=%s endpoint=%s exception=%s",
+                     request_id, endpoint_name, type(exc).__name__)
+        if page:
+            response = oauth_error_page("server_error", status=500,
+                                        accept_language=accept_language)
+        else:
+            response = _json(500, {"error": "server_error",
+                                   "error_description": "Unexpected server error",
+                                   "request_id": request_id})
+    return _apply_no_store(response) if no_store else response
 
 
 def register(app, config):
-    """Attach /.well-known/* and /oauth/* to the Flask app.
+    """Attach /.well-known/* and /oauth/* to the FastAPI app.
 
     Every URL in every document is built from `config.base_url` -- never from
     the request's Host header, which an attacker controls.
     """
     base = config.base_url
 
-    def mcp_resource_metadata():
-        return _metadata_response(lambda: protected_resource_metadata(base, "mcp"))
+    async def mcp_resource_metadata(request: Request):
+        return await run_in_threadpool(
+            _run_with_protocol_errors,
+            "oauth_prm_mcp",
+            lambda: _metadata_response(lambda: protected_resource_metadata(base, "mcp")),
+        )
 
-    def api_v1_resource_metadata():
-        return _metadata_response(lambda: protected_resource_metadata(base, "api_v1"))
+    async def api_v1_resource_metadata(request: Request):
+        return await run_in_threadpool(
+            _run_with_protocol_errors,
+            "oauth_prm_api_v1",
+            lambda: _metadata_response(lambda: protected_resource_metadata(base, "api_v1")),
+        )
 
-    def as_metadata():
-        return _metadata_response(lambda: authorization_server_metadata(base))
+    async def as_metadata(request: Request):
+        return await run_in_threadpool(
+            _run_with_protocol_errors,
+            "oauth_as_metadata",
+            lambda: _metadata_response(lambda: authorization_server_metadata(base)),
+        )
 
-    def openid_configuration():
+    async def openid_configuration(request: Request):
         # Not an OpenID provider; clients try RFC 8414 first.
         return _json(404, {"error": "not_found"})
 
-    def register_client():
-        return _register_view()
+    async def register_client(request: Request):
+        raw_body, too_large = await _read_bounded_body(request, MAX_REGISTRATION_BYTES)
+        remote_addr = request.client.host if request.client else None
+        return await run_in_threadpool(
+            _run_with_protocol_errors,
+            "oauth_register",
+            lambda: _register_view(request.headers, remote_addr, raw_body, too_large=too_large),
+        )
 
-    def authorize():
-        return _authorize_view(base)
+    async def authorize(request: Request):
+        remote_addr = request.client.host if request.client else None
+        return await run_in_threadpool(
+            _run_with_protocol_errors,
+            "oauth_authorize",
+            lambda: _authorize_view(base, request.query_params, request.headers, remote_addr),
+            page=True,
+            accept_language=request.headers.get("Accept-Language"),
+        )
 
     # The back channel authenticates a client and a code or refresh token, not
     # a person, and has to read whose grant it is: system database context,
     # here and nowhere else in this module.
-    def token():
-        with system_context("oauth token endpoint"):
-            return handle_token(base)
+    async def token(request: Request):
+        raw_body, too_large = await _read_bounded_body(request, 65536)
+        if too_large or raw_body is None:
+            return _token_error(413, "invalid_request", "Request body too large")
 
-    def revoke():
-        with system_context("oauth revocation endpoint"):
-            return handle_revoke()
+        def _exec():
+            with system_context("oauth token endpoint"):
+                return handle_token(request.headers, raw_body, base)
 
-    rules = (
-        # The root form also describes /mcp: it is where Claude falls back to.
-        ("/.well-known/oauth-protected-resource", "oauth_prm_root",
-         mcp_resource_metadata, ["GET"], False),
-        ("/.well-known/oauth-protected-resource/mcp", "oauth_prm_mcp",
-         mcp_resource_metadata, ["GET"], False),
-        ("/.well-known/oauth-protected-resource/api/v1", "oauth_prm_api_v1",
-         api_v1_resource_metadata, ["GET"], False),
-        ("/.well-known/oauth-authorization-server", "oauth_as_metadata",
-         as_metadata, ["GET"], False),
-        ("/.well-known/openid-configuration", "oauth_openid_configuration",
-         openid_configuration, ["GET"], False),
-        ("/oauth/register", "oauth_register", register_client, ["POST"], False),
-        ("/oauth/authorize", "oauth_authorize", authorize, ["GET"], True),
-    )
-    for path, endpoint, view, methods, page in rules:
-        app.add_url_rule(path, endpoint=endpoint, methods=methods,
-                         view_func=_protocol_errors(view, page=page))
+        return await run_in_threadpool(
+            _run_with_protocol_errors, "oauth_token", _exec, no_store=True,
+        )
 
-    # Token responses carry Pragma: no-cache as well, even when they fail.
-    app.add_url_rule("/oauth/token", endpoint="oauth_token", methods=["POST"],
-                     view_func=_no_store(_protocol_errors(token)))
-    app.add_url_rule("/oauth/revoke", endpoint="oauth_revoke", methods=["POST"],
-                     view_func=_no_store(_protocol_errors(revoke)))
+    async def revoke(request: Request):
+        raw_body, too_large = await _read_bounded_body(request, 65536)
+        if too_large or raw_body is None:
+            return _json(200, {}, headers=dict(NO_STORE_HEADERS))
+
+        def _exec():
+            with system_context("oauth revocation endpoint"):
+                return handle_revoke(request.headers, raw_body)
+
+        return await run_in_threadpool(
+            _run_with_protocol_errors, "oauth_revoke", _exec, no_store=True,
+        )
+
+    # The root form also describes /mcp: it is where Claude falls back to.
+    app.add_api_route("/.well-known/oauth-protected-resource", mcp_resource_metadata,
+                      methods=["GET"], name="oauth_prm_root")
+    app.add_api_route("/.well-known/oauth-protected-resource/mcp", mcp_resource_metadata,
+                      methods=["GET"], name="oauth_prm_mcp")
+    app.add_api_route("/.well-known/oauth-protected-resource/api/v1", api_v1_resource_metadata,
+                      methods=["GET"], name="oauth_prm_api_v1")
+    app.add_api_route("/.well-known/oauth-authorization-server", as_metadata,
+                      methods=["GET"], name="oauth_as_metadata")
+    app.add_api_route("/.well-known/openid-configuration", openid_configuration,
+                      methods=["GET"], name="oauth_openid_configuration")
+    app.add_api_route("/oauth/register", register_client, methods=["POST"], name="oauth_register")
+    app.add_api_route("/oauth/authorize", authorize, methods=["GET"], name="oauth_authorize")
+    app.add_api_route("/oauth/token", token, methods=["POST"], name="oauth_token")
+    app.add_api_route("/oauth/revoke", revoke, methods=["POST"], name="oauth_revoke")

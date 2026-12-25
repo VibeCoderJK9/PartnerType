@@ -77,8 +77,7 @@ BLOCK = Block(
 
 `api/blocks/inactive_partner.py`. If an active partner has not submitted a lead for `days` days
 (default 30, from 7 to 180), the administrators get one in-app notification. The next one comes only
-if the partner stays silent for another `days` days. It works without AI, and no data leaves the
-installation.
+if the partner stays silent for another `days` days. It works without AI, and the reminder stays inside the installation.
 
 ## What is next
 

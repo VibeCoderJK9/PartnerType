@@ -7,7 +7,7 @@ from api.postgres import Connection, system_context
 from api.i18n import t
 
 REJECTED_RETENTION_DAYS = 7
-SCHEMA_VERSION = '0020_audit_log_append_only'
+SCHEMA_VERSION = '0029_knowledge_object_storage'
 
 
 def get_conn():
@@ -184,6 +184,9 @@ def lead_workflow_transaction(conn, lead_id, actor_id, expected_revision,
                 "UPDATE leads SET revision = revision + 1 WHERE id = ? AND revision = ?",
                 (lead_id, current),
             )
+            # Stage events join the write's transaction; replays never reach this block.
+            from api import webhooks
+            webhooks.on_lead_stage(conn, lead_id, ctx.row["status"])
             # Build the exact HTTP outcome while failure can still roll back.
             # Its revision is already the committed revision, not the snapshot.
             if ctx.result_builder is not None:
@@ -275,6 +278,9 @@ def run_maintenance():
         removed['expired_sessions'] = conn.execute(
             'DELETE FROM sessions WHERE expires_at < ? OR absolute_expires_at < ?',
             (now, now)).rowcount
+        removed['expired_agent_conversations'] = conn.execute(
+            "DELETE FROM agent_conversations WHERE last_active < now() - INTERVAL '30 minutes'"
+        ).rowcount
         removed['spent_password_resets'] = conn.execute(
             'DELETE FROM password_resets WHERE used_at IS NOT NULL OR expires_at < ?',
             (now,)).rowcount
@@ -312,6 +318,8 @@ def run_maintenance():
     with get_conn() as conn:
         removed['old_affiliate_clicks'] = affiliate.sweep_clicks(conn)
         removed['old_affiliate_early_refunds'] = affiliate.sweep_early_refunds(conn)
+        from api import webhooks
+        removed['old_webhook_events'] = webhooks.sweep(conn)
     try:
         removed['affiliate_auto_approved'] = affiliate.auto_approve()
     except Exception as exc:

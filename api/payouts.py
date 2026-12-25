@@ -28,6 +28,7 @@ a moderator handles customers but does not move money.
 from datetime import datetime
 
 from api import audit
+from api import webhooks
 from api.authz import can_pay_commission, is_staff
 from api.db import get_conn
 from api import bonus_awards
@@ -872,6 +873,7 @@ def record_payout(data, user):
             "WHERE id = ? AND paid_at IS NULL",
             [(paid_at, payout_id, a["id"]) for a in due_awards],
         )
+        webhooks.on_payout_paid(conn, payout_id)
         conn.commit()
     except Exception:
         conn.rollback()

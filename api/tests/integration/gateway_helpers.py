@@ -64,7 +64,8 @@ def make_key(user, name="test", days=90) -> str:
 
 def client():
     import server
-    return server.create_app().test_client()
+    from api.tests.http_client import make_client
+    return make_client(server.create_app())
 
 
 def bearer(raw) -> dict:

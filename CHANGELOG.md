@@ -5,6 +5,236 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
+A new React interface, a FastAPI server, partner named links, discount codes, outgoing webhooks and
+affiliate orders to review. Database migrations `0023_affiliate_coupons` to
+`0029_knowledge_object_storage` are applied automatically on start; webhooks start once an
+administrator adds and switches on an address.
+
+### Upgrading from 0.2.0
+
+- Installations made with `tools/instance.py` or the bundled Compose files need no change of their
+  own: `tools.instance … upgrade --image …` or `scripts/safe-update.sh` moves the data over.
+- A Compose file of your own that names the start command must replace
+  `gunicorn --config gunicorn.conf.py 'server:create_app()'` with `python uvicorn_server.py`.
+- Take a backup first. Going back to 0.2.0 means restoring that backup; `scripts/safe-update.sh`
+  takes one and prints the exact steps.
+
+### Added
+
+- Shared assistant for hosts with several instances (`tools/instance.py create --shared-ai`,
+  `assistant --shared | --off`): each instance reaches one OpenAI-compatible server over its own
+  internal network with its own token. A used-up monthly allowance has its own message.
+- Hosting-agnostic cloud readiness (`docs/operations/CLOUD-OPERATIONS.md`):
+  - S3-compatible object storage for knowledge-base files (`api/storage.py` pure-stdlib AWS SigV4,
+    migration `0029_knowledge_object_storage`, `tools/migrate_knowledge_to_s3.py`, and optional
+    pinned MinIO overlay `compose.cloud.yaml`), preserving legacy `BYTEA` read compatibility and
+    PostgreSQL forced RLS metadata policies.
+  - Configurable AI model providers (`api/agent_providers.py`) selectable via
+    `PARTNERTYPE_AI_PROVIDER` between local loopback `ollama` (default), shared OpenAI-compatible
+    `vllm`, and Anthropic `claude` Messages API, preserving role-scoped tools and human-confirmed
+    actions across every backend.
+  - Cloud liveness/readiness endpoints (`GET /healthz`, `GET /readyz` checking PostgreSQL schema
+    and optional S3 reachability), unified PostgreSQL + S3 backup/verify/restore tooling
+    (`tools/cloud_backup.py`, `scripts/backup.sh`, `scripts/restore.sh`), and safe update script
+    (`scripts/safe-update.sh`).
+- Full React 19 + TypeScript + Vite single-page application (`frontend/`, `vite.config.ts`,
+  `tsconfig.json`), migrating all 22 screens (4 auth/OAuth, 7 partner portal, and 11 admin panel
+  screens) onto a shared component library (`AppShell`, `DataTable`, `Modal`, `ToastProvider`,
+  form controls, and `AssistantDock`), compiled in a pinned Node 22 multi-stage `Dockerfile` step
+  and served under strict CSP from `/` with backwards-compatible legacy `.html` URL aliases.
+  Removed legacy `pages/` HTML documents and vanilla `js/` app modules while keeping the external
+  merchant storefront snippet `js/pt-ref.js`. `scripts/security-sink-audit.mjs --mode final` now
+  passes with zero allowlisted or unreviewed XSS findings across the entire frontend.
+- Dockerized Playwright end-to-end test suite (`./scripts/test-e2e.sh`, `compose.e2e.yaml`, `e2e/`):
+  verifies the core referral funnel (partner sign-in, lead submission, acceptance, win transition,
+  commission calculation, win confirmation, payout settlement, and partner earnings), affiliate
+  order review (self-referral flagging, confirmed approval, and rejection), and outgoing webhook
+  endpoint settings (creation, one-time secret reveal, toggle, persistence across reload, and
+  deletion) in both Polish and English against an isolated throwaway PostgreSQL container.
+- Outgoing webhooks follow every affiliate order to its end with three new events:
+  `affiliate.conversion_rejected` for each order an administrator rejects,
+  `affiliate.conversion_refunded` whenever the refunded total of an order grows (with the order
+  status and the total refunded so far) and `affiliate.conversion_flagged` when an order waits in
+  **To review**. The review reasons stay in the admin panel. Addresses added earlier keep their
+  events; administrators tick the new ones in **Settings › Integrations › Webhooks**, labelled in
+  English and Polish. `docs/WEBHOOKS.md` has an order lifecycle table and ordering guidance.
+- Sales from referrals shows under each order id the link that brought it: the named link, the
+  main link, a link switched off since, or "assigned by hand", in English and Polish.
+- Affiliate orders to review: an order can arrive with a review reason and wait for a person. Four
+  reasons exist: the buyer's e-mail matches the partner's own e-mail (the shop sends the new
+  `buyer_email_sha256` field, or PartnerType reads Stripe's e-mail fields; the e-mail is compared in
+  memory and kept nowhere), the third and later order from one click, a high share of fully
+  refunded recent orders of the partner, and a payment within seconds of the click. Every
+  administrator gets a bell notice and the audit log records `affiliate.flag`. An order to review
+  is approved one at a time after a confirmation that names the reasons; bulk approval leaves it
+  pending, automatic approval waits for a person, and renewals wait behind a first payment to
+  review. Administrators and managers read the reasons in **Affiliate › Sales from referrals** and
+  open the **To review** filter; partners see the order as waiting for approval. Switches and
+  thresholds sit in **Affiliate › Settings** and all four signals are on by default. See
+  `docs/AFFILIATE.md`.
+- Affiliate named links: partners create and switch off their own named referral links under
+  **Affiliate › My links**, and administrators create links for any active partner and switch named
+  links off in **Affiliate › Partner links** (also while the programme is off), while managers read
+  the full list. Each link carries a short name and an optional page in the shop (path and query
+  string verified against the configured shop's scheme, host and port at save and redirect time); a
+  partner's original link stays active as their **Main link** with its existing code and history.
+  Administrators configure **Links per partner** (`max_links`, 1–100, default 10) in **Affiliate ›
+  Settings**; lowering the limit keeps existing links active, and switching a named link off is one
+  way so past clicks, orders and commission stay attached to it. Partners and staff see clicks,
+  purchases, renewals, pending and approved commission per link (discount-code and manual orders
+  stay in overall totals outside link rows), and download server-generated SVG and PNG QR codes for
+  active links. Crawlers, link-preview fetchers, `HEAD` requests and empty `User-Agent` visits still
+  reach the shop and leave no click, with the `User-Agent` read only in memory and kept nowhere.
+  Per-link results are also readable through the `list_affiliate_links` tool in the AI assistant
+  and MCP gateway and `GET /api/v1/affiliate/links`. Link rows live in `affiliate_links` under
+  forced row-level security with a column-guard trigger, are audited on creation and switch-off,
+  and names and pages are included in GDPR export and cleared on erasure. See `docs/AFFILIATE.md`
+  and `docs/MCP.md`.
+- Outgoing webhooks: administrators configure up to 10 public `https://` receiver addresses in
+  **Settings › Integrations › Webhooks** (off by default, with a signing secret shown once, a
+  synchronous test button, 30-day delivery history and manual resend, all recorded in the audit
+  log). Nine events (`lead.created`, `lead.stage_changed`, `lead.won`, `lead.lost`,
+  `affiliate.conversion_created`, `affiliate.conversion_approved`,
+  `affiliate.conversion_reversed`, `payout.paid`, `partner.activated`) are appended in-transaction
+  to a database outbox with identifiers, stages, amounts and currency only, signed with
+  `PartnerType-Signature: t=...,v1=...` (matching incoming shop webhooks), delivered by a
+  background worker with retries over about 45 hours, and switched off automatically after 10
+  consecutive failures spanning at least 24 hours with an administrator notice and audit entry.
+  Every attempt resolves and checks addresses against public IP ranges only, pins the TLS
+  connection, treats redirects as failures and discards response bodies after 4 KiB. Data lives in
+  `webhook_endpoints`, `webhook_events` and `webhook_deliveries` under forced row-level security.
+  See `docs/WEBHOOKS.md`.
+- Affiliate discount codes: the administrator assigns a discount code from the shop or from Stripe
+  to a partner and can revoke it. An order that carries the code goes to that partner, also without
+  a click on the partner's link, and the code wins over another partner's link; both are recorded so the
+  administrator sees what happened. The generic webhook accepts an optional `coupon` field. For
+  Stripe, the promotion code id of a Checkout session (webhook API `2025-01-27.acacia` or newer)
+  or `metadata[pt_coupon]` selects the code. A subscription started with a code keeps its partner
+  for its renewals within the configured number of months, and a revoked code text stays reserved. Partners see their codes with a copy
+  button, and every order says whether a link or a code brought it. Codes live in
+  `affiliate_coupons` under row-level security, are part of the GDPR export and erasure, and
+  assigning and revoking are audited. See `docs/AFFILIATE.md`.
+- A partner's data export lists the source of each affiliate order and subscription (attribution,
+  discount code, named link, external subscription id) and carries a notice in Polish and English
+  about the withheld review signals and where to complain. See `docs/AFFILIATE.md`.
+
+### Changed
+
+- E-mails sent by an instance use the app's current colours and typeface.
+- Migrated the HTTP server from Flask and single-worker Gunicorn to FastAPI, Pydantic v2, and
+  multi-worker Uvicorn ASGI (`server.py`, `uvicorn_server.py`, `api/fastapi_routes.py`,
+  `api/schemas.py`), preserving every route, authentication, CSRF, MFA, rate-limit, streaming, and
+  security-header contract. Assistant conversations now persist per user and role in PostgreSQL
+  (`agent_conversations`, migration `0028_agent_conversations`, under forced row-level security)
+  with a PostgreSQL advisory lock serialising model turns across workers.
+- The MCP tool `list_affiliate_orders` returns `is_renewal`, `attribution`, `link_id` and
+  `link_name` for every order, with the same keys for administrator, manager and partner tokens.
+- An order an administrator assigns by hand is checked for review reasons at that moment with the
+  same switches as a shop order. When the partner's recent orders were often refunded, the order
+  waits in **To review**, the administrator who assigned it reads the reason in a message, and the
+  other administrators get the bell notice. The self-referral check runs when an order arrives. See
+  `docs/AFFILIATE.md`.
+- The answer of `POST /api/affiliate/conversions/{id}/assign` lists the review reasons of the order
+  in a `flags` field, an empty list when the order has none. The route stays administrator-only.
+- Orders and subscriptions keep the click id as plain text and have no foreign key to the click, so
+  a renewal is recorded, and the shop gets its success answer, after the click was deleted. The
+  guide records the decision and tests keep it. See `docs/AFFILIATE.md`.
+
+### Fixed
+
+- `scripts/safe-update.sh` prints rollback steps that fit the backup it took. Its own database dump is
+  now `pre-update-*.sql.gz`, recreates the whole database when loaded, and, like the archives of
+  `scripts/backup.sh`, is readable by its owner only.
+- `scripts/restore.sh` loads a backup completely or leaves the database as it was, and asks for an
+  empty database when the target already has tables.
+- The Settings screen edits lead stages, lead and registration fields, partner tiers and bonus
+  definitions again, and shows company details, partner links, the company logo and plugin options.
+  The second-factor requirement, the review deadline and the duplicate queue are saved under the
+  names the API reads.
+- The leads screens work in full again. Producers page, sort and filter the list on the server, open
+  it from dashboard and notification links, decide from the row or for many leads at once, ask for
+  named missing details, correct the commission rate or amount, review a settlement and reopen a
+  closed lead, and assign a lead with every field the API needs.
+- Partners get back the sales board with drag and drop, the registration table with answers to the
+  producer, and lead details with editing, commission state and queue position.
+- The new-lead form warns about duplicates, previews the commission with the queue share, and sends
+  number and yes/no answers to the producer's own questions as such.
+- Comments support internal notes and deleting, in both panels.
+- The Partners screen shows every account with its state, including invitations and registrations
+  waiting for approval, and accepts, rejects, restores or deactivates it. Partner details are back,
+  with sales figures, leads per stage, rate, tier, contact and editing, and an invitation shows its
+  link together with whether the e-mail went out.
+- Commissions has the Partner rates tab again: tiers, percentage bonuses with a value of their own,
+  cash awards, changes for many partners at once and the list of accrued commissions. An
+  administrator can take back a cash award that has not been paid out.
+- The profile shows the QR code for two-factor sign-in, the number of backup codes left, the partner
+  tiers and the note for staff. Changing the password asks for it twice and then for a new sign-in.
+- The second-factor hint in Settings says that the requirement covers administrators too.
+- Pages become visible once the React application has mounted, and shared cards, buttons and logos
+  follow the product stylesheet.
+- The bell notice a partner gets when an affiliate order is approved shows the commission with the
+  order's currency code, for example `14 PLN`, in the reader's own number format.
+- A partner's data export keeps review reasons with staff in audit entries as well, also when an
+  order id holds the partner's e-mail address, and leaves shop values that hold an `@` empty. The
+  export's affiliate audit entries cover the partner's own orders only, so an order id that holds
+  the partner's address keeps another partner's order, id and commission out of the export. In
+  notification texts and in the details of affiliate audit entries, every e-mail address other than
+  the partner's own reads `[e-mail]`.
+- The page frame of the React panels has its phone menu, remembered menu width, grouped entries and
+  saved theme from the first paint again. Notifications open translated and lead to the right screen,
+  the assistant shows its proposals as confirmation cards, and registration, invitation, password
+  reset and team screens check, explain and report every step. The new-partner notification leads to
+  Partners. Dates and ages read the server's times as UTC on every screen.
+- The audit log lists who changed what and when again, with filters and pages, and personal data of
+  one e-mail address can be exported, or erased after a preview and a confirmation.
+- The affiliate screens show orders to review with their reasons, discount codes, partner links with
+  their results, the shop connection and every programme setting; partners see their link limit,
+  codes and commission per link. Webhook history shows event, result, reason and attempts.
+- Integrations have their switches, connection address, connected applications, API keys, data scope,
+  limits, call log and usage back, and the consent page shows its safety warnings.
+- The knowledge base shows space used and new documents, and downloads work for producers too.
+- The dashboards and analytics show the same figures, charts, ranking and quick decisions as before
+  the React rebuild, and links from them open the matching list. Partners see where the money for
+  each lead stands.
+- The assistant's texts fit every AI provider, a team member's accepted invitation is no longer
+  announced as a partner's, the sign-in page has its logo in the dark theme, and the profile form
+  keeps what is being typed when the account is read again.
+
+## [0.2.0] - 2026-12-01
+
+Recurring affiliate commission. Database migrations `0021_affiliate_subscriptions` and
+`0022_affiliate_conv_sub_ref` are applied automatically on start; the new setting is off (0 months)
+until an administrator turns it on.
+
+### Added
+
+- Affiliate recurring commissions: an administrator can set how many months (0–60, 0 by default,
+  with a 3-day calendar grace period) a partner earns commission on paid subscription renewals.
+  Subscriptions are tracked in `affiliate_subscriptions` (under row-level security and included in
+  GDPR exports) for both the generic webhook (optional `subscription_id` on `order.paid`, including
+  free-trial starts) and Stripe (`invoice.paid` with `billing_reason = subscription_cycle` across
+  pre-`2025-03-31.basil` and `2025-03-31.basil` payload shapes, checking window eligibility against
+  the invoice `created` time, ignoring mid-cycle `subscription_update` invoices, and deduplicating
+  first payments and free trials). Assigning an unattributed first subscription payment records the
+  subscription so future renewals go to that partner. Renewals are marked in the admin sales list
+  and on the partner's referral card, where initial/one-time purchases and renewals are counted
+  separately while pending and approved commission totals include both. Saving affiliate settings
+  refreshes the admin sales list immediately; switching renewals off, deactivating a partner, or
+  cancelling/fully refunding/rejecting/reversing the first subscription payment stops new renewals
+  and blocks approval of pending ones (while partial refunds on the first payment and free trials
+  remain unaffected), and Stripe subscription orders and renewals stay manual-approval only. See
+  `docs/AFFILIATE.md`.
+- AI assistant: the administrator can ask it to change how many units (for example licences) an
+  open lead covers. The card shows the new quantity, the value recalculated from the deal's price
+  per unit, the expected commission and, if asked, the new sales stage; nothing changes until the
+  administrator confirms it.
+
+### Changed
+
+- The read-only team role is now called "Viewer" ("Przeglądający" in Polish), formerly "Observer".
+
 ## [0.1.0] - 2026-11-06
 
 First public release.
@@ -59,7 +289,7 @@ First public release.
   `0017_staff_directory`); password hashes, second-factor data and other private fields of staff
   are out of reach of a partner context, even with raw SQL.
 - Affiliate tables (migration `0018_affiliate`) are under row-level security: a partner sees only
-  his own referral link, clicks and orders; the shop's signing secrets are readable by the instance
+  their own referral link, clicks and orders; the shop's signing secrets are readable by the instance
   and the administrator only, and are stored encrypted.
 - A partner who opens another partner's lead by its number now gets 404 (not found) instead of
   403, so the response does not reveal that the lead exists.

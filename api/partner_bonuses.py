@@ -53,79 +53,85 @@ def _unexpected_bulk_item(partner_id, exc, route):
     }
 
 
+def _partner_summary_on(conn, partner_id):
+    """Return partner's tier + all bonuses + computed totals on an open connection."""
+    partner_id = parse_integer_id(partner_id, N_("Partner ID"))
+    # Partner with tier
+    partner = conn.execute("""
+        SELECT u.id, u.name, u.email, u.company, u.tier_id,
+               ct.name AS tier_name, ct.base_rate, ct.color,
+               ct.name_en AS tier_name_en
+        FROM users u
+        LEFT JOIN commission_tiers ct ON ct.id = u.tier_id
+        WHERE u.id = ? AND u.role = 'partner'
+    """, (partner_id,)).fetchone()
+    if not partner:
+        return None
+
+    result = dict(partner)
+
+    # Active bonus assignments
+    assignments = conn.execute("""
+        SELECT pba.id, pba.bonus_def_id, pba.custom_value, pba.is_active, pba.assigned_at,
+               bd.name, bd.name_en, bd.type, bd.default_value,
+               bd.description, bd.description_en
+        FROM partner_bonus_assignments pba
+        JOIN bonus_definitions bd ON bd.id = pba.bonus_def_id
+        WHERE pba.partner_id = ? AND pba.is_active = 1
+        ORDER BY bd.type, bd.sort_order
+    """, (partner_id,)).fetchall()
+
+    bonus_percent = []
+    bonus_cash    = []
+    total_percent = float(result.get("base_rate") or 0)
+    total_cash    = 0.0
+
+    for a in assignments:
+        row = dict(a)
+        eff_value = row["custom_value"] if row["custom_value"] is not None else row["default_value"]
+        row["effective_value"] = eff_value
+        if row["type"] == "percent":
+            bonus_percent.append(row)
+            total_percent += eff_value
+        else:
+            # Unreachable -- assign_bonus refuses a cash
+            # bonus and the migration cleared the rows that existed. Kept as
+            # a guard so a hand-edited row cannot quietly rejoin the rate.
+            bonus_cash.append(row)
+
+    # Cash does not come from assignments. It is what the producer has
+    # GRANTED this partner and not yet paid (api/bonus_awards.py), so the
+    # card answers "what is still owed".
+    for award in conn.execute(
+        "SELECT id, name, name_en, amount, granted_at FROM bonus_awards "
+        "WHERE partner_id = ? AND paid_at IS NULL ORDER BY granted_at",
+        (partner_id,),
+    ).fetchall():
+        bonus_cash.append({
+            "id": award["id"],
+            "name": award["name"],
+            "name_en": award["name_en"],
+            "type": "cash",
+            "effective_value": award["amount"],
+            "granted_at": award["granted_at"],
+        })
+        total_cash += award["amount"] or 0
+
+    result["bonus_percent"]  = bonus_percent
+    result["bonus_cash"]     = bonus_cash
+    result["total_percent"]  = round(total_percent, 4)
+    # Money owed, never part of the rate. api/leads.py's commission
+    # arithmetic has always excluded it and still does.
+    result["total_cash"]     = round(total_cash, 2)
+    return result
+
+
 def get_partner_summary(partner_id):
     """Return partner's tier + all bonuses + computed totals."""
     partner_id = parse_integer_id(partner_id, N_("Partner ID"))
     conn = get_conn()
     try:
-        # Partner with tier
-        partner = conn.execute("""
-            SELECT u.id, u.name, u.email, u.company, u.tier_id,
-                   ct.name AS tier_name, ct.base_rate, ct.color,
-                   ct.name_en AS tier_name_en
-            FROM users u
-            LEFT JOIN commission_tiers ct ON ct.id = u.tier_id
-            WHERE u.id = ? AND u.role = 'partner'
-        """, (partner_id,)).fetchone()
-        if not partner:
-            return None
-
-        result = dict(partner)
-
-        # Active bonus assignments
-        assignments = conn.execute("""
-            SELECT pba.id, pba.bonus_def_id, pba.custom_value, pba.is_active, pba.assigned_at,
-                   bd.name, bd.name_en, bd.type, bd.default_value,
-                   bd.description, bd.description_en
-            FROM partner_bonus_assignments pba
-            JOIN bonus_definitions bd ON bd.id = pba.bonus_def_id
-            WHERE pba.partner_id = ? AND pba.is_active = 1
-            ORDER BY bd.type, bd.sort_order
-        """, (partner_id,)).fetchall()
-
-        bonus_percent = []
-        bonus_cash    = []
-        total_percent = float(result.get("base_rate") or 0)
-        total_cash    = 0.0
-
-        for a in assignments:
-            row = dict(a)
-            eff_value = row["custom_value"] if row["custom_value"] is not None else row["default_value"]
-            row["effective_value"] = eff_value
-            if row["type"] == "percent":
-                bonus_percent.append(row)
-                total_percent += eff_value
-            else:
-                # Unreachable -- assign_bonus refuses a cash
-                # bonus and the migration cleared the rows that existed. Kept as
-                # a guard so a hand-edited row cannot quietly rejoin the rate.
-                bonus_cash.append(row)
-
-        # Cash does not come from assignments. It is what the producer has
-        # GRANTED this partner and not yet paid (api/bonus_awards.py), so the
-        # card answers "what is still owed".
-        for award in conn.execute(
-            "SELECT id, name, name_en, amount, granted_at FROM bonus_awards "
-            "WHERE partner_id = ? AND paid_at IS NULL ORDER BY granted_at",
-            (partner_id,),
-        ).fetchall():
-            bonus_cash.append({
-                "id": award["id"],
-                "name": award["name"],
-                "name_en": award["name_en"],
-                "type": "cash",
-                "effective_value": award["amount"],
-                "granted_at": award["granted_at"],
-            })
-            total_cash += award["amount"] or 0
-
-        result["bonus_percent"]  = bonus_percent
-        result["bonus_cash"]     = bonus_cash
-        result["total_percent"]  = round(total_percent, 4)
-        # Money owed, never part of the rate. api/leads.py's commission
-        # arithmetic has always excluded it and still does.
-        result["total_cash"]     = round(total_cash, 2)
-        return result
+        return _partner_summary_on(conn, partner_id)
     finally:
         conn.close()
 

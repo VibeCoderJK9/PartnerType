@@ -23,7 +23,8 @@ import re
 import uuid
 from collections import namedtuple
 
-from flask import Response, request
+from fastapi import Request, Response
+from fastapi.concurrency import run_in_threadpool
 
 from api import agent_tools
 from api.gateway import auth, pipeline
@@ -58,6 +59,8 @@ V1_ROUTES = [
             "Partners of the programme (staff only)"),
     V1Route("GET", "/reminders", "list_reminders", None,
             "The caller's automatic programme reminders (staff only)"),
+    V1Route("GET", "/affiliate/links", "list_affiliate_links", None,
+            "Referral links and their results in the caller's scope"),
 ]
 
 
@@ -133,9 +136,12 @@ def _tool_error(exc):
 
 
 def _json(status, payload, headers=None):
-    return Response(json.dumps(payload, ensure_ascii=False, default=str),
-                    status=status, headers=headers or {},
-                    content_type="application/json; charset=utf-8")
+    return Response(
+        content=json.dumps(payload, ensure_ascii=False, default=str),
+        status_code=status,
+        headers=headers or {},
+        media_type="application/json; charset=utf-8",
+    )
 
 
 def _error(status, error, description, headers=None):
@@ -153,23 +159,26 @@ def register(app, config):
     def api_v1_openapi():
         # Public and outside the seam: route shapes only, built without the
         # database, so there is no connection to limit or log.
-        return Response(openapi.render(base), status=200,
-                        content_type="application/json; charset=utf-8")
+        return Response(
+            content=openapi.render(base),
+            status_code=200,
+            media_type="application/json; charset=utf-8",
+        )
 
-    def api_v1(path):
-        route, params = _match(request.method, "/" + path)
+    def _run_v1(method, path, headers, query_params):
+        route, params = _match(method, "/" + path)
         if route is None:
             if params == "method":
                 return _error(405, "method_not_allowed", "Method not allowed")
             return _error(404, "not_found", "Not found")
         try:
             principal = auth.authenticate_bearer(
-                request.headers, resource=resource, resource_metadata_url=metadata_url)
+                headers, resource=resource, resource_metadata_url=metadata_url)
 
             def run():
                 # Inside the seam: a bad query string is still a call the
                 # connection made, so it is limited and logged like any other.
-                args = _parse_args(route, request.args, params)
+                args = _parse_args(route, query_params, params)
                 if route.handler is not None:
                     return route.handler(principal, args, params)
                 out = agent_tools.execute_gateway_tool(
@@ -196,7 +205,13 @@ def register(app, config):
                          request_id, SURFACE, type(exc).__name__)
             return _json(500, {"error": "server_error", "request_id": request_id})
 
-    app.add_url_rule("/api/v1/openapi.json", endpoint="gateway_api_v1_openapi",
-                     view_func=api_v1_openapi, methods=["GET"])
-    app.add_url_rule("/api/v1/<path:path>", endpoint="gateway_api_v1", view_func=api_v1,
-                     methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+    async def api_v1(path: str, request: Request):
+        return await run_in_threadpool(
+            _run_v1, request.method, path, request.headers, request.query_params,
+        )
+
+    app.add_api_route("/api/v1/openapi.json", api_v1_openapi, methods=["GET"],
+                      name="gateway_api_v1_openapi")
+    app.add_api_route("/api/v1/{path:path}", api_v1,
+                      methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+                      name="gateway_api_v1")

@@ -74,6 +74,11 @@ def test_lead_list_query_parameters_are_the_registry_schema(doc):
     assert "ignored" in partner_id["description"].lower() or \
         "not available" in partner_id["description"].lower()
 
+    link_params = doc["paths"]["/affiliate/links"]["get"]["parameters"]
+    link_partner_id = next(param for param in link_params if param["name"] == "partner_id")
+    assert "not available" in link_partner_id["description"].lower()
+    assert "400" in link_partner_id["description"]
+
 
 def test_detail_route_takes_the_lead_id_from_the_path(doc):
     params = doc["paths"]["/leads/{id}"]["get"]["parameters"]

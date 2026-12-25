@@ -30,8 +30,9 @@ from api import lead_stages
 from api import lead_fields
 from api import partner_bonuses
 from api import blocks
+from api import webhooks
 from api.postgres import system_context
-from api.settings_api import get as get_setting
+from api.settings_api import DEFAULTS as _SETTING_DEFAULTS, get as get_setting
 from api.validation import (
     parse_allowed_fields,
     parse_boolean_flag,
@@ -69,6 +70,10 @@ _LEAD_ASSIGN_FIELDS = tuple(
 _LEAD_UPDATE_FIELDS = (
     "status", "registration_status", "commission", "commission_override_pct",
     "registration_message",
+    # The deal's size: how many units of the product and what they are worth.
+    # Staff only, like every field here, and only while the deal is open
+    # (see _guard_deal_size_change).
+    "quantity", "value",
 )
 _LEAD_FILTER_FIELDS = (
     "status", "registration_status", "partner_id", "q", "date_from", "date_to",
@@ -293,9 +298,55 @@ def _validate_lead_update(data):
                 raw, "commission_override_pct", minimum=0, maximum=100
             )
         )
+    if "quantity" in values:
+        normalized["quantity"] = parse_non_negative_integer(
+            values["quantity"], N_("Quantity"), maximum=_MAX_LEAD_QUANTITY
+        )
+    if "value" in values:
+        normalized["value"] = parse_finite_number(
+            values["value"], N_("Value"), minimum=0, maximum=_MAX_MONEY
+        )
     if not normalized:
         raise ValueError(t("No data to update."))
     return normalized
+
+
+_DEAL_SIZE_FIELDS = ("quantity", "value")
+
+
+def _guard_deal_size_change(row, data):
+    """Refuse a quantity or value change the deal can no longer take.
+
+    A closed deal is read-only, and a deal whose commission is already
+    recorded would keep the old amount while showing a new value, so both
+    are refused here, in the one core every writer shares.
+    """
+    if not any(field in data for field in _DEAL_SIZE_FIELDS):
+        return
+    current_stage = lead_stages.get_by_key(row["status"]) if row["status"] else None
+    if current_stage and current_stage["is_terminal"]:
+        raise LeadWorkflowConflict(
+            t("The lead is read-only. The vendor can reopen it."),
+            "lead_read_only",
+        )
+    if row["commission"] is not None:
+        raise LeadWorkflowConflict(
+            t("The commission for this deal is already recorded. Correct the "
+              "commission instead of the deal size."),
+            "commission_recorded",
+        )
+
+
+def _with_deal_size(row, data):
+    """The lead as it will be after this update's quantity and value, so the
+    commission projection works from the new size of the deal."""
+    if not any(field in data for field in _DEAL_SIZE_FIELDS):
+        return row
+    effective = dict(row)
+    for field in _DEAL_SIZE_FIELDS:
+        if field in data:
+            effective[field] = data[field]
+    return effective
 
 
 def _validate_lead_filters(filters):
@@ -912,6 +963,7 @@ def create_lead(user: dict, data: dict):
                 # the producer's decision, not sitting anywhere in the sale.
                 status=None, registration_status="pending",
             )
+            webhooks.on_lead_created(conn, new_id)
             conn.commit()
         except Exception:
             conn.rollback()
@@ -1089,6 +1141,8 @@ def create_assigned_lead(user: dict, data: dict):
             _record_lead_event(conn, new_id, user["id"], "registration.accept", {
                 "from": None, "to": "accepted", "assigned": True,
             })
+            webhooks.on_lead_created(conn, new_id)
+            webhooks.on_lead_stage(conn, new_id, None)
             result = _read_lead_for_result(conn, new_id)
             conn.execute(
                 """INSERT INTO lead_workflow_operations
@@ -1152,9 +1206,52 @@ def _affiliate_draft(partner_id, value):
             "commission_override_pct": None}
 
 
+def _first_queue_share(raw):
+    queue_shares = [
+        float(value.strip())
+        for value in (raw or "100").split(",")
+    ]
+    return queue_shares[0]
+
+
 def affiliate_commission_forecast(partner_id, value):
     """What an order of `value` would earn `partner_id` once approved."""
     return _projected_commission(_affiliate_draft(partner_id, value))["amount"]
+
+
+def affiliate_commission_forecaster(conn=None):
+    """Return a cached forecast(partner_id, value) pricer for one batch.
+
+    Reads lead_queue_shares once and looks up each distinct partner's rate once
+    using the exact same commission rules as affiliate_commission_forecast.
+    When conn is provided, reads run on that connection without checking out a
+    second connection from the pool.
+    """
+    queue_share = None
+    rates = {}
+
+    def forecast(partner_id, value):
+        nonlocal queue_share
+        if queue_share is None:
+            if conn is not None:
+                row = conn.execute(
+                    "SELECT value FROM settings WHERE key = ?",
+                    ("lead_queue_shares",),
+                ).fetchone()
+                raw = row["value"] if row else _SETTING_DEFAULTS.get("lead_queue_shares", "")
+            else:
+                raw = get_setting("lead_queue_shares")
+            queue_share = _first_queue_share(raw)
+        if partner_id not in rates:
+            if conn is not None:
+                summary = partner_bonuses._partner_summary_on(conn, partner_id)
+            else:
+                summary = partner_bonuses.get_partner_summary(partner_id)
+            rates[partner_id] = float((summary or {}).get("total_percent") or 0)
+        scale = (float(value) or 0) * (queue_share / 100)
+        return round(scale * (rates[partner_id] / 100), 2)
+
+    return forecast
 
 
 def create_affiliate_lead(conn, *, partner_id, order_id, value, actor_id):
@@ -1194,6 +1291,8 @@ def create_affiliate_lead(conn, *, partner_id, order_id, value, actor_id):
         _record_lead_event(conn, lead_id, actor_id, "affiliate.approve", {
             "order_id": order_id, "stage": stage["key"], "commission": commission,
         })
+    webhooks.on_lead_created(conn, lead_id)
+    webhooks.on_lead_stage(conn, lead_id, None)
     return lead_id, commission
 
 
@@ -1230,6 +1329,7 @@ def reverse_affiliate_lead(conn, lead_id, actor_id):
     _record_lead_event(conn, lead_id, actor_id, "affiliate.reverse", {
         "from": row["status"], "to": stage["key"], "prior_commission": row["commission"],
     })
+    webhooks.on_lead_stage(conn, lead_id, row["status"])
     return row["partner_id"], row["commission"]
 
 
@@ -1504,15 +1604,20 @@ def preview_lead_update(lead_id: str, user: dict, data: dict):
                 "lead_read_only",
             )
         _guard_commission_correction(row, clean, user)
+        _guard_deal_size_change(row, clean)
+        effective = _with_deal_size(row, clean)
         target_stage = lead_stages.get_by_key(clean["status"]) if "status" in clean else None
-        projection = _commission_projection(row, clean, target_stage)
+        projection = _commission_projection(effective, clean, target_stage)
         current_stage = lead_stages.get_by_key(row["status"])
+        resized = any(field in clean for field in _DEAL_SIZE_FIELDS)
         return {
             "data": clean,
             "snapshot": {
                 "updated_at": row["updated_at"],
                 "status": row["status"],
                 "commission": row["commission"],
+                "quantity": row["quantity"],
+                "value": row["value"],
             },
             "preview": {
                 "lead_id": lead_id,
@@ -1535,6 +1640,17 @@ def preview_lead_update(lead_id: str, user: dict, data: dict):
                 "tier_name_en": projection["tier_name_en"],
                 "total_percent": projection["total_percent"],
                 "queue_share": projection["queue_share"],
+                "product": row["product"],
+                "old_quantity": row["quantity"],
+                "new_quantity": clean.get("quantity", row["quantity"]),
+                "old_value": row["value"],
+                "new_value": clean.get("value", row["value"]),
+                # What the deal will earn at its new size, shown before the
+                # win records it. Only for a resize: a plain stage change
+                # keeps the preview it always had.
+                "commission_forecast": (
+                    _projected_commission(effective)["amount"] if resized else None
+                ),
             },
         }
     finally:
@@ -1604,6 +1720,7 @@ def update_lead(lead_id: str, user: dict, data: dict,
                     "lead_read_only",
                 )
             _guard_commission_correction(row, data, user)
+            _guard_deal_size_change(row, data)
 
             updates = []
             params  = []
@@ -1622,7 +1739,14 @@ def update_lead(lead_id: str, user: dict, data: dict,
             new_registration = data.get("registration_status")
             current_registration = row["registration_status"]
 
-            commission_projection = _commission_projection(row, data, target_stage)
+            commission_projection = _commission_projection(
+                _with_deal_size(row, data), data, target_stage
+            )
+
+            for field in _DEAL_SIZE_FIELDS:
+                if field in data:
+                    updates.append(f"{field} = ?")
+                    params.append(data[field])
 
             if "registration_status" in data:
                 updates.append("registration_status = ?")
@@ -3061,7 +3185,8 @@ def handle_update(handler, user: dict, lead_id: str, body: dict):
         # Deciding and moving the sale are different questions. Answering both
         # in one request would make the outcome depend on statement order, so
         # the request is refused whole rather than half-applied.
-        conflicting = [f for f in ("status", "commission", "commission_override_pct")
+        conflicting = [f for f in ("status", "commission", "commission_override_pct",
+                                   "quantity", "value")
                        if f in body]
         if conflicting:
             return 400, {

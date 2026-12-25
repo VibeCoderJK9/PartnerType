@@ -215,7 +215,10 @@ def test_a_pilot_instance_sits_behind_the_edge_without_the_assistant(tmp_path):
     assert services['app']['environment']['PARTNERTYPE_AI']=='off'
     assert services['ollama']['mem_limit']=='256m'
     caddy=(tmp_path/'a/Caddyfile').read_text()
-    assert 'http://firma.inpartner.test:80' in caddy and 'tls internal' not in caddy
+    # The first block holds the global options, the second is the one site served.
+    sites=[line for line in caddy.splitlines() if line.endswith(' {') and not line.startswith(' ')]
+    assert sites==['http://firma.inpartner.test:80 {']
+    assert 'tls internal' not in caddy
     assert 'trusted_proxies static private_ranges' in caddy
 
 
@@ -667,6 +670,11 @@ def test_the_release_image_ships_no_tests_demo_seeds_or_test_tools():
     test=stages['test']
     assert re.search(r'(?m)^COPY api/ api/',test) and re.search(r'(?m)^COPY tools/ tools/',test)
     assert 'COPY scripts/seed_demo.py' in test
+    # Frontend builds in a pinned Node stage; release ships only compiled dist/app assets.
+    assert re.search(r'(?m)^FROM node:22-slim@sha256:[0-9a-f]{64} AS frontend-build',text)
+    assert 'COPY --from=frontend-build /build/dist/app dist/app' in runtime
+    assert 'COPY --from=frontend-build /build/dist/app dist/app' in test
+    assert 'node_modules' not in runtime and 'COPY frontend/' not in runtime
 
 
 def test_the_local_agent_setup_pulls_the_base_model_the_modelfile_names(tmp_path):
@@ -722,3 +730,88 @@ def test_the_knowledge_quota_command_refuses_a_space_out_of_range(tmp_path,monke
     with pytest.raises(ValueError):
         run_cli(monkeypatch,root,'knowledge-quota','--mb',value)
     assert 'knowledge_quota_mb' not in json.loads((root/'production/firma-a/config.json').read_text())
+
+
+def shared_ai(tmp_path,**overrides):
+    create(args(env='production',edge=True,base_url='https://a.example.test',port=18001,shared_ai=True,**overrides),tmp_path/'a')
+    return (json.loads((tmp_path/'a/config.json').read_text()),
+            json.loads((tmp_path/'a/compose.json').read_text()))
+
+
+def test_a_shared_ai_instance_reaches_only_the_gateway_on_its_own_network(tmp_path):
+    config,doc=shared_ai(tmp_path)
+    assert config['ai']=='shared'
+    environment=doc['services']['app']['environment']
+    assert environment['PARTNERTYPE_AI']=='on'
+    assert environment['PARTNERTYPE_AI_PROVIDER']=='vllm'
+    assert environment['PARTNERTYPE_VLLM_URL']=='http://ai-gateway:11434'
+    assert environment['PARTNERTYPE_VLLM_MODEL']=='partnerhub-agent'
+    assert environment['PARTNERTYPE_VLLM_API_KEY_FILE']=='/run/secrets/ai_token'
+    assert 'ai_token' in doc['services']['app']['secrets']
+    # The app lives in the ollama container's network namespace, so that
+    # container is the one that joins; the database and proxy stay out.
+    assert doc['networks']['ai']=={'name':'ph-ai-production-producer-a','internal':True}
+    assert [name for name,service in doc['services'].items() if 'ai' in service.get('networks',[])]==['ollama']
+    assert doc['services']['ollama']['mem_limit']=='256m'
+
+
+def test_each_shared_ai_instance_has_its_own_token_and_keeps_it(tmp_path):
+    options=dict(env='production',edge=True,shared_ai=True)
+    create(args(**options,base_url='https://a.example.test',port=18001),tmp_path/'a')
+    token=(tmp_path/'a/secrets/ai_token').read_text()
+    assert len(token)>=32
+    create(args(**options,base_url='https://a.example.test',port=18001),tmp_path/'a')
+    assert (tmp_path/'a/secrets/ai_token').read_text()==token
+    create(args(**options,id='producer-b',base_url='https://b.example.test',port=18002),tmp_path/'b')
+    assert (tmp_path/'b/secrets/ai_token').read_text()!=token
+
+
+def test_the_shared_model_can_be_named(tmp_path):
+    config,doc=shared_ai(tmp_path,ai_model='org/Some-Model')
+    assert config['ai_model']=='org/Some-Model'
+    assert doc['services']['app']['environment']['PARTNERTYPE_VLLM_MODEL']=='org/Some-Model'
+    with pytest.raises(ValueError):
+        create(args(id='producer-c',ai_model='org/Some-Model'),tmp_path/'c')
+
+
+def test_instances_without_shared_ai_carry_nothing_of_it(tmp_path):
+    for name,options in (('a',{}),('b',{'id':'producer-b','base_url':'https://b.localhost:9443','port':9443,'no_ai':True})):
+        create(args(**options),tmp_path/name)
+        doc=json.loads((tmp_path/name/'compose.json').read_text())
+        assert 'ai' not in doc['networks'] and 'ai_token' not in doc['secrets']
+        assert not any('VLLM' in key or key.endswith('AI_PROVIDER') for key in doc['services']['app']['environment'])
+        assert not (tmp_path/name/'secrets/ai_token').exists()
+
+
+def test_creating_a_shared_ai_instance_downloads_no_model(tmp_path,monkeypatch):
+    from tools import instance
+    docker=FakeDocker();monkeypatch.setattr(instance,'compose',docker)
+    monkeypatch.setattr(instance,'model',lambda directory:pytest.fail('a model was prepared'))
+    create(args(env='production',edge=True,base_url='https://a.example.test',port=18001,shared_ai=True,prepare_only=False),tmp_path/'a')
+    assert docker.calls
+
+
+def test_an_existing_instance_can_join_and_leave_the_shared_assistant(tmp_path,monkeypatch):
+    root=lifecycle_instance(tmp_path);directory=root/'production'/'firma-a'
+    calls=run_cli(monkeypatch,root,'assistant','--shared')
+    assert json.loads((directory/'config.json').read_text())['ai']=='shared'
+    token=(directory/'secrets/ai_token').read_text()
+    assert len(token)>=32
+    # The app shares the ollama container's network: both must be replaced.
+    assert ('up','-d','--force-recreate','--no-deps','ollama','app') in calls
+    run_cli(monkeypatch,root,'assistant','--off')
+    config=json.loads((directory/'config.json').read_text())
+    assert config['ai'] is False and 'ai_model' not in config
+    run_cli(monkeypatch,root,'assistant','--shared')
+    assert (directory/'secrets/ai_token').read_text()==token
+
+
+def test_the_model_command_refuses_a_shared_ai_instance(tmp_path,monkeypatch):
+    root=lifecycle_instance(tmp_path,ai='shared')
+    with pytest.raises(ValueError):run_cli(monkeypatch,root,'model')
+
+
+def test_no_ai_and_shared_ai_exclude_each_other(tmp_path,monkeypatch):
+    with pytest.raises(SystemExit):
+        run_cli(monkeypatch,tmp_path,'create','--name','A','--email','o@example.test','--base-url','https://a.example.test',
+                '--port','18001','--image','sha256:'+'a'*64,'--edge','--no-ai','--shared-ai','--prepare-only')

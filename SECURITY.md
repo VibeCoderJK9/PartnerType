@@ -41,4 +41,8 @@ findings that need a compromised operator machine, and denial of service by volu
 - Every change runs the full test suite in CI (over 4,000 tests).
 - `scripts/security-sink-audit.mjs` blocks unreviewed HTML sinks in the frontend.
 - `scripts/security-scan.sh` scans Python dependencies (`pip-audit`) and the release image (trivy).
+- Outgoing webhooks send to public https addresses only: every attempt resolves the host once,
+  refuses private, loopback, link-local and metadata addresses, connects to the address it checked,
+  and counts redirects as failures (`api/webhook_http.py`, tested in
+  `api/tests/unit/test_webhook_http.py`).
 - Dependabot keeps dependencies and GitHub Actions up to date.

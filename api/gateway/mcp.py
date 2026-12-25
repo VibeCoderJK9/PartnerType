@@ -30,7 +30,8 @@ import json
 import logging
 import uuid
 
-from flask import Response, request
+from fastapi import Request, Response
+from fastapi.concurrency import run_in_threadpool
 
 from api import agent_tools
 from api.gateway import auth, pipeline, settings
@@ -185,8 +186,12 @@ def dispatch_message(principal, message, protocol_version):
 # ─── HTTP view ─────────────────────────────────────────────────────────────
 
 def _json(status, payload, headers=None):
-    return Response(json.dumps(payload, ensure_ascii=False, default=str),
-                    status=status, headers=headers or {}, content_type=_JSON_TYPE)
+    return Response(
+        content=json.dumps(payload, ensure_ascii=False, default=str),
+        status_code=status,
+        headers=headers or {},
+        media_type=_JSON_TYPE,
+    )
 
 
 def _protocol_error(status, code, message, data=None):
@@ -218,20 +223,16 @@ def _operation(message):
     return UNKNOWN_METHOD_OPERATION
 
 
-def _read_message():
-    """Read and shape-check the body: (kind, message, early).
+def _parse_message(raw_body, too_large=False):
+    """Shape-check raw bytes: (kind, message, early).
 
     kind is "request" (answer it), "notify" (202, no answer) or "invalid"
-    (early = (http_status, JSON-RPC error body)). Reads at most
-    MAX_BODY_BYTES; a chunked body cannot slip past the cap.
+    (early = (http_status, JSON-RPC error body)).
     """
-    if (request.content_length or 0) > MAX_BODY_BYTES:
-        return "invalid", None, (413, _rpc_error(None, -32600, "Request body too large"))
-    raw = request.get_data(cache=False)
-    if len(raw) > MAX_BODY_BYTES:
+    if too_large or raw_body is None or len(raw_body) > MAX_BODY_BYTES:
         return "invalid", None, (413, _rpc_error(None, -32600, "Request body too large"))
     try:
-        message = json.loads(raw.decode("utf-8"))
+        message = json.loads(raw_body.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
         return "invalid", None, (400, _rpc_error(None, -32700, "Parse error"))
     if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
@@ -244,8 +245,8 @@ def _read_message():
     return "request", message, None
 
 
-def _peek_operation(message):
-    """The operation name for a refusal decided before the body was read.
+def _peek_operation(message, raw_body, too_large=False):
+    """The operation name for a refusal decided before the body was parsed.
 
     A 403 from the authenticator comes before step d, so the body is read
     here only to NAME the call in the log (a known tool or method name, or a
@@ -254,7 +255,7 @@ def _peek_operation(message):
     kind = None
     if message is None:
         try:
-            kind, message, _early = _read_message()
+            kind, message, _early = _parse_message(raw_body, too_large=too_large)
         except Exception:  # noqa: BLE001 -- naming a refused call must not fail it
             message = None
     if kind == "notify":
@@ -264,39 +265,38 @@ def _peek_operation(message):
     return INVALID_OPERATION
 
 
+async def _read_bounded_body(request: Request):
+    raw_len = request.headers.get("content-length")
+    if raw_len is not None:
+        try:
+            if int(raw_len) > MAX_BODY_BYTES:
+                return None, True
+        except ValueError:
+            pass
+    chunks = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > MAX_BODY_BYTES:
+            return None, True
+        chunks.append(chunk)
+    return b"".join(chunks), False
+
+
 def register(app, config):
     base = config.base_url
     resource = auth.resource_url(base, SURFACE)
     metadata_url = auth.resource_metadata_url(base, SURFACE)
 
-    def mcp():
-        if request.method != "POST":
-            return Response("", status=405, headers={"Allow": "POST"})
-
-        # a. DNS rebinding / cross-origin pages: a present, foreign Origin is refused.
-        origin = request.headers.get("Origin")
-        if origin is not None:
-            if normalize_origin(origin) not in settings.mcp_allowed_origins(base):
-                return _protocol_error(403, -32600, "Origin not allowed")
-
-        # b. Protocol revision from the header.
-        header_version = request.headers.get("MCP-Protocol-Version")
-        if header_version is None:
-            version = HEADER_DEFAULT_VERSION
-        elif header_version in SUPPORTED_VERSIONS:
-            version = header_version
-        else:
-            return _protocol_error(400, -32600, "Unsupported protocol version",
-                                   {"supported": list(SUPPORTED_VERSIONS)})
-
+    def _run_mcp(headers, version, raw_body, too_large):
         message = None
         try:
             # c. Bearer only -- never the session cookie or the query string.
             principal = auth.authenticate_bearer(
-                request.headers, resource=resource, resource_metadata_url=metadata_url)
+                headers, resource=resource, resource_metadata_url=metadata_url)
 
             # d. One JSON-RPC object, bounded in size.
-            kind, message, early = _read_message()
+            kind, message, early = _parse_message(raw_body, too_large=too_large)
 
             # e. Notifications and the client's own responses need no answer
             #    and write no call-log row, but they still count against the
@@ -304,7 +304,7 @@ def register(app, config):
             #    costs a full bearer check, so they must not be free.
             if kind == "notify":
                 pipeline.enforce_unlogged(principal, SURFACE, NOTIFY_OPERATION)
-                return Response("", status=202)
+                return Response(content="", status_code=202)
 
             # f. The one seam every gateway call goes through: limits, call log
             #    and usage. A malformed message is still a call the connection
@@ -327,7 +327,7 @@ def register(app, config):
                          exc.headers)
         except auth.GatewayError as exc:
             if exc.status == 403 and exc.principal is not None:
-                pipeline.record_denied(exc, SURFACE, _peek_operation(message))
+                pipeline.record_denied(exc, SURFACE, _peek_operation(message, raw_body, too_large=too_large))
             return _json(exc.status,
                          {"error": exc.error, "error_description": exc.description},
                          exc.headers)
@@ -337,5 +337,27 @@ def register(app, config):
                          request_id, SURFACE, type(exc).__name__)
             return _protocol_error(500, -32603, "Internal error", {"request_id": request_id})
 
-    app.add_url_rule("/mcp", endpoint="gateway_mcp", view_func=mcp,
-                     methods=["POST", "GET", "DELETE"])
+    async def mcp(request: Request):
+        if request.method != "POST":
+            return Response(content="", status_code=405, headers={"Allow": "POST"})
+
+        # a. DNS rebinding / cross-origin pages: a present, foreign Origin is refused.
+        origin = request.headers.get("Origin")
+        if origin is not None:
+            if normalize_origin(origin) not in settings.mcp_allowed_origins(base):
+                return _protocol_error(403, -32600, "Origin not allowed")
+
+        # b. Protocol revision from the header.
+        header_version = request.headers.get("MCP-Protocol-Version")
+        if header_version is None:
+            version = HEADER_DEFAULT_VERSION
+        elif header_version in SUPPORTED_VERSIONS:
+            version = header_version
+        else:
+            return _protocol_error(400, -32600, "Unsupported protocol version",
+                                   {"supported": list(SUPPORTED_VERSIONS)})
+
+        raw_body, too_large = await _read_bounded_body(request)
+        return await run_in_threadpool(_run_mcp, request.headers, version, raw_body, too_large)
+
+    app.add_api_route("/mcp", mcp, methods=["POST", "GET", "DELETE"], name="gateway_mcp")

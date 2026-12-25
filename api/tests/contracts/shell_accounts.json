@@ -1,0 +1,67 @@
+{
+  "notifications": {
+    "unread": 1,
+    "notifications": [
+      {
+        "id": 7,
+        "user_id": 1,
+        "type": "success",
+        "title": "Zapisany tytuł",
+        "body": "Zapisana treść",
+        "link": "leads.html",
+        "title_key": "ntf_partner_pending_title",
+        "body_key": "ntf_partner_pending_body",
+        "params": { "name": "Jan Kowalski", "company": "Acme" },
+        "is_read": 0,
+        "created_at": "2026-12-20T10:00:00"
+      }
+    ]
+  },
+  "marked": { "ok": true, "unread": 0 },
+  "assistant_status": { "available": true, "engine": "ollama", "model": "partnerhub-agent", "message": "The local model is ready." },
+  "assistant_off": { "available": false, "disabled": true, "engine": "ollama", "model": "partnerhub-agent", "message": "The assistant is not enabled on this account." },
+  "proposal": {
+    "kind": "update_lead_status",
+    "risk": "financial",
+    "title": "Confirm the registration decision",
+    "summary": [
+      { "label": "Lead", "value": "LD-1 — Jan Kowalski" },
+      { "label": "Decision", "value": "Awaiting decision → Accepted" }
+    ],
+    "confirm_label": "Accept the registration",
+    "id": "abcdefghijklmnopqrstuvwxyz012345",
+    "expires_in": 600
+  },
+  "confirmed": { "response": "Lead LD-1: Accepted.", "result": { "id": "LD-1" } },
+  "cancelled": { "response": "The proposal was cancelled." },
+  "registration_fields": { "fields": [{ "id": 10, "label": "Region działania", "label_en": "Region", "max_length": 80 }] },
+  "invitation": { "invitation": { "name": "New Partner", "email": "new@test.pl" } },
+  "team_member": {
+    "id": 5,
+    "email": "anna@test.pl",
+    "name": "Anna Nowak",
+    "role": "manager",
+    "company": "Test Vendor",
+    "phone": "",
+    "bio": "",
+    "account_status": "pending",
+    "created_at": "2026-12-01T09:00:00"
+  },
+  "team_invitation": { "user": {}, "invite_url": "https://panel.test/set-password.html?token=abc", "sent": false },
+  "writes": {
+    "mark_one": { "id": 7 },
+    "mark_all": {},
+    "register": {
+      "name": "Jan Kowalski",
+      "company": "Acme",
+      "email": "jan@partner.test",
+      "phone": "+48 600 100 200",
+      "bio": "Consultant",
+      "password": "Abcdef1!",
+      "custom_fields": { "10": "EU" }
+    },
+    "new_password": { "password": "Abcdef1!" },
+    "team_invite": { "name": "Ewa Lis", "email": "ewa@test.pl", "role": "observer" },
+    "role": { "role": "observer" }
+  }
+}

@@ -205,8 +205,10 @@ AFFILIATE_DEFAULT_LIMIT = 20
 
 def list_affiliate_orders(user, args) -> dict:
     """Shop orders from referral links in the caller's scope (partners: their
-    own), through the canonical read. Commission only with the commission
-    group, the partner's name only with the contact group."""
+    own), through the canonical read. Every role gets the same base keys,
+    including renewal, attribution and the link that brought the order;
+    commission only with the commission group, the partner's name only with
+    the contact group (staff rows)."""
     from api import affiliate
 
     args = dict(args or {})
@@ -216,7 +218,8 @@ def list_affiliate_orders(user, args) -> dict:
     items = []
     for row in rows:
         item = {key: row.get(key) for key in
-                ("id", "order_id", "status", "amount", "currency", "occurred_at")}
+                ("id", "order_id", "status", "amount", "currency", "occurred_at",
+                 "is_renewal", "attribution", "link_id", "link_name")}
         if "commissions" in groups:
             item["commission"] = row.get("commission")
         if "contact" in groups and "partner_name" in row:
@@ -224,3 +227,46 @@ def list_affiliate_orders(user, args) -> dict:
         items.append(item)
     return {"count": len(items), "total": len(items),
             "security_note": SECURITY_NOTE, "untrusted_data": items}
+
+
+_AFFILIATE_LINK_BASE_KEYS = (
+    "id", "code", "url", "name", "is_default", "landing_path", "status",
+    "created_at", "revoked_at", "clicks", "purchases", "renewals", "pending_count",
+    "currency",
+)
+
+
+def list_affiliate_links(user, args) -> dict:
+    """Partners' named referral links with their results in the caller's scope
+    (partners: their own), through the canonical read. Commission fields only
+    with the commissions group, the partner's name only with the contact group."""
+    from api import affiliate
+
+    args = dict(args or {})
+    if args.get("partner_id") is not None and not authz.is_staff(user):
+        raise ValueError("partner_id is not available for this role")
+    rows = affiliate.read_links(
+        user,
+        args.get("status"),
+        args.get("partner_id"),
+        args.get("limit", AFFILIATE_DEFAULT_LIMIT),
+    )
+    groups = settings.enabled_field_groups()
+    staff = authz.is_staff(user)
+    items = []
+    for row in rows:
+        item = {key: row.get(key) for key in _AFFILIATE_LINK_BASE_KEYS}
+        if "commissions" in groups:
+            item["pending_commission"] = row.get("pending_commission")
+            item["approved_commission"] = row.get("approved_commission")
+        if staff and "partner_id" in row:
+            item["partner_id"] = row.get("partner_id")
+        if "contact" in groups and "partner_name" in row:
+            item["partner_name"] = row.get("partner_name")
+        items.append(item)
+    return {
+        "count": len(items),
+        "total": len(items),
+        "security_note": SECURITY_NOTE,
+        "untrusted_data": items,
+    }

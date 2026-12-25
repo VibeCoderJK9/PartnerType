@@ -29,8 +29,10 @@ partners. The vendor runs a partner programme. Partners register leads, and ever
 through the vendor's sales stages up to a won deal, a commission and a payout.
 
 You host it yourself: on your computer, or as your own installation on your own server or private
-cloud. Partner and client data stay in your database. A local AI assistant and a read-only
-connector for Claude work on that same data, under the same permissions as the app.
+cloud. Partner and client data stay in your database. When the administrator switches on webhooks,
+PartnerType sends event notices (identifiers, stages, amounts and currency) to the addresses the
+administrator chooses. See [docs/WEBHOOKS.md](docs/WEBHOOKS.md). A local AI assistant and a
+read-only connector for Claude work on that same data, under the same permissions as the app.
 
 ## Key features
 
@@ -60,6 +62,8 @@ connector for Claude work on that same data, under the same permissions as the a
 
 - [Blocks](docs/BLOCKS.md): small plugins that react to lead events or run on a schedule, for the
   part of your process no one else has.
+- [Webhooks](docs/WEBHOOKS.md) (off by default): signed event notices for leads, affiliate orders,
+  payouts and partner activations, ready for Zapier, Make, n8n or your own system.
 - English and Polish interface, light and dark theme. A new language is two JSON files and no code.
 
 <p align="center"><img src="docs/img/leads.jpg" alt="Lead management in PartnerType" width="100%" /></p>
@@ -138,9 +142,9 @@ OpenAPI 3.1 description in [docs/openapi.json](docs/openapi.json).
 
 | Layer | Technology |
 |---|---|
-| Backend | Python 3.12, Flask, gunicorn |
+| Backend | Python 3.12, FastAPI, Pydantic v2, Uvicorn (ASGI) |
 | Database | PostgreSQL 17, Alembic migrations, row-level security |
-| Frontend | Plain JavaScript, HTML and CSS; no build step; strict Content Security Policy |
+| Frontend | React 19, TypeScript, Vite (coexisting at `/app` beside legacy HTML/JS); strict Content Security Policy |
 | AI | Ollama with a local open model |
 | Delivery | Docker image, one Compose project per installation, Caddy for HTTPS |
 
@@ -181,6 +185,7 @@ how complete each language is.
 | [docs/AGENT-LOCAL-SETUP.md](docs/AGENT-LOCAL-SETUP.md) | The local AI assistant |
 | [docs/BLOCKS.md](docs/BLOCKS.md) | Writing blocks (plugins) |
 | [docs/AFFILIATE.md](docs/AFFILIATE.md) | The affiliate programme |
+| [docs/WEBHOOKS.md](docs/WEBHOOKS.md) | Outgoing webhooks and how to verify them |
 | [docs/KNOWLEDGE_BASE.md](docs/KNOWLEDGE_BASE.md) | The knowledge base |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Architecture rules for contributors |
 

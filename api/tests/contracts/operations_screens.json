@@ -1,0 +1,937 @@
+{
+  "audit": {
+    "total": 2,
+    "logs": [
+      {
+        "id": 3,
+        "user_id": 1,
+        "user_name": "Test Admin",
+        "user_role": "admin",
+        "action": "lead.accept",
+        "entity": "lead",
+        "entity_id": "LD-001",
+        "detail": "Jan Kontaktowy → Zaakceptowany",
+        "ip": "",
+        "created_at": "2026-12-23T12:48:12.622742",
+        "detail_key": "",
+        "detail_params": {},
+        "user_email": "admin@test.pl"
+      },
+      {
+        "id": 1,
+        "user_id": 2,
+        "user_name": "Test Gold Partner",
+        "user_role": "partner",
+        "action": "lead.create",
+        "entity": "lead",
+        "entity_id": "LD-001",
+        "detail": "Jan Kontaktowy / Klient b8a5d6fe / 10,000 PLN",
+        "ip": "",
+        "created_at": "2026-12-23T12:48:12.382247",
+        "detail_key": "",
+        "detail_params": {},
+        "user_email": "partner.gold@test.pl"
+      }
+    ],
+    "labels": {
+      "lead.accepted": "Lead accepted",
+      "custom.action": "Named by the server"
+    }
+  },
+  "person_export": {
+    "generated_at": "2026-12-23T12:48:12.630834",
+    "subject": "lead.client@test.pl",
+    "notice": {
+      "pl": "Informacja",
+      "en": "Notice"
+    },
+    "account": null,
+    "leads": [
+      {
+        "id": "LD-001",
+        "client_name": "Jan Kontaktowy",
+        "client_email": "lead.client@test.pl",
+        "client_phone": "+48 600 000 000",
+        "company": "Klient b8a5d6fe",
+        "nip": "",
+        "website": "",
+        "notes": "Notatka wewnętrzna",
+        "value": 10000.0,
+        "commission": null,
+        "status": "contact",
+        "registration_status": "accepted",
+        "created_at": "2026-12-23T12:48:12.378136",
+        "partner_id": 2
+      }
+    ],
+    "lead_comments": [],
+    "lead_history": [
+      {
+        "id": 1,
+        "lead_id": "LD-001",
+        "event_type": "registration.accept",
+        "payload_json": "{\"from\": \"pending\", \"to\": \"accepted\", \"has_message\": false, \"comment_id\": null}",
+        "created_at": "2026-12-23T12:48:12.618263"
+      }
+    ],
+    "lead_answers": [],
+    "registration_answers": [],
+    "notifications": [],
+    "audit_entries": [],
+    "login_attempts": [],
+    "affiliate_links": [],
+    "affiliate_coupons": [],
+    "affiliate_clicks": [],
+    "affiliate_subscriptions": [],
+    "affiliate_orders": []
+  },
+  "erasure_preview": {
+    "subject": "lead.client@test.pl",
+    "account_found": false,
+    "account_role": null,
+    "leads_to_delete": [
+      "LD-001"
+    ],
+    "leads_to_anonymise": [],
+    "keeps": "Kwoty i prowizje rozliczonych leadów zostają — bez nich nie da się wyjaśnić, co i komu wypłacono. Dane osoby w tych wierszach znikają."
+  },
+  "erased": {
+    "leads_deleted": 1,
+    "leads_anonymised": 0,
+    "comments_deleted": 0,
+    "history_scrubbed": 0,
+    "account_anonymised": false
+  },
+  "affiliate_settings": {
+    "enabled": true,
+    "shop_url": "https://shop.example.com/",
+    "cookie_days": 30,
+    "auto_approve": false,
+    "auto_approve_days": 30,
+    "recurring_months": 12,
+    "max_links": 5,
+    "flag_fast_purchase": true,
+    "fast_purchase_seconds": 10,
+    "flag_click_orders": true,
+    "click_orders_limit": 3,
+    "flag_refund_share": true,
+    "refund_share_percent": 50,
+    "refund_share_window": 10,
+    "refund_share_min_orders": 5,
+    "flag_self_referral": true,
+    "currency": "PLN",
+    "webhook_url": "http://localhost:8000/api/affiliate/webhook",
+    "stripe_webhook_url": "http://localhost:8000/api/affiliate/stripe",
+    "stripe_secret": null,
+    "secret": null,
+    "snippet": "<script>window.PartnerTypeRefDays = 30;</script>"
+  },
+  "affiliate_secret": {
+    "secret": "ptw_example_secret",
+    "fingerprint": "ptw_example"
+  },
+  "affiliate_test_event": {
+    "ok": true,
+    "status": 200,
+    "response": {
+      "status": "ok"
+    }
+  },
+  "coupon": {
+    "id": 1,
+    "code": "SUMMER10",
+    "partner_id": 2,
+    "stripe_promotion_code_id": "promo_1ContractTest",
+    "created_at": "2026-12-23T12:48:13.358723+00:00",
+    "revoked_at": null,
+    "status": "live"
+  },
+  "coupons": {
+    "items": [
+      {
+        "id": 1,
+        "code": "SUMMER10",
+        "partner_id": 2,
+        "stripe_promotion_code_id": "promo_1ContractTest",
+        "created_at": "2026-12-23T12:48:13.358723+00:00",
+        "revoked_at": null,
+        "status": "live",
+        "partner_name": "Test Gold Partner",
+        "partner_active": true
+      }
+    ],
+    "page": 1,
+    "per_page": 50,
+    "total": 1
+  },
+  "admin_link": {
+    "id": 3,
+    "code": "lugtml50d3",
+    "url": "http://localhost:8000/r/lugtml50d3",
+    "name": "Newsletter",
+    "is_default": false,
+    "landing_path": "/pricing",
+    "partner_id": 2,
+    "created_at": "2026-12-23T12:48:13.591015+00:00",
+    "revoked_at": null,
+    "status": "live"
+  },
+  "conversions": {
+    "items": [
+      {
+        "id": 3,
+        "order_id": "A-3",
+        "source": "webhook",
+        "status": "unattributed",
+        "amount": "1000.00",
+        "refunded_amount": null,
+        "currency": "PLN",
+        "occurred_at": "2026-12-23T12:48:13.698839+00:00",
+        "received_at": "2026-12-23T12:48:13.698996+00:00",
+        "partner_id": null,
+        "is_renewal": false,
+        "flags": [],
+        "flags_inherited": [],
+        "initial_order_cancelled": false,
+        "partner_name": null,
+        "partner_active": false,
+        "lead_id": null,
+        "decided_at": null,
+        "attribution": null,
+        "coupon_id": null,
+        "coupon_ref": null,
+        "coupon_code": null,
+        "link_partner_name": null,
+        "link_id": null,
+        "link_name": null,
+        "link_revoked": false,
+        "commission": null,
+        "commission_paid": false,
+        "partner_state": null
+      },
+      {
+        "id": 2,
+        "order_id": "A-2",
+        "source": "webhook",
+        "status": "pending",
+        "amount": "1000.00",
+        "refunded_amount": null,
+        "currency": "PLN",
+        "occurred_at": "2026-12-23T12:48:13.684334+00:00",
+        "received_at": "2026-12-23T12:48:13.684513+00:00",
+        "partner_id": 2,
+        "is_renewal": false,
+        "flags": [],
+        "flags_inherited": [],
+        "initial_order_cancelled": false,
+        "partner_name": "Test Gold Partner",
+        "partner_active": true,
+        "lead_id": null,
+        "decided_at": null,
+        "attribution": "link",
+        "coupon_id": null,
+        "coupon_ref": null,
+        "coupon_code": null,
+        "link_partner_name": null,
+        "link_id": 3,
+        "link_name": "Newsletter",
+        "link_revoked": false,
+        "commission": "70.00",
+        "commission_paid": false,
+        "partner_state": "active"
+      },
+      {
+        "id": 1,
+        "order_id": "A-1",
+        "source": "webhook",
+        "status": "pending",
+        "amount": "1000.00",
+        "refunded_amount": null,
+        "currency": "PLN",
+        "occurred_at": "2026-12-23T12:48:13.668393+00:00",
+        "received_at": "2026-12-23T12:48:13.668591+00:00",
+        "partner_id": 2,
+        "is_renewal": false,
+        "flags": [
+          "self_referral"
+        ],
+        "flags_inherited": [],
+        "initial_order_cancelled": false,
+        "partner_name": "Test Gold Partner",
+        "partner_active": true,
+        "lead_id": null,
+        "decided_at": null,
+        "attribution": "link",
+        "coupon_id": null,
+        "coupon_ref": null,
+        "coupon_code": null,
+        "link_partner_name": null,
+        "link_id": 3,
+        "link_name": "Newsletter",
+        "link_revoked": false,
+        "commission": "70.00",
+        "commission_paid": false,
+        "partner_state": "active"
+      }
+    ],
+    "page": 1,
+    "per_page": 50,
+    "total": 3,
+    "recurring_months": 12
+  },
+  "links": {
+    "items": [
+      {
+        "id": 3,
+        "code": "lugtml50d3",
+        "url": "http://localhost:8000/r/lugtml50d3",
+        "name": "Newsletter",
+        "is_default": false,
+        "landing_path": "/pricing",
+        "partner_id": 2,
+        "created_at": "2026-12-23T12:48:13.591015+00:00",
+        "revoked_at": null,
+        "status": "live",
+        "partner_name": "Test Gold Partner",
+        "partner_active": true,
+        "clicks": 1,
+        "purchases": 2,
+        "renewals": 0,
+        "pending_count": 2,
+        "pending_commission": "140.00",
+        "approved_commission": "0.00"
+      },
+      {
+        "id": 2,
+        "code": "pxv6cp392k",
+        "url": "http://localhost:8000/r/pxv6cp392k",
+        "name": "Blog",
+        "is_default": false,
+        "landing_path": "/offer",
+        "partner_id": 2,
+        "created_at": "2026-12-23T12:48:13.588015+00:00",
+        "revoked_at": null,
+        "status": "live",
+        "partner_name": "Test Gold Partner",
+        "partner_active": true,
+        "clicks": 0,
+        "purchases": 0,
+        "renewals": 0,
+        "pending_count": 0,
+        "pending_commission": "0.00",
+        "approved_commission": "0.00"
+      },
+      {
+        "id": 1,
+        "code": "83zd718ptj",
+        "url": "http://localhost:8000/r/83zd718ptj",
+        "name": null,
+        "is_default": true,
+        "landing_path": null,
+        "partner_id": 2,
+        "created_at": "2026-12-23T12:48:13.580822+00:00",
+        "revoked_at": null,
+        "status": "live",
+        "partner_name": "Test Gold Partner",
+        "partner_active": true,
+        "clicks": 0,
+        "purchases": 0,
+        "renewals": 0,
+        "pending_count": 0,
+        "pending_commission": "0.00",
+        "approved_commission": "0.00"
+      }
+    ],
+    "page": 1,
+    "per_page": 50,
+    "total": 3,
+    "currency": "PLN"
+  },
+  "affiliate_me": {
+    "enabled": true,
+    "link": {
+      "id": 1,
+      "code": "83zd718ptj",
+      "created_at": "2026-12-23 12:48:13.580822+00:00",
+      "url": "http://localhost:8000/r/83zd718ptj"
+    },
+    "links": [
+      {
+        "id": 1,
+        "code": "83zd718ptj",
+        "url": "http://localhost:8000/r/83zd718ptj",
+        "name": null,
+        "is_default": true,
+        "landing_path": null,
+        "partner_id": 2,
+        "created_at": "2026-12-23T12:48:13.580822+00:00",
+        "revoked_at": null,
+        "status": "live",
+        "clicks": 0,
+        "purchases": 0,
+        "renewals": 0,
+        "pending_count": 0,
+        "pending_commission": "0.00",
+        "approved_commission": "0.00"
+      },
+      {
+        "id": 3,
+        "code": "lugtml50d3",
+        "url": "http://localhost:8000/r/lugtml50d3",
+        "name": "Newsletter",
+        "is_default": false,
+        "landing_path": "/pricing",
+        "partner_id": 2,
+        "created_at": "2026-12-23T12:48:13.591015+00:00",
+        "revoked_at": null,
+        "status": "live",
+        "clicks": 1,
+        "purchases": 2,
+        "renewals": 0,
+        "pending_count": 2,
+        "pending_commission": "140.00",
+        "approved_commission": "0.00"
+      },
+      {
+        "id": 2,
+        "code": "pxv6cp392k",
+        "url": "http://localhost:8000/r/pxv6cp392k",
+        "name": "Blog",
+        "is_default": false,
+        "landing_path": "/offer",
+        "partner_id": 2,
+        "created_at": "2026-12-23T12:48:13.588015+00:00",
+        "revoked_at": null,
+        "status": "live",
+        "clicks": 0,
+        "purchases": 0,
+        "renewals": 0,
+        "pending_count": 0,
+        "pending_commission": "0.00",
+        "approved_commission": "0.00"
+      }
+    ],
+    "max_links": 5,
+    "link_slots_left": 2,
+    "coupons": [
+      {
+        "id": 1,
+        "code": "SUMMER10",
+        "created_at": "2026-12-23T12:48:13.358723+00:00"
+      }
+    ],
+    "clicks": 1,
+    "purchases": 2,
+    "renewals": 0,
+    "recurring_months": 12,
+    "pending_count": 2,
+    "pending_commission": "140.00",
+    "approved_commission": "0.00",
+    "currency": "PLN",
+    "orders": [
+      {
+        "id": 2,
+        "order_id": "A-2",
+        "status": "pending",
+        "amount": "1000.00",
+        "currency": "PLN",
+        "occurred_at": "2026-12-23T12:48:13.684334+00:00",
+        "commission": "70.00",
+        "is_renewal": false,
+        "attribution": "link"
+      },
+      {
+        "id": 1,
+        "order_id": "A-1",
+        "status": "pending",
+        "amount": "1000.00",
+        "currency": "PLN",
+        "occurred_at": "2026-12-23T12:48:13.668393+00:00",
+        "commission": "70.00",
+        "is_renewal": false,
+        "attribution": "link"
+      }
+    ]
+  },
+  "decided": {
+    "results": [
+      {
+        "id": 1,
+        "result": "flagged",
+        "status": "pending"
+      },
+      {
+        "id": 2,
+        "result": "approved",
+        "lead_id": "LD-001",
+        "commission": 70.0,
+        "currency": "PLN",
+        "order_id": "A-2"
+      }
+    ]
+  },
+  "assigned": {
+    "id": 3,
+    "status": "pending",
+    "partner_id": 2,
+    "flags": []
+  },
+  "reversed": {
+    "id": 2,
+    "status": "reversed",
+    "lead_id": "LD-001"
+  },
+  "webhook_created": {
+    "endpoint": {
+      "id": 1,
+      "url": "https://hooks.example.com/partnertype",
+      "description": "CRM",
+      "events": [
+        "lead.created",
+        "lead.won"
+      ],
+      "enabled": false,
+      "secret_fingerprint": "ptwh_exampl",
+      "disabled_reason": null,
+      "disabled_at": null,
+      "consecutive_failures": 0,
+      "last_success_at": null,
+      "created_at": "2026-12-23T12:48:14Z",
+      "pending": 0
+    },
+    "secret": "ptwh_example_secret"
+  },
+  "webhooks": {
+    "endpoints": [
+      {
+        "id": 1,
+        "url": "https://hooks.example.com/partnertype",
+        "description": "CRM",
+        "events": [
+          "lead.created",
+          "lead.won"
+        ],
+        "enabled": true,
+        "secret_fingerprint": "ptwh_exampl",
+        "disabled_reason": null,
+        "disabled_at": null,
+        "consecutive_failures": 1,
+        "last_success_at": null,
+        "created_at": "2026-12-23T12:48:14Z",
+        "pending": 1
+      }
+    ],
+    "events": [
+      "lead.created",
+      "lead.stage_changed",
+      "lead.won",
+      "lead.lost",
+      "affiliate.conversion_created",
+      "affiliate.conversion_approved",
+      "affiliate.conversion_reversed",
+      "affiliate.conversion_rejected",
+      "affiliate.conversion_refunded",
+      "affiliate.conversion_flagged",
+      "payout.paid",
+      "partner.activated"
+    ],
+    "max_endpoints": 10
+  },
+  "deliveries": {
+    "deliveries": [
+      {
+        "id": 1,
+        "event_id": "evt_6862ded9141d42c89189afba4b3cce97",
+        "type": "lead.created",
+        "status": "pending",
+        "attempts": 1,
+        "last_status": 500,
+        "last_error": "http_status",
+        "last_attempt_at": "2026-12-23T12:48:14Z",
+        "next_attempt_at": "2026-12-23T12:49:14Z",
+        "delivered_at": null,
+        "is_test": false,
+        "created_at": "2026-12-23T12:48:14Z"
+      }
+    ]
+  },
+  "resent": {
+    "delivery": {
+      "id": 1,
+      "event_id": "evt_6862ded9141d42c89189afba4b3cce97",
+      "type": "lead.created",
+      "status": "pending",
+      "attempts": 0,
+      "last_status": null,
+      "last_error": null,
+      "last_attempt_at": "2026-12-23T12:48:14Z",
+      "next_attempt_at": "2026-12-23T12:48:14Z",
+      "delivered_at": null,
+      "is_test": false,
+      "created_at": "2026-12-23T12:48:14Z"
+    }
+  },
+  "webhook_secret": {
+    "secret": "ptwh_second_secret",
+    "secret_fingerprint": "ptwh_second"
+  },
+  "webhook_changed": {
+    "endpoint": {
+      "id": 1,
+      "url": "https://hooks.example.com/partnertype",
+      "description": "CRM",
+      "events": [
+        "lead.created",
+        "lead.won"
+      ],
+      "enabled": false,
+      "secret_fingerprint": "ptwh_second",
+      "disabled_reason": null,
+      "disabled_at": null,
+      "consecutive_failures": 1,
+      "last_success_at": null,
+      "created_at": "2026-12-23T12:48:14Z",
+      "pending": 0
+    }
+  },
+  "webhook_test": {
+    "delivered": false,
+    "status": 500,
+    "error": "http_status",
+    "delivery_id": 2,
+    "event_id": "evt_56cb574dda1d4c139d779fb059c797f6"
+  },
+  "integrations": {
+    "enabled": true,
+    "partners_enabled": true,
+    "field_groups": [
+      "contact",
+      "notes"
+    ],
+    "field_group_catalogue": [
+      {
+        "key": "base",
+        "fields": [
+          "id",
+          "company",
+          "value",
+          "product",
+          "quantity",
+          "status",
+          "registration_status",
+          "partner",
+          "created_at",
+          "updated_at",
+          "won_at"
+        ]
+      },
+      {
+        "key": "contact",
+        "fields": [
+          "client_name",
+          "client_email",
+          "client_phone"
+        ]
+      },
+      {
+        "key": "notes",
+        "fields": [
+          "notes",
+          "comments"
+        ]
+      },
+      {
+        "key": "client_ids",
+        "fields": [
+          "sector",
+          "nip",
+          "website"
+        ]
+      },
+      {
+        "key": "custom",
+        "fields": [
+          "custom_fields"
+        ]
+      },
+      {
+        "key": "commissions",
+        "fields": [
+          "commission"
+        ]
+      }
+    ],
+    "limits": {
+      "per_minute": 20,
+      "per_day": 500
+    },
+    "operator_caps": {
+      "rate_per_minute": 60,
+      "rate_per_day": 5000,
+      "register_per_hour": 20
+    },
+    "mcp_url": "http://localhost:8000/mcp",
+    "api_base": "http://localhost:8000/api/v1",
+    "openapi_url": "http://localhost:8000/api/v1/openapi.json"
+  },
+  "api_key": {
+    "id": 1,
+    "name": "BI",
+    "display_prefix": "ptk_exampl",
+    "scopes": "read",
+    "created_at": "2026-12-23T12:48:15.475511+00:00",
+    "expires_at": "2027-03-23T12:48:15.475511+00:00",
+    "key": "ptk_example_key"
+  },
+  "consent_request": {
+    "client_name": "Claude",
+    "client_name_self_declared": true,
+    "redirect_host": "claude.ai",
+    "redirect_host_punycode": false,
+    "redirect_is_loopback": false,
+    "all_redirects_loopback": false,
+    "scope": "read",
+    "resource": "http://localhost:8000/mcp",
+    "resource_kind": "mcp",
+    "user": {
+      "name": "Test Gold Partner",
+      "role": "partner"
+    },
+    "expires_at": "2026-12-23T12:58:15.512352+00:00"
+  },
+  "consent_answer": {
+    "redirect_to": "https://claude.ai/api/mcp/auth_callback?code=example&state=xyz&iss=http%3A%2F%2Flocalhost%3A8000"
+  },
+  "integrations_me": {
+    "can_connect": true,
+    "refusal_code": null,
+    "mcp_url": "http://localhost:8000/mcp",
+    "keys": [
+      {
+        "id": 1,
+        "name": "BI",
+        "display_prefix": "ptk_exampl",
+        "scopes": "read",
+        "created_at": "2026-12-23T12:48:15.475511+00:00",
+        "expires_at": "2027-03-23T12:48:15.475511+00:00",
+        "last_used_at": "2026-12-23T12:48:15.524732+00:00",
+        "revoked_at": null
+      }
+    ],
+    "connections": [
+      {
+        "id": 1,
+        "client_name": "Claude",
+        "redirect_host": "claude.ai",
+        "created_at": "2026-12-23T12:48:15.517325+00:00",
+        "last_used_at": null,
+        "revoked_at": null
+      }
+    ]
+  },
+  "integration_connections": {
+    "keys": [
+      {
+        "id": 1,
+        "name": "BI",
+        "display_prefix": "ptk_exampl",
+        "scopes": "read",
+        "created_at": "2026-12-23T12:48:15.475511+00:00",
+        "expires_at": "2027-03-23T12:48:15.475511+00:00",
+        "last_used_at": "2026-12-23T12:48:15.524732+00:00",
+        "revoked_at": null,
+        "user_id": 2,
+        "user_name": "Test Gold Partner",
+        "user_role": "partner",
+        "user_email": "partner.gold@test.pl"
+      }
+    ],
+    "connections": [
+      {
+        "id": 1,
+        "user_id": 2,
+        "user_name": "Test Gold Partner",
+        "user_role": "partner",
+        "user_email": "partner.gold@test.pl",
+        "client_name": "Claude",
+        "redirect_hosts": [
+          "claude.ai"
+        ],
+        "created_at": "2026-12-23T12:48:15.517325+00:00",
+        "last_used_at": null,
+        "revoked_at": null,
+        "revoked_reason": null
+      }
+    ]
+  },
+  "integration_log": {
+    "calls": [
+      {
+        "id": 1,
+        "created_at": "2026-12-23T12:48:15.533339+00:00",
+        "connection_kind": "key",
+        "connection_id": 1,
+        "user_id": 2,
+        "surface": "api_v1",
+        "operation": "/leads",
+        "status_code": 200,
+        "outcome": "ok",
+        "records": 0,
+        "duration_ms": 7,
+        "user_name": "Test Gold Partner"
+      }
+    ]
+  },
+  "integration_usage": {
+    "usage": [
+      {
+        "day": "2026-12-23",
+        "connection_kind": "key",
+        "connection_id": 1,
+        "label": "BI (ptk_exampl)",
+        "calls": 1,
+        "denied": 0,
+        "records": 0
+      }
+    ]
+  },
+  "knowledge_added": {
+    "id": 1,
+    "title": "Price list",
+    "filename": "price-list.pdf",
+    "kind": "pdf",
+    "size_bytes": 48,
+    "usage": {
+      "used_bytes": 48,
+      "quota_bytes": 1073741824,
+      "max_file_bytes": 10485760
+    }
+  },
+  "knowledge": {
+    "documents": [
+      {
+        "id": 1,
+        "title": "Price list",
+        "description": "Net prices",
+        "filename": "price-list.pdf",
+        "kind": "pdf",
+        "size_bytes": 48,
+        "created_at": "2026-12-23T12:48:16.250691+00:00",
+        "is_new": true,
+        "uploaded_by_name": "Test Admin"
+      }
+    ],
+    "usage": {
+      "used_bytes": 48,
+      "quota_bytes": 1073741824,
+      "max_file_bytes": 10485760
+    }
+  },
+  "knowledge_partner": {
+    "documents": [
+      {
+        "id": 1,
+        "title": "Price list",
+        "description": "Net prices",
+        "filename": "price-list.pdf",
+        "kind": "pdf",
+        "size_bytes": 48,
+        "created_at": "2026-12-23T12:48:16.250691+00:00",
+        "is_new": true
+      }
+    ]
+  },
+  "writes": {
+    "person": {
+      "email": "lead.client@test.pl"
+    },
+    "erase": {
+      "email": "lead.client@test.pl",
+      "confirm": true
+    },
+    "affiliate_settings": {
+      "enabled": true,
+      "shop_url": "https://shop.example.com/",
+      "cookie_days": 30,
+      "recurring_months": 12,
+      "max_links": 5,
+      "auto_approve": false,
+      "auto_approve_days": 30,
+      "flag_self_referral": true,
+      "flag_click_orders": true,
+      "click_orders_limit": 3,
+      "flag_refund_share": true,
+      "refund_share_percent": 50,
+      "refund_share_window": 10,
+      "refund_share_min_orders": 5,
+      "flag_fast_purchase": true,
+      "fast_purchase_seconds": 10
+    },
+    "stripe_secret": {
+      "secret": "whsec_contracttest0123456789abcdef"
+    },
+    "coupon": {
+      "code": "SUMMER10",
+      "stripe_promotion_code_id": "promo_1ContractTest"
+    },
+    "admin_link": {
+      "name": "Newsletter",
+      "landing_path": "/pricing"
+    },
+    "partner_link": {
+      "name": "Blog",
+      "landing_path": "/offer"
+    },
+    "webhook": {
+      "url": "https://hooks.example.com/partnertype",
+      "description": "CRM",
+      "events": [
+        "lead.created",
+        "lead.won"
+      ]
+    },
+    "integrations_on": {
+      "enabled": true,
+      "acknowledge_eu_transfer": true
+    },
+    "integrations_partners": {
+      "partners_enabled": true
+    },
+    "integrations_fields": {
+      "field_groups": [
+        "contact",
+        "notes"
+      ]
+    },
+    "integrations_limits": {
+      "rate_per_minute": 20,
+      "rate_per_day": 500
+    },
+    "integrations_off": {
+      "enabled": false
+    },
+    "api_key": {
+      "name": "BI",
+      "expires_in_days": 90
+    },
+    "consent": {
+      "approve": true
+    },
+    "knowledge_new": {
+      "title": "Price list",
+      "description": "Net prices",
+      "filename": "price-list.pdf",
+      "data": "data:application/pdf;base64,JVBERi0xLjQKMSAwIG9iago8PD4+CmVuZG9iagp0cmFpbGVyCjw8Pj4KJSVFT0YK"
+    },
+    "knowledge_edit": {
+      "title": "Price list 2027",
+      "description": "From January"
+    },
+    "webhook_off": {
+      "enabled": false
+    },
+    "webhook_on": {
+      "enabled": true
+    }
+  }
+}
