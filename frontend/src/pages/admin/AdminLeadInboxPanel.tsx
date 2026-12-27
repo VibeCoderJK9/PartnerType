@@ -76,7 +76,7 @@ export function AdminLeadInboxPanel() {
           {inbox.error ? <div className="wh-row-result is-error text-xs" role="alert">{t(errorKey(inbox.error))}</div> : null}
           {inbox.verifies_senders ? null : <div className="wh-row-result is-warning text-xs">{t("li_unverified")}</div>}
           <div className="wh-item-meta text-xs text-tertiary">
-            {t("li_checked")}: {inbox.checked_at ? formatDate(inbox.checked_at, DATE_TIME) : t("wh_waiting")}
+            {t("li_checked")}: {inbox.checked_at ? formatDate(inbox.checked_at, DATE_TIME) : t("li_never")}
           </div>
           {counted.length ? (
             <div className="wh-item-events" aria-label={t("li_last_30_days")}>

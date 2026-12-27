@@ -40,7 +40,8 @@ _EMAIL = re.compile(r"(?<![\w.%+-])[\w.%+-]{1,64}@[a-z0-9-]{1,63}(?:\.[a-z0-9-]{
 _SITE = re.compile(r"(?:https?://|\bwww\.)([a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){1,5})", re.I | re.A)
 _NIP_LABELLED = re.compile(r"\b(?:NIP|VAT(?: ?ID)?|TIN)\b[\s:.#nr]{0,8}((?:PL)?[ -]?\d(?:[ -]?\d){9})(?!\d)", re.I)
 _NIP_SHAPED = re.compile(r"(?<![\d-])(\d{3}-\d{3}-\d{2}-\d{2}|\d{3}-\d{2}-\d{2}-\d{3})(?![\d-])")
-_PHONE = re.compile(r"(?<![\w+-])(?:\+\d{1,3}[ -]?)?\d(?:[ -]?\d){8}(?![\w-]|[ -]\d)")
+# With a country code any length of number, otherwise the nine digits of a Polish one.
+_PHONE = re.compile(r"(?<![\w+-])(?:(?:\+|00)[1-9](?:[ -]?\d){7,13}|\d(?:[ -]?\d){8})(?![\w-]|[ -]\d)")
 _LEGAL_FORM = (r"(?i:sp\.? ?z ?o\.? ?o\.?|sp\. ?[jk]\.|S\.A\.|Ltd\b|Limited\b|LLC\b|Inc\b|GmbH\b|"
                r"s\.r\.o\.|B\.V\.)")
 _COMPANY = re.compile(r"\b([A-ZĄĆĘŁŃÓŚŹŻ0-9][\w&.-]{0,40}(?: [A-ZĄĆĘŁŃÓŚŹŻ0-9&][\w&.-]{0,40}){0,4} "
@@ -101,6 +102,30 @@ def _spoken_of(value, text):
     return bool(wanted) and all(
         any(word.startswith(token if len(token) < 4 else token[:max(3, len(token) - 2)]) for word in words)
         for token in wanted)
+
+
+_GREETINGS = frozenset("hej cześć witam witaj siema dzień dobry hi hello hey dear good morning szanowni państwo".split())
+
+
+_LEGAL_FORMS = frozenset("sp spółka spolka sa ltd limited llc inc gmbh plc corp".split())
+
+
+def _is_a_name(value, text):
+    """Capitalised words, and neither a greeting nor a company: "hej" opens a mail,
+    and "Klient: Omega Plus S.A." names no person."""
+    if re.search(r"\b" + _LEGAL_FORM, value) or re.search(re.escape(value) + r"\s+" + _LEGAL_FORM, text):
+        return False
+    words = set(_folded(value).split())
+    return all(word[0].isupper() for word in value.split()) and not words & (_GREETINGS | _LEGAL_FORMS)
+
+
+def _names_product(text, product, products):
+    """Whether the text has a word of this product's name that no other product shares."""
+    def words(one):
+        return {word for word in _folded(f"{one['name']} {one.get('name_en') or ''}").split() if len(word) > 2}
+
+    others = set().union(*(words(one) for one in products if one is not product))
+    return any(_spoken_of(word, text) for word in words(product) - others)
 
 
 def _currency_code(mark):
@@ -202,7 +227,8 @@ def _by_rules(text, context, own):
     names = [name for name, address in _QUOTED_FROM.findall(text)
              if found.get("client_email", "").lower() == address.lower()]
     names += _NAME_LINE.findall(text)
-    name = next((" ".join(name.split()) for name in names if not own.person(name)), "")
+    name = next((" ".join(name.split()) for name in names
+                 if _is_a_name(name, text) and not own.person(name)), "")
     if name:
         found["client_name"] = name
     quantity = _QUANTITY.search(text)
@@ -281,14 +307,15 @@ def _by_model(answer, text, context, own):
         found["client_phone"] = phone
     if _digits(said.get("nip", "")) and _digits(said["nip"]) in digits:
         found["nip"] = said["nip"]
-    if said.get("client_name") and _spoken_of(said["client_name"], text) and not own.person(said["client_name"]):
-        found["client_name"] = said["client_name"]
+    name = said.get("client_name", "")
+    if name and _is_a_name(name, text) and _spoken_of(name, text) and not own.person(name):
+        found["client_name"] = name
     if said.get("company") and _spoken_of(said["company"], text) and not own.firm(said["company"]):
         found["company"] = said["company"]
     chosen = said.get("product", "").casefold()
-    product = next((p["id"] for p in context.products if chosen and chosen == p["name"].casefold()), None)
-    if product is not None:
-        found["product_id"] = product
+    product = next((p for p in context.products if chosen and chosen == p["name"].casefold()), None)
+    if product is not None and _names_product(text, product, context.products):
+        found["product_id"] = product["id"]
     amounts = _amounts(text)
     for name, currencies in (("quantity", (None,)), ("value", (None, context.currency))):
         try:

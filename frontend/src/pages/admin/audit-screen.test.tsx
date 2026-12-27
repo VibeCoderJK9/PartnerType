@@ -146,6 +146,17 @@ describe("Personal data requests", () => {
     expect(document.getElementById("data-request-preview")).toBeNull();
   });
 
+  it("offers to erase someone who is only in a draft from an e-mail", async () => {
+    const { user } = open({
+      ...routes,
+      "POST /api/data-requests/erasure-preview": { ...contract.erasure_preview, leads_to_delete: [], drafts_to_delete: 2 },
+    });
+    await user.type(await screen.findByLabelText("E-mail address"), person.email);
+    await user.click(screen.getByRole("button", { name: "Check what will be erased" }));
+    expect(await screen.findByText("Drafts from e-mails to delete: 2")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Erase data" })).toBeEnabled();
+  });
+
   it("shows the server's refusal and says when nothing is held", async () => {
     const { user, answers } = open({ ...routes, "POST /api/data-requests/erasure-preview": new Refusal(400, "Wrong address") });
     await user.type(await screen.findByLabelText("E-mail address"), "x");

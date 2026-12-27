@@ -276,6 +276,10 @@ python3 -m tools.instance --env production --id vendor-a mail
 python3 -m tools.instance --env production --id vendor-a mail-test --to you@example.com
 ```
 
+The mailbox where partners send clients is separate and belongs to one instance: `inbox.json` and
+`inbox_password` in the instance's own directory, applied with the `inbox` command. See
+[LEAD_INBOX.md](../LEAD_INBOX.md).
+
 Without `mail.json` an instance sends no mail; invitations still show a link to pass on by hand. The
 `from` address is required: there is no default sender, and an instance with a mail host but no
 sender logs `smtp_sender_not_configured` and sends nothing. Use an address on a domain you own and set

@@ -62,6 +62,8 @@ read-only connector for Claude work on that same data, under the same permission
 
 - [Blocks](docs/BLOCKS.md): small plugins that react to lead events or run on a schedule, for the
   part of your process no one else has.
+- [Lead inbox](docs/LEAD_INBOX.md) (off by default): a partner describes a client in an e-mail and
+  gets a draft lead to check and submit; the text is read by built-in rules and your own AI model.
 - [Webhooks](docs/WEBHOOKS.md) (off by default): signed event notices for leads, affiliate orders,
   payouts and partner activations, ready for Zapier, Make, n8n or your own system.
 - English and Polish interface, light and dark theme. A new language is two JSON files and no code.
@@ -188,6 +190,7 @@ how complete each language is.
 | [docs/BLOCKS.md](docs/BLOCKS.md) | Writing blocks (plugins) |
 | [docs/AFFILIATE.md](docs/AFFILIATE.md) | The affiliate programme |
 | [docs/WEBHOOKS.md](docs/WEBHOOKS.md) | Outgoing webhooks and how to verify them |
+| [docs/LEAD_INBOX.md](docs/LEAD_INBOX.md) | Leads from partners' e-mails: connecting a mailbox, reading, privacy |
 | [docs/KNOWLEDGE_BASE.md](docs/KNOWLEDGE_BASE.md) | The knowledge base |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Architecture rules for contributors |
 

@@ -215,14 +215,17 @@ _BIG = 1_900_000
     b"Content-Type: " + b"=?utf-8?q?a?= " * (_BIG // 14) + b"\r\n\r\nx",
     b"".join(b"X-%d: y\r\n" % n for n in range(100_000)) + b"\r\nx",
     b"".join(b"Content-Type: multipart/mixed; boundary=b%d\r\n\r\n--b%d\r\n" % (n, n) for n in range(5_000)),
+    b"".join(b"Content-Type: multipart/mixed; boundary=b%d\r\n\r\n--b%d\r\n" % (n, n) for n in range(300))
+    + b"\r\n" * (_BIG // 2),
+    b"".join(b"content-type:\n MULTIPART/mixed; boundary=b%d\n\n--b%d\n" % (n, n) for n in range(300)) + b"\r" * _BIG,
     _HEAD + b"Authentication-Results: mx; " + b"(" * _BIG + b"\r\n\r\nx",
 ], ids=["spaces", "blank lines", "angle", "comments", "open tags", "tags", "ampersands", "quotes",
-        "encoded words", "encoded type", "headers", "nested parts", "auth comments"])
+        "encoded words", "encoded type", "headers", "nested parts", "deep and long", "deep and folded", "auth comments"])
 def test_a_hostile_mail_is_read_in_a_moment(raw):
     started = time.monotonic()
     try:
         mail.is_authenticated(mail.parse(raw), "mx")
-    except RecursionError:
+    except (RecursionError, ValueError):
         pass  # the service writes it down as unreadable
     assert time.monotonic() - started < 5
 
@@ -234,3 +237,9 @@ def test_broken_characters_never_reach_the_database():
     read = mail.parse(raw)
     (read.text + read.subject).encode("utf-8")
     assert read.text.startswith("Budex")
+
+
+@pytest.mark.parametrize("plain", ["", " \n \n", "\u200b"])
+def test_a_blank_text_part_gives_way_to_the_html_one(plain):
+    # Several mail programs send an empty text version next to the real one.
+    assert mail.parse(raw(plain, html="<p>Klient Drewpol</p>")).text == "Klient Drewpol"

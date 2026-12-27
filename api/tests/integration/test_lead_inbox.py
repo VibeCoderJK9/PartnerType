@@ -454,6 +454,8 @@ def test_an_export_shows_the_partners_drafts_and_the_clients(inbox, partner_user
 
 def test_erasing_the_client_or_the_partner_removes_the_draft(inbox, partner_user, admin_user):
     one_draft(inbox, partner_user)
+    assert gdpr.erasure_preview("jan@budex.example")["drafts_to_delete"] == 1
+    assert gdpr.erasure_preview("stranger@example.test")["drafts_to_delete"] == 0
     removed = gdpr.erase_person("jan@budex.example", admin_user, confirm=True)
     assert removed["drafts_deleted"] == 1
     one_draft(inbox, partner_user, body=BODY + " drugi")
@@ -474,6 +476,8 @@ def test_the_administrators_data_requests_reach_the_drafts(inbox, partner_user, 
     person = {"email": "jan@budex.example"}
     status, document = call_api("POST", "/api/data-requests/export", person, token=token)
     assert status == 200 and len(document["lead_drafts"]) == 1
+    status, preview = call_api("POST", "/api/data-requests/erasure-preview", person, token=token)
+    assert status == 200 and preview["drafts_to_delete"] == 1
     status, removed = call_api("POST", "/api/data-requests/erase", {**person, "confirm": True}, token=token)
     assert status == 200 and removed["drafts_deleted"] == 1
 
@@ -512,3 +516,27 @@ def test_switching_off_stops_a_look_that_is_under_way(inbox, partner_user, admin
     monkeypatch.setattr(service, "_announce", switch_off)
     service.tick(force=True)
     assert outcomes() == ["draft"]
+
+
+def test_the_partner_and_the_administrator_reach_it_over_http(inbox, partner_user, admin_user, call_api, token):
+    """Through the web server itself, which has a dispatcher of its own."""
+    import server
+    from api.tests.http_client import make_client
+
+    draft = one_draft(inbox, partner_user)
+    origin = {"Origin": "http://localhost:8000"}
+
+    def signed_in(session):
+        client = make_client(server.create_app())
+        client.set_cookie("ph_test_test_session", session)
+        return client
+    partner, admin = signed_in(token), signed_in(login(call_api, admin_user))
+    assert partner.get("/api/lead-drafts").get_json()["drafts"][0]["id"] == draft["id"]
+    assert partner.get(f"/api/lead-drafts/{draft['id']}").get_json()["draft"]["subject"] == "Nowy klient"
+    sent = partner.post(f"/api/lead-drafts/{draft['id']}/submit", json=complete(draft), headers=origin)
+    assert sent.status_code == 201
+    assert admin.get("/api/lead-inbox").get_json()["outcomes"] == {"draft": 1}
+    assert admin.post("/api/lead-inbox/test", json={}, headers=origin).get_json()["ok"] is True
+    switched = admin.patch("/api/lead-inbox", json={"enabled": False}, headers=origin)
+    assert switched.get_json()["enabled"] is False
+    assert partner.get("/api/lead-inbox").status_code == 403

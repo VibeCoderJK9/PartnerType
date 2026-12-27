@@ -168,37 +168,39 @@ function NewLead({ draftId }: { draftId: string | null }) {
   return (
     <AppShell area="partner" heading={t("form_lead_title")}>
       {draft === "gone" ? <div className="lead-notice" role="status"><p>{t("ld_gone")}</p></div> : null}
-      {opened ? <DraftMail draft={opened} onDiscard={discard} /> : null}
-      <Card title={t("dane_klienta")}>
-        <form id="new-lead-form" onSubmit={(e) => void submit(e)} noValidate>
-          <LeadFormFields state={state} prefix="lead" products={products} fields={fields}
-            onIdentityBlur={() => void checkDuplicate()} />
+      <div className={opened ? "lead-draft-check" : undefined}>
+        {opened ? <DraftMail draft={opened} onDiscard={discard} /> : null}
+        <Card title={t("dane_klienta")}>
+          <form id="new-lead-form" onSubmit={(e) => void submit(e)} noValidate>
+            <LeadFormFields state={state} prefix="lead" products={products} fields={fields}
+              onIdentityBlur={() => void checkDuplicate()} />
 
-          {duplicate ? (
-            <div className="lead-notice" role="status">
-              <p>{blocked || `${t("pt_duplicate_client")}${t("pt_duplicate_queue")}`}</p>
-              {!own && duplicate.queue_position ? (
-                <span className="badge badge-warning">
-                  {t("pt_queue_position", { position: duplicate.queue_position, share: formatNumber(share) })}
-                </span>
-              ) : null}
-            </div>
-          ) : null}
+            {duplicate ? (
+              <div className="lead-notice" role="status">
+                <p>{blocked || `${t("pt_duplicate_client")}${t("pt_duplicate_queue")}`}</p>
+                {!own && duplicate.queue_position ? (
+                  <span className="badge badge-warning">
+                    {t("pt_queue_position", { position: duplicate.queue_position, share: formatNumber(share) })}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
 
-          <p className="text-sm text-secondary">
-            {t("pt_estimated_commission")}:{" "}
-            <strong id="commission-preview">{commission === null ? "—" : formatCurrency(commission)}</strong>
-            {rate === null ? null : (
-              <> ({formatNumber(rate)}%{share < 100 ? t("pt_share_multiplier", { share: formatNumber(share) }) : ""})</>
-            )}
-          </p>
+            <p className="text-sm text-secondary">
+              {t("pt_estimated_commission")}:{" "}
+              <strong id="commission-preview">{commission === null ? "—" : formatCurrency(commission)}</strong>
+              {rate === null ? null : (
+                <> ({formatNumber(rate)}%{share < 100 ? t("pt_share_multiplier", { share: formatNumber(share) }) : ""})</>
+              )}
+            </p>
 
-          {error ? <div className="error-box" role="alert">{error}</div> : null}
-          <Button id="submit-lead-btn" type="submit" size="lg" disabled={submitting || Boolean(blocked) || !products.length}>
-            {t(submitting ? "pt_saving" : "action_submit_lead")}
-          </Button>
-        </form>
-      </Card>
+            {error ? <div className="error-box" role="alert">{error}</div> : null}
+            <Button id="submit-lead-btn" type="submit" size="lg" disabled={submitting || Boolean(blocked) || !products.length}>
+              {t(submitting ? "pt_saving" : "action_submit_lead")}
+            </Button>
+          </form>
+        </Card>
+      </div>
     </AppShell>
   );
 }

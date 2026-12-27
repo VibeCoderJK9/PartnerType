@@ -1145,17 +1145,12 @@ td > .text-xs + .btn {
 }
 
 .lead-draft {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(0, auto) auto;
   align-items: center;
   gap: 8px 16px;
   padding: 12px 0;
   border-top: 1px solid var(--border-subtle);
-}
-
-.lead-draft > :first-child {
-  flex: 1 1 220px;
-  min-width: 0;
 }
 
 .lead-draft .badge {
@@ -1182,4 +1177,38 @@ td > .text-xs + .btn {
 #lead-drafts,
 #lead-draft-mail {
   margin-bottom: 20px;
+}
+
+/* The e-mail stays in sight while the partner goes through the fields. */
+@media (min-width: 1100px) {
+  .lead-draft-check {
+    display: grid;
+    grid-template-columns: minmax(300px, 2fr) minmax(0, 3fr);
+    align-items: start;
+    gap: 20px;
+  }
+
+  #lead-draft-mail {
+    position: sticky;
+    top: 0;
+    margin-bottom: 0;
+  }
+
+  .lead-draft-check .lead-draft-body {
+    max-height: 50vh;
+  }
+}
+
+@media (max-width: 768px) {
+  .lead-draft {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
+}
+
+/* The theme's own border colour comes later than the plain [aria-invalid] rule. */
+.form-input[aria-invalid="true"],
+.form-select[aria-invalid="true"],
+.form-textarea[aria-invalid="true"] {
+  border-color: var(--error-600);
 }

@@ -83,7 +83,8 @@
     "affiliate_coupons": [],
     "affiliate_clicks": [],
     "affiliate_subscriptions": [],
-    "affiliate_orders": []
+    "affiliate_orders": [],
+    "lead_drafts": []
   },
   "erasure_preview": {
     "subject": "lead.client@test.pl",
@@ -93,6 +94,7 @@
       "LD-001"
     ],
     "leads_to_anonymise": [],
+    "drafts_to_delete": 0,
     "keeps": "Kwoty i prowizje rozliczonych leadów zostają — bez nich nie da się wyjaśnić, co i komu wypłacono. Dane osoby w tych wierszach znikają."
   },
   "erased": {
@@ -100,6 +102,7 @@
     "leads_anonymised": 0,
     "comments_deleted": 0,
     "history_scrubbed": 0,
+    "drafts_deleted": 0,
     "account_anonymised": false
   },
   "affiliate_settings": {

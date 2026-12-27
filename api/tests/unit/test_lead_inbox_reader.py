@@ -124,7 +124,7 @@ def test_hostile_text_is_read_quickly(text):
 # ─── the model's answer ──────────────────────────────────────────────────────
 
 def test_the_model_fills_what_rules_cannot():
-    reading = by_model("Rozmawiałam z panem Janem Kowalskim z Budexu, chcą dwadzieścia sztuk, NIP 5260250995.",
+    reading = by_model("Rozmawiałam z panem Janem Kowalskim z Budexu, chcą dwadzieścia sztuk magazynu, NIP 5260250995.",
                        {"client_name": "Jan Kowalski", "company": "Budex", "nip": NIP,
                         "product": "Magazyn Pro", "notes": "Klient chce dwadzieścia sztuk."})
     assert reading.source == "ai"
@@ -215,3 +215,50 @@ def test_a_hostile_text_is_read_in_a_moment(piece):
     started = time.monotonic()
     by_rules((piece * 8000)[:8000])
     assert time.monotonic() - started < 3
+
+
+@pytest.mark.parametrize("written", ["+44 20 7946 0958", "+49 30 901820", "0048 501 502 503", "+48 501-502-503"])
+def test_an_international_number_is_read_whole(written):
+    digits = "".join(filter(str.isdigit, by_rules(f"Contact: Sarah Miller, {written}.")["client_phone"]))
+    assert digits == "".join(filter(str.isdigit, written))
+
+
+# ─── seen with a real local model (qwen3 4B) ─────────────────────────────────
+
+_CATALOGUE = reader.Context(
+    partner=CONTEXT.partner, inbox_address=CONTEXT.inbox_address, currency="PLN",
+    products=[{"id": 1, "name": "Wdrożenie ERP", "name_en": "ERP rollout", "code": "ERP"},
+              {"id": 2, "name": "System CRM", "name_en": None, "code": "CRM"},
+              {"id": 3, "name": "System Magazyn", "name_en": None, "code": "WMS"}])
+
+
+@pytest.mark.parametrize("text,answer,expected", [
+    ("Budex chce 20 licencji", "Wdrożenie ERP", None),           # the mail names no product
+    ("Budex chce system", "System CRM", None),                    # two products are a system
+    ("Budex pyta o wdrożeniu ERP", "Wdrożenie ERP", 1),
+    ("They ask about the rollout", "Wdrożenie ERP", 1),
+    ("Budex chce CRM", "System CRM", 2),
+])
+def test_the_model_cannot_pick_a_product_the_mail_does_not_name(text, answer, expected):
+    assert by_model(text, {"product": answer}, _CATALOGUE).fields.get("product_id") == expected
+
+
+@pytest.mark.parametrize("name", ["hej", "Hej", "Cześć", "Dzień Dobry", "firma", "Hello", "Witam"])
+def test_a_greeting_is_nobodys_name(name):
+    assert "client_name" not in by_model(f"{name}, mam nową firmę", {"client_name": name}).fields
+
+
+@pytest.mark.parametrize("name", ["Marek", "Jan Kowalski", "Anna Maria Nowak-Kowalska", "Łukasz Żak"])
+def test_a_persons_name_from_the_model_is_kept(name):
+    assert by_model(f"Kontakt to {name}", {"client_name": name}).fields["client_name"] == name
+
+
+@pytest.mark.parametrize("company", ["Gamma Sp. z o.o.", "Omega Plus S.A.", "Northwind Trading Ltd", "Alfa Beta Spółka Jawna"])
+def test_a_company_line_gives_no_contact_person(company):
+    text = f"Klient: {company}, CRM"
+    assert "client_name" not in by_rules(text)
+    assert "client_name" not in by_model(text, {"client_name": company.split(",")[0]}).fields
+
+
+def test_a_one_person_business_keeps_the_name():
+    assert by_rules("Klient: Jan Kowalski")["client_name"] == "Jan Kowalski"

@@ -318,12 +318,16 @@ def erasure_preview(email: str):
         account, leads = _find(conn, email)
         settled = [row["id"] for row in leads if row["commission"] is not None]
         erasable = [row["id"] for row in leads if row["commission"] is None]
+        with system_context("gdpr preview lead drafts"):
+            drafts = conn.execute(f"SELECT COUNT(*) AS n FROM lead_drafts WHERE {_DRAFTS_OF_PERSON}",
+                                  (account["id"] if account else None, email)).fetchone()["n"]
     return {
         "subject": email,
         "account_found": bool(account),
         "account_role": account["role"] if account else None,
         "leads_to_delete": erasable,
         "leads_to_anonymise": settled,
+        "drafts_to_delete": drafts,
         "keeps": t(
             "The amounts and commissions of settled leads stay: without them nobody "
             "could explain what was paid to whom. The person's data in those rows is erased."

@@ -1,7 +1,7 @@
 """One raw e-mail, read defensively: who wrote it, what it says, who vouches for it.
 
-Everything here comes from a stranger until proven otherwise. Nothing raises on
-a damaged message, attachments are counted and never opened, and an ambiguous
+Everything here comes from a stranger until proven otherwise. A damaged message
+gives what could be read, attachments are counted and never opened, and an ambiguous
 sender is nobody.
 """
 import hashlib
@@ -18,6 +18,9 @@ MAX_TEXT = 8000
 MAX_SUBJECT = 200
 _MAX_HTML = 500_000
 _MAX_HEADER = 4000
+# The parser compares every line with every open part. An ordinary mail of 2 MB
+# with ten parts stays below a tenth of this.
+_MAX_WORK = 3_000_000
 # One address, alone or behind a display name. A second address, a second pair
 # of brackets or a comma outside quotes makes the header ambiguous.
 _FROM = re.compile(r'\A(?:(?:"(?:[^"\\]|\\.)*"|[^<>",])*<\s*([^<>\s,;"]+@[^<>\s,;"]+)\s*>|\s*([^<>\s,;"]+@[^<>\s,;"]+))\s*\Z')
@@ -136,14 +139,16 @@ def _content(part):
 
 
 def _body(message):
-    try:
-        part = message.get_body(preferencelist=("plain", "html"))
-    except Exception:
-        part = None
-    if part is None:
-        return ""
-    content = str(_content(part) or "")
-    return _html_text(content) if part.get_content_subtype() == "html" else content
+    """The plain text, or the words of the HTML version when the plain one is blank."""
+    for kind, as_text in (("plain", str), ("html", _html_text)):
+        try:
+            part = message.get_body(preferencelist=(kind,))
+        except Exception:
+            continue
+        text = as_text(str(_content(part) or "")) if part is not None else ""
+        if _clean(text):
+            return text
+    return ""
 
 
 def _parts(message):
@@ -187,7 +192,10 @@ def _language(text):
 
 
 def parse(raw):
-    """Read one message. Never raises: a damaged mail gives what could be read."""
+    """Read one message. ValueError when it is built to keep the parser busy."""
+    lowered = raw.lower()
+    if (lowered.count(b"multipart/") + lowered.count(b"message/")) * len(raw.splitlines()) > _MAX_WORK:
+        raise ValueError("The message has too many parts for its length")
     message = BytesParser(policy=_Bounded()).parsebytes(raw)
     sender = _sender(message)
     attached, attachments = _parts(message)

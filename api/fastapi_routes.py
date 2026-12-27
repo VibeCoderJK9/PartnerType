@@ -365,6 +365,8 @@ def _dispatch_action(action: str, handler, user, groups: dict, qs: dict, body: d
         return r.affiliate_link_qr(handler, user, groups["id"], qs)
     if action.startswith("affiliate_"):
         return r.affiliate_route(action, user, groups, qs, body)
+    if action.startswith(("lead_drafts_", "lead_inbox_")):
+        return r.lead_inbox_route(action, user, groups, body)
     if action.startswith("webhooks_"):
         status, data = r.webhooks_route(action, user, groups, qs, body)
         if status == 429 and isinstance(data, dict) and "retry_after" in data:

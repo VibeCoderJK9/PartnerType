@@ -118,3 +118,23 @@ def test_runtime_modules_have_no_flask_or_werkzeug_imports():
                     offenders.append((str(file_path.relative_to(REPO_ROOT)), node.module))
 
     assert offenders == [], f"Unexpected legacy web framework imports: {offenders}"
+
+
+def test_the_web_server_knows_what_to_do_with_every_route(monkeypatch):
+    """The route table is shared, the dispatcher is not: a new action must be added to it."""
+    from collections import defaultdict
+    from unittest.mock import MagicMock
+
+    from api import fastapi_routes
+
+    monkeypatch.setattr(fastapi_routes, "domain_router", MagicMock())
+
+    def known(action):
+        try:
+            answer = fastapi_routes._dispatch_action(action, MagicMock(), {"id": 1}, defaultdict(lambda: "1"), {}, {})
+        except Exception:
+            return True  # it reached a handler, which is a stand-in here
+        return not (isinstance(answer, tuple) and answer[0] == 404)
+
+    assert [action for *_, action in domain_router.ROUTES if not known(action)] == []
+    assert not known("made_up_action")
