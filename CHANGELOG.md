@@ -5,7 +5,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-Database migration `0031_lead_inbox` is applied automatically on start.
+## [0.3.1] - 2026-12-27
+
+A lead inbox, a clearer panel, and fixes from whole use cases played by hand. Database migration
+`0031_lead_inbox` is applied automatically on start; the inbox stays off until the operator connects
+a mailbox and an administrator switches it on.
+
+### Upgrading from 0.3.0
+
+- Take a backup, then run `tools.instance … upgrade --image …` or `scripts/safe-update.sh`.
+- Website and quantity become optional in the lead form. To keep them required, set them in
+  Settings › Lead form after the update.
 
 ### Added
 
