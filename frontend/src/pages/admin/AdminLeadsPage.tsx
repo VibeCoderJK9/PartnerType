@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 import type { Lead, LeadDetail, LeadStage, User } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import { AppShell } from "../../components/AppShell";
@@ -40,6 +40,7 @@ export function AdminLeadsPage() {
   const { t, pluralize } = useI18n();
   const { showToast } = useToast();
   const [params] = useSearchParams();
+  const { key: visit } = useLocation();
 
   const [filters, setFilters] = useState(() => filtersFrom(params));
   const columns = useLeadColumns(user?.id);
@@ -93,8 +94,9 @@ export function AdminLeadsPage() {
 
   useEffect(() => {
     api.get<{ stages?: LeadStage[] }>("/api/lead-stages").then((res) => setStages(orderStages(res.stages))).catch(() => undefined);
+    if (!staff) return;
     api.get<{ partners?: User[] }>("/api/partners").then((res) => setPartners(res.partners ?? [])).catch(() => undefined);
-  }, [api]);
+  }, [api, staff]);
 
   const openLead = useCallback(async (id: string) => {
     const turn = ++latestLead.current;
@@ -108,7 +110,7 @@ export function AdminLeadsPage() {
 
   useEffect(() => {
     if (linkedLead) void openLead(linkedLead);
-  }, [linkedLead, openLead]);
+  }, [linkedLead, openLead, visit]);
 
   const closeLead = useCallback(() => {
     latestLead.current += 1;
@@ -193,7 +195,7 @@ export function AdminLeadsPage() {
       </div>
     )}>
       <Card>
-        <LeadFilters filters={filters} partners={partners} onChange={changeFilters}>
+        <LeadFilters filters={filters} partners={staff ? partners : null} onChange={changeFilters}>
           <ColumnPicker {...columns} />
           {data && !failed ? <span id="leads-count" className="filter-count text-tertiary">{pluralize(total, "unit_lead")}</span> : null}
         </LeadFilters>

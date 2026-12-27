@@ -106,7 +106,8 @@ describe("Settings screen matches the API", () => {
     expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(
       ["Company", "Partner programme", "Leads", "Connections"]);
     const row = (tab: string) => document.querySelector(`[data-tab="${tab}"] .row-value`);
-    await waitFor(() => expect(row("tab-tiers")).toHaveTextContent("2 tiers, 6–10%"));
+    await waitFor(() => expect(row("tab-integrations")).toHaveTextContent("Claude and ChatGPT, e-mails, 1 webhook"));
+    expect(row("tab-tiers")).toHaveTextContent("2 tiers, 6–10%");
     expect(row("tab-company")).toHaveTextContent("PLN, own logo");
     expect(row("tab-security")).toHaveTextContent("code at sign-in: off");
     expect(row("tab-bonuses")).toHaveTextContent("1 active");
@@ -117,7 +118,6 @@ describe("Settings screen matches the API", () => {
     expect(row("tab-fields")).toHaveTextContent("6 fields at the start");
     expect(row("tab-registration")).toHaveTextContent("no extra questions");
     expect(row("tab-blocks")).toHaveTextContent("1 active");
-    expect(row("tab-integrations")).toHaveTextContent("Claude and ChatGPT, e-mails, 1 webhook");
     const list = within(document.querySelector(".settings-list") as HTMLElement);
     expect(list.getByRole("link", { name: /^Users/ })).toHaveAttribute("href", "/admin/users");
     expect(list.getByRole("link", { name: /^Affiliate/ })).toHaveTextContent("off");

@@ -133,7 +133,7 @@ def notify_partner_lead_submitted(user_id, lead_id, client_name):
             "info",
             t("Lead submitted: {client}", client=quoted(client_name)),
             t("Submission {lead} was accepted for review.", lead=lead_id),
-            "leads.html",
+            f"leads.html?lead={lead_id}",
         ),
         *_validated_keys(
             "ntf_lead_submitted_title",

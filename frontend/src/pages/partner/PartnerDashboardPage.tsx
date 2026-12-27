@@ -9,6 +9,7 @@ import { KpiCard } from "../../components/KpiCard";
 import { TierBadge } from "../../components/TierBadge";
 import { useI18n } from "../../i18n";
 import { RegistrationBadge, stageColor, useLeadLabels } from "../../leads/labels";
+import { needsAnswer } from "../../leads/model";
 
 interface Rate {
   base_rate: number;
@@ -26,7 +27,6 @@ export function PartnerDashboardPage() {
   const [totals, setTotals] = useState<{ due: number; awaiting: number } | null>(null);
   const [leads, setLeads] = useState<Lead[] | null>(null);
   const [stages, setStages] = useState<LeadStage[]>([]);
-  const [results, setResults] = useState<{ total_leads: number; accepted_leads: number } | null>(null);
   const [rate, setRate] = useState<Rate | null>(null);
   const [loading, setLoading] = useState(true);
   const userId = user?.id;
@@ -38,7 +38,6 @@ export function PartnerDashboardPage() {
       const answer = await api.get<T>(path).catch(() => null);
       if (active && answer) use(answer);
     };
-    void read<{ total_leads: number; accepted_leads: number }>("/api/stats", setResults);
     void read<{ partner?: Rate }>(`/api/partner-bonuses/${userId}`, (answer) => setRate(answer.partner ?? null));
     void read<{ stages?: LeadStage[] }>("/api/lead-stages", (answer) => setStages(answer.stages ?? []));
     void read<{ totals?: { due: number; awaiting: number } }>("/api/my-earnings", (answer) => setTotals(answer.totals ?? null));
@@ -53,7 +52,10 @@ export function PartnerDashboardPage() {
   const count = (...states: string[]) =>
     leads?.filter((lead) => states.includes(lead.registration_status ?? "")).length ?? "—";
   const tier = labels.own(rate?.tier_name, rate?.tier_name_en ?? undefined);
-  const accepted = results?.total_leads ? Math.round((results.accepted_leads / results.total_leads) * 100) : 0;
+  // Of the leads already decided, the way the vendor's analytics counts them.
+  const taken = leads?.filter((lead) => lead.registration_status === "accepted").length ?? 0;
+  const decided = taken + (leads?.filter((lead) => lead.registration_status === "rejected").length ?? 0);
+  const accepted = decided ? Math.round((taken / decided) * 100) : 0;
 
   return (
     <AppShell
@@ -75,7 +77,7 @@ export function PartnerDashboardPage() {
         ) : null}
       </div>
       <div className="kpi-grid">
-        <KpiCard label={t("leady_wymagajace_uzupelnienia")} value={count("needs_info")} icon={ClipboardList} tone="purple" />
+        <KpiCard label={t("leady_wymagajace_uzupelnienia")} value={leads?.filter(needsAnswer).length ?? "—"} icon={ClipboardList} tone="purple" to="/partner/leads#registration" />
         <KpiCard label={t("pt_new_decisions")} value={count("accepted", "rejected")} icon={Clock} tone="orange" />
         <KpiCard label={t("earn_kpi_due")} value={totals ? formatCurrency(totals.due) : "—"} icon={Check} tone="green" money />
         <KpiCard label={t("earn_kpi_awaiting")} value={totals ? formatCurrency(totals.awaiting) : "—"} icon={Banknote} tone="green" money />
@@ -123,7 +125,7 @@ export function PartnerDashboardPage() {
             <div className="stat-row">
               <span className="stat-row-label">{t("twoj_wynik")}</span>
               <span className="stat-row-value" id="acceptance-rate">
-                {results ? `${accepted}%` : "—"}
+                {decided ? `${accepted}%` : "—"}
               </span>
             </div>
             <div className="progress-bar">
@@ -146,7 +148,7 @@ function LeadCard({ lead, stage }: { lead: Lead; stage?: LeadStage }) {
   const { t, formatCurrency } = useI18n();
   const labels = useLeadLabels();
   return (
-    <div className="lead-card">
+    <Link className="lead-card" to={`/partner/leads?lead=${encodeURIComponent(lead.id)}`}>
       <div className="lead-card-header">
         <div>
           <div className="lead-card-id">{lead.id}</div>
@@ -165,7 +167,7 @@ function LeadCard({ lead, stage }: { lead: Lead; stage?: LeadStage }) {
           <span className="stat-row-value">{formatCurrency(lead.commission)}</span>
         </div>
       ) : null}
-    </div>
+    </Link>
   );
 }
 

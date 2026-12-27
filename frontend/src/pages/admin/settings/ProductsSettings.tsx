@@ -28,6 +28,12 @@ export function ProductsSettings() {
     }
   }
 
+  async function restore(product: Product) {
+    if (await change(() => api.patch(`/api/products/${product.id}`, { active: 1 }))) {
+      showToast("success", t("products_restored"), product.name);
+    }
+  }
+
   return (
     <Card
       title={t("st_products")}
@@ -60,18 +66,19 @@ export function ProductsSettings() {
             {products.map((product) => {
               const name = lang === "en" && product.name_en ? product.name_en : product.name;
               const offered = Number(product.offered) === 1;
+              const withdrawn = Number(product.active) === 0;
               return (
                 <tr key={product.id}>
                   <td>
                     <strong>{name}</strong>
-                    {Number(product.active) === 0 ? (
+                    {withdrawn ? (
                       <div className="text-xs text-muted">{t("products_archived")}</div>
                     ) : null}
                   </td>
                   <td>{product.code || "—"}</td>
                   <td>{product.base_price != null ? formatCurrency(product.base_price) : "—"}</td>
                   <td>
-                    <Button
+                    {withdrawn ? "—" : <Button
                       type="button"
                       variant={offered ? "primary" : "secondary"}
                       size="sm"
@@ -79,16 +86,22 @@ export function ProductsSettings() {
                       onClick={() => void change(() => api.patch(`/api/products/${product.id}`, { offered: offered ? 0 : 1 }))}
                     >
                       {t(offered ? "products_yes" : "products_no")}
-                    </Button>
+                    </Button>}
                   </td>
                   <td>
                     <div className="action-row">
                       <Button type="button" variant="secondary" size="sm" onClick={() => setForm(product)}>
                         {t("products_edit")}
                       </Button>
-                      <Button type="button" variant="danger" size="sm" onClick={() => void archive(product)}>
-                        {t("products_withdraw")}
-                      </Button>
+                      {withdrawn ? (
+                        <Button type="button" variant="secondary" size="sm" onClick={() => void restore(product)}>
+                          {t("products_restore")}
+                        </Button>
+                      ) : (
+                        <Button type="button" variant="danger" size="sm" onClick={() => void archive(product)}>
+                          {t("products_withdraw")}
+                        </Button>
+                      )}
                     </div>
                   </td>
                 </tr>

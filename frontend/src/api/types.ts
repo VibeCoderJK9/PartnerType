@@ -109,6 +109,8 @@ export interface Lead {
   commission_paid_at?: string | null;
   tier_name?: string;
   tier_name_en?: string;
+  /** The partner has answered the request; the next step is the vendor's. */
+  information_answered?: boolean;
   queue_position?: number;
   queue_share?: number;
   won_at?: string | null;
@@ -237,6 +239,8 @@ export interface Payout {
   period_key: string;
   amount: number;
   lead_count: number;
+  /** The part of the amount that is one-off bonuses. */
+  bonus_amount?: number;
   note?: string;
   paid_at: string;
   reversed_at?: string | null;

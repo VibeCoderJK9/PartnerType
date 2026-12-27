@@ -162,7 +162,7 @@ function DealColumn({ lead, staff, busy, onWrite }: { lead: LeadDetail; staff: b
         { label: t("partner"), value: lead.partner_company || lead.partner_name },
         { label: t("data"), value: labels.date(lead.created_at) },
       ]} />
-      <div className="commission-breakdown" aria-label={t("rozbicie_prowizji")} role="group">
+      {lead.registration_status === "rejected" && !recorded ? null : <div className="commission-breakdown" aria-label={t("rozbicie_prowizji")} role="group">
         <div><span>{t("leads_tier_rate")}</span><strong id="modal-commission-tier">{formatCurrency(parts?.tier ?? 0)}</strong></div>
         <div><span>{t("leads_recurring_bonus")}</span><strong>{formatCurrency(parts?.recurring ?? 0)}</strong></div>
         <div><span>{t("leads_cash_bonus")}</span><strong>{formatCurrency(parts?.cash ?? 0)}</strong></div>
@@ -172,7 +172,7 @@ function DealColumn({ lead, staff, busy, onWrite }: { lead: LeadDetail; staff: b
             {formatCurrency((recorded ? lead.commission : lead.commission_projected) ?? 0)}
           </strong>
         </div>
-      </div>
+      </div>}
       {staff ? <CommissionCorrection lead={lead} busy={busy} onWrite={onWrite} /> : null}
     </div>
   );

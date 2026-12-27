@@ -48,6 +48,32 @@ class TestLoginFlow:
         assert status == 200
         assert body["user"]["role"] == "admin"
 
+    def _register(self, call_api):
+        status, _ = call_api("POST", "/api/auth/register", body={
+            "name": "Marta Zielna", "company": "Biuro Plus", "email": "marta@biuroplus.example",
+            "phone": "600700800", "password": "Zielna-kawa-26",
+        })
+        assert status in (200, 201)
+
+    def _sign_in(self, call_api, password):
+        return call_api("POST", "/api/auth/login", body={
+            "email": "marta@biuroplus.example", "password": password, "role": "partner"})
+
+    def test_a_partner_waiting_for_approval_is_told_so(self, call_api, admin_user):
+        self._register(call_api)
+
+        status, body = self._sign_in(call_api, "Zielna-kawa-26")
+
+        assert status == 401 and "token" not in body
+        assert body["error"] == "Twoje konto czeka na akceptację producenta. Zalogujesz się, gdy będzie aktywne."
+
+    def test_a_wrong_password_never_reveals_a_waiting_account(self, call_api, admin_user):
+        self._register(call_api)
+
+        status, body = self._sign_in(call_api, "Zla-kawa-2026")
+
+        assert status == 401 and body["error"] == "Nieprawidłowy e-mail, hasło lub rola."
+
     def test_login_correct_credentials_wrong_role_returns_401(self, call_api, partner_user):
         status, body = call_api(
             "POST",

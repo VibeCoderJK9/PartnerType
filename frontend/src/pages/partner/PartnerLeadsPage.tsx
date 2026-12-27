@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import type { Lead, LeadStage } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import { AppShell } from "../../components/AppShell";
@@ -21,7 +21,8 @@ export function PartnerLeadsPage() {
   const [leads, setLeads] = useState<Lead[] | null>(null);
   const [stages, setStages] = useState<LeadStage[]>([]);
   const [failed, setFailed] = useState(false);
-  const [view, setView] = useState<View>("sales");
+  const { hash, key, search } = useLocation();
+  const [chosen, setChosen] = useState<View | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [answerId, setAnswerId] = useState<string | null>(null);
 
@@ -43,6 +44,13 @@ export function PartnerLeadsPage() {
     void load();
   }, [load]);
 
+  // A notification names its lead: "?lead=LD-014" opens it, also when this page is already open.
+  const linked = new URLSearchParams(search).get("lead");
+  useEffect(() => {
+    setChosen(hash === "#registration" ? "registration" : null);
+    setOpenId(linked);
+  }, [hash, key, linked]);
+
   const replace = useCallback((saved: Lead) => {
     setLeads((prev) => (prev ?? []).map((lead) => (lead.id === saved.id ? { ...lead, ...saved } : lead)));
   }, []);
@@ -57,6 +65,9 @@ export function PartnerLeadsPage() {
       settled: accepted.filter((lead) => lead.commission_paid_at).length,
     };
   }, [leads]);
+  // Until a tab is chosen: the one with the linked lead, else the one with something in it.
+  const waiting = linked ? groups.submissions.some((lead) => lead.id === linked) : !groups.sales.length;
+  const view = chosen ?? (waiting && groups.submissions.length ? "registration" : "sales");
   const answering = leads?.find((lead) => lead.id === answerId);
 
   let body;
@@ -97,7 +108,7 @@ export function PartnerLeadsPage() {
       <Card>
         <div className="view-toggle lead-views">
           {(["sales", "registration"] as const).map((name) => (
-            <button key={name} type="button" className="view-toggle-btn" aria-pressed={view === name} onClick={() => setView(name)}>
+            <button key={name} type="button" className="view-toggle-btn" aria-pressed={view === name} onClick={() => setChosen(name)}>
               {t(`pt_${name}_view`)}
             </button>
           ))}

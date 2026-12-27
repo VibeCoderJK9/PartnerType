@@ -186,6 +186,16 @@ class TestAgreementWithTheProducersOwnLedger:
         assert payouts[0]["period_key"] == "2026-04"
         assert payouts[0]["amount"] == 200
 
+    def test_a_receipt_says_how_much_of_it_was_bonuses(self, partner_user, admin_user):
+        _lead(partner_user, "LD-1", 4607.5, "2026-08-05T09:00:00")
+        _award(partner_user, 300, "2026-08-06T09:00:00")
+        record_payout(
+            {"partner_id": partner_user["id"], "period_type": "month", "period_key": "2026-08"}, admin_user)
+
+        receipt, = get_partner_earnings(partner_user["id"])["payouts"]
+
+        assert (receipt["amount"], receipt["lead_count"], receipt["bonus_amount"]) == (4907.5, 1, 300)
+
 
 class TestPipelineForecast:
     def test_only_leads_still_in_flight_are_counted_as_pipeline(self, partner_user):

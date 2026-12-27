@@ -180,7 +180,7 @@ def delete_tier(tier_id, user):
             "SELECT COUNT(*) FROM users WHERE tier_id=? AND role='partner'", (tier_id,)
         ).fetchone()[0]
         if count > 0:
-            raise ValueError(t("Cannot delete: {count} partners use this tier.", count=count))
+            raise ValueError(t("Partners use this tier ({count}). Move them to another one before you delete it.", count=count))
         conn.execute("DELETE FROM commission_tiers WHERE id=?", (tier_id,))
         conn.commit()
         audit.log(user, "tier.delete", "tier", str(tier_id), "")

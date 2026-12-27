@@ -15,8 +15,10 @@ from collections import Counter
 import pytest
 
 import scripts.seed_demo as seed_demo
-from api import lead_stages, products
+from api import lead_stages, payouts, products
 from api.db import get_conn
+from api.leads import create_lead, update_lead
+from api.users import create_user
 
 
 TABLES_COMPARED_FOR_IDEMPOTENCY = ("users", "leads", "notifications", "partner_bonus_assignments")
@@ -67,6 +69,62 @@ class TestIdempotency:
         assert first == second
         assert first["users"] > 0
         assert first["leads"] > 0
+
+
+def _user(email):
+    conn = get_conn()
+    try:
+        return dict(conn.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone())
+    finally:
+        conn.close()
+
+
+def _won_and_paid(partner, admin):
+    """A deal of this partner taken all the way to a recorded payout."""
+    lead = create_lead(partner, {"client_name": "Jan Test", "client_email": "jan@klient.example",
+                                 "company": "Klient", "value": 1000, "nip": "5260001246"})
+    win = next(stage["key"] for stage in lead_stages.get_all() if stage["kind"] == "win")
+    update_lead(lead["id"], admin, {"registration_status": "accepted"})
+    update_lead(lead["id"], admin, {"status": win})
+    payouts.confirm_wins([lead["id"]], admin)
+    month = payouts.get_partner_outstanding(partner["id"])["months"][0]["period_key"]
+    return payouts.record_payout({"partner_id": partner["id"], "period_type": "month", "period_key": month}, admin)
+
+
+class TestResetAfterUse:
+    """A demo that was clicked through starts again."""
+
+    def test_a_payout_of_a_demo_partner_goes_with_the_partner(self, test_db_path):
+        seed_demo.main()
+        admin = _user(seed_demo.PRODUCER["email"])
+        receipt = _won_and_paid(_user(seed_demo.PARTNERS[0]["email"]), admin)
+        payouts.reverse_payout(receipt["id"], {}, admin)
+
+        seed_demo.main()
+
+        conn = get_conn()
+        try:
+            assert conn.execute("SELECT COUNT(*) FROM commission_payouts").fetchone()[0] == 0
+        finally:
+            conn.close()
+
+    def test_a_partner_added_by_hand_keeps_their_deals_and_payouts(self, test_db_path):
+        seed_demo.main()
+        admin = _user(seed_demo.PRODUCER["email"])
+        own = create_user({"name": "Ola Własna", "email": "ola@wlasna.example", "password": "Haslo-2026-ola",
+                           "company": "Własna", "role": "partner", "level": "bronze"})
+        _won_and_paid(own, admin)
+
+        seed_demo.main()
+
+        conn = get_conn()
+        try:
+            payout = conn.execute("SELECT amount, paid_by FROM commission_payouts WHERE partner_id=?", (own["id"],)).fetchone()
+            lead = conn.execute("SELECT win_confirmed_at, win_confirmed_by FROM leads WHERE partner_id=?", (own["id"],)).fetchone()
+        finally:
+            conn.close()
+        assert payout is not None and payout["paid_by"] is None
+        assert lead["win_confirmed_at"] and lead["win_confirmed_by"] is None
 
 
 class TestPartnerShape:

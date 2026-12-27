@@ -225,9 +225,17 @@ def login(email: str, password: str, role: str, ip: str = ""):
         ).fetchone()
 
         if user is None:
+            waiting = conn.execute(
+                "SELECT password FROM users WHERE email = ? AND role = 'partner' AND account_status = 'pending'",
+                (email,)
+            ).fetchone() if "partner" in roles else None
             # Spend the same bcrypt time as a real check, so how long the
             # refusal takes does not say whether the address has an account.
-            bcrypt.checkpw(password.encode(), _dummy_hash())
+            known = bcrypt.checkpw(password.encode(), waiting["password"].encode() if waiting else _dummy_hash())
+            if waiting and known:
+                # Only the person who set this password reads this.
+                raise ValueError(t(
+                    "Your account is waiting for the vendor's approval. You can sign in once it is active."))
             _record_attempt(conn, email, ip, False)
             raise ValueError(t("Invalid e-mail, password or role."))
 

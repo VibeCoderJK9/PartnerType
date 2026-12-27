@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import type { AffiliateConversion } from "../../../api/types";
 import { useAuth } from "../../../auth/AuthContext";
@@ -65,6 +65,15 @@ export function SalesPanel({ partners, isAdmin, reads }: { partners: PartnerOpti
   );
   const [selected, setSelected] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
+
+  // Opens on what waits for approval. When that is empty, the other orders are
+  // shown at once: one may need a partner, or a decision after a refund.
+  const settled = useRef(params.has("status"));
+  useEffect(() => {
+    if (settled.current || !data) return;
+    settled.current = true;
+    if (!data.total) setStatus("");
+  }, [data]);
 
   // Settings decide what may be approved, so a change there re-reads the orders.
   useEffect(() => {

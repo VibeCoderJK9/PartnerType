@@ -427,7 +427,9 @@ def get_partner_earnings(partner_id: int):
             _add_to_periods(periods, row["won_at"], apply)
 
         payouts = conn.execute(
-            """SELECT period_type, period_key, amount, lead_count, paid_at, note
+            """SELECT period_type, period_key, amount, lead_count, paid_at, note,
+                      (SELECT COALESCE(SUM(a.amount), 0) FROM bonus_awards a
+                        WHERE a.payout_id = commission_payouts.id) AS bonus_amount
                  FROM commission_payouts
                 WHERE partner_id = ? AND reversed_at IS NULL
              ORDER BY paid_at DESC""",
@@ -456,6 +458,7 @@ def get_partner_earnings(partner_id: int):
                     "period_key": r["period_key"],
                     "amount": round(r["amount"] or 0, 2),
                     "lead_count": r["lead_count"],
+                    "bonus_amount": round(r["bonus_amount"] or 0, 2),
                     "paid_at": r["paid_at"],
                     "note": r["note"],
                 }

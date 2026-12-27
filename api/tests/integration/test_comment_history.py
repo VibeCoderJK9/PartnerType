@@ -4,6 +4,7 @@ import pytest
 
 from api import audit, comments, leads
 from api.db import get_conn
+from api.tests.integration.affiliate_helpers import login
 
 
 def _comment_rows(lead_id):
@@ -81,3 +82,30 @@ def test_comment_input_is_bounded_and_type_checked(sample_lead, partner_user, bo
 
     assert status == 400, response
     assert _comment_rows(sample_lead["id"]) == []
+
+
+def test_both_sides_see_that_the_request_was_answered(sample_lead, admin_user, partner_user, call_api):
+    """The status stays "information requested", so the answer needs a mark of its own."""
+    lead_id = sample_lead["id"]
+
+    def seen():
+        views = []
+        for user in (admin_user, partner_user):
+            token = login(call_api, user)
+            for path in ("/api/leads", "/api/leads?page=1"):
+                views.append(call_api("GET", path, token=token)[1]["leads"][0]["information_answered"])
+            views.append(call_api("GET", f"/api/leads/{lead_id}", token=token)[1]["lead"]["information_answered"])
+        return set(views)
+
+    assert seen() == {False}
+    leads.apply_registration_action(
+        lead_id, admin_user, "request_info", message="Podaj telefon.",
+        expected_revision=_revision(lead_id), operation_id="info-2")
+    assert seen() == {False}
+    leads.respond_to_information(
+        lead_id, partner_user, message="600 111 222",
+        expected_revision=_revision(lead_id), operation_id="answer-2")
+    assert seen() == {True}
+    leads.apply_registration_action(
+        lead_id, admin_user, "accept", expected_revision=_revision(lead_id), operation_id="accept-2")
+    assert seen() == {False}
