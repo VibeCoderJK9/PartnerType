@@ -22,7 +22,9 @@ def _stored(sent, row):
 def test_settings_keys_and_saves(admin_user):
     # get_all() also carries internal bookkeeping rows; the screen reads these.
     assert set(CONTRACT["settings"]) == set(settings_api.DEFAULTS)
-    for body in (WRITES[name] for name in ("company", "links", "security", "decision", "queue", "lead_form")):
+    for body in (WRITES[name] for name in (
+        "company", "currency", "links", "security", "deadline", "commission", "queue", "reject", "lead_form",
+    )):
         status, data = settings_api.handle_update(None, admin_user, dict(body))
         assert status == 200
         assert _stored(body, data["settings"]) == body

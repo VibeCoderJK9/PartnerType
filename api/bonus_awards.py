@@ -31,6 +31,7 @@ from api.validation import (
     parse_integer_id_list,
     parse_required_string,
 )
+from api.settings_api import currency
 from api.i18n import N_, t
 
 MAX_AWARD_AMOUNT = 1_000_000_000
@@ -128,14 +129,15 @@ def grant(partner_ids, bonus_def_id, user, amount=None, note=None):
     for award in created:
         notif.create_notification(
             award["partner_id"], "success", t("Bonus awarded: {bonus}", bonus=award['name']),
-            t("{amount} PLN will be added to the next payout.", amount=f"{award['amount']:.2f}"),
+            t("{amount} {currency} will be added to the next payout.", amount=f"{award['amount']:.2f}",
+              currency=currency()),
             "earnings.html",
             title_key="ntf_bonus_granted_title",
             body_key="ntf_bonus_granted_body",
             params={"bonus": award["name"], "bonus_en": award["name_en"],
-                    "amount": f"{award['amount']:.2f}"})
+                    "amount": f"{award['amount']:.2f}", "currency": currency()})
     audit.log(user, "bonus.grant", "bonus", str(bonus_def_id),
-              f"{definition['name']} — {value:.2f} PLN × {len(created)}")
+              f"{definition['name']} — {value:.2f} {currency()} × {len(created)}")
     return created
 
 
@@ -170,7 +172,7 @@ def revoke(award_id, user):
         conn.close()
 
     audit.log(user, "bonus.revoke", "bonus", str(award_id),
-              f"{row['name']} — {row['amount']:.2f} PLN")
+              f"{row['name']} — {row['amount']:.2f} {currency()}")
     return {"id": award_id}
 
 

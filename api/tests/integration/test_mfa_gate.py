@@ -115,3 +115,26 @@ class TestOptionalByDefault:
 
         assert status == 400
         assert call_api("GET", "/api/auth/mfa", token=token)[1]["enabled"] is True
+
+
+class TestSwitchingItOn:
+    """One press must not shut the person who made it out of their own panel."""
+
+    def test_the_person_switching_it_on_needs_a_code_of_their_own_first(
+        self, call_api, admin_user, monkeypatch
+    ):
+        monkeypatch.delenv("PARTNERTYPE_REQUIRE_MFA")
+        token = _token(call_api, admin_user)
+
+        status, body = call_api("PATCH", "/api/settings",
+                                body={"mfa_required_for_staff": "1"}, token=token)
+        assert status == 400
+        assert "Mój profil" in body["error"] or "My profile" in body["error"]
+        assert call_api("GET", "/api/leads", token=token)[0] == 200
+
+        started = mfa.begin_enrolment(admin_user)
+        mfa.confirm_enrolment(admin_user, pyotp.TOTP(started["secret"]).now())
+        status, body = call_api("PATCH", "/api/settings",
+                                body={"mfa_required_for_staff": "1"}, token=token)
+        assert status == 200
+        assert body["settings"]["mfa_required_for_staff"] == "1"

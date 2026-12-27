@@ -1,6 +1,6 @@
 """Role-aware, provider-neutral tools for the PartnerType AI interface."""
 
-from api import audit, bonus_defs, commission_tiers, lead_fields, lead_stages, products, registration_fields, stats
+from api import audit, bonus_defs, commission_tiers, lead_fields, lead_stages, products, registration_fields, settings_api, stats
 from api import leads
 from api.agent_actions import create_pending_action
 from api.db import get_conn
@@ -227,7 +227,7 @@ TOOL_REGISTRY = {
             "quantity": {"type": "integer", "minimum": 1,
                          "description": "The new total number of units, not the difference"},
             "value": {"type": "number", "minimum": 0,
-                      "description": "Optional new value in PLN, only when the user gives it"},
+                      "description": "Optional new value in the system currency, only when the user gives it"},
             "new_status": {"type": "string", "description": "Optional active stage key"},
         }, ("lead_id", "quantity")),
     },
@@ -613,7 +613,7 @@ def _list_affiliate_links(user, args, lang="en"):
 def _currency(value):
     if value is None:
         return "—"
-    return f"{float(value):,.2f} PLN"
+    return f"{float(value):,.2f} {settings_api.currency()}"
 
 
 def _label_sources(user):

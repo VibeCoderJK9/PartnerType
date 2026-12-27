@@ -89,6 +89,18 @@ class TestFieldConfiguration:
         assert created["field"]["active"] == 0
         assert registration_fields.get_active() == []
 
+    def test_a_question_can_be_asked_from_the_start_when_its_author_says_so(
+        self, call_api, admin_user
+    ):
+        token = _login_token(call_api, admin_user)
+        status, created = call_api(
+            "POST", "/api/registration-fields",
+            body={"label": "Branża", "active": True}, token=token,
+        )
+        assert status == 201
+        assert created["field"]["active"] == 1
+        assert [one["label"] for one in registration_fields.get_active()] == ["Branża"]
+
 
 class TestPublicForm:
     def test_the_form_reads_only_active_questions_and_needs_no_account(

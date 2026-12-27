@@ -18,6 +18,7 @@ from api import (
 from api.authz import can_configure
 from api.db import OperationConflictError, StaleRevisionError, get_conn
 from api.i18n import t
+from api.settings_api import currency
 
 
 logger = logging.getLogger(__name__)
@@ -164,14 +165,14 @@ def _confirm_lead_size(user, token, payload, lang):
         payload["lead_id"], user, current["data"],
         operation_id=f"agent-{_stored_key(token)}",
     )
-    response = t("Lead {lead}: quantity {quantity}, value {value} PLN.", lang=lang,
+    response = t("Lead {lead}: quantity {quantity}, value {value} {currency}.", lang=lang,
                  lead=result["id"], quantity=result["quantity"],
-                 value=f"{result['value']:,.2f}")
+                 value=f"{result['value']:,.2f}", currency=currency())
     if "status" in current["data"]:
         response += t(" Stage: {stage}.", lang=lang, stage=result["status"])
     if result.get("commission") is not None:
-        response += t(" Commission: {amount} PLN.", lang=lang,
-                      amount=f"{result['commission']:,.2f}")
+        response += t(" Commission: {amount} {currency}.", lang=lang,
+                      amount=f"{result['commission']:,.2f}", currency=currency())
     public_result = {
         "id": result["id"],
         "status": result["status"],
@@ -491,8 +492,8 @@ def confirm_action(user, token):
             )
             response = f"Lead {result['id']}: {moved}."
             if commission is not None:
-                response += t(" Commission: {amount} PLN.", lang=lang,
-                              amount=f"{commission:,.2f}")
+                response += t(" Commission: {amount} {currency}.", lang=lang,
+                              amount=f"{commission:,.2f}", currency=currency())
             public_result = {
                 "id": result["id"],
                 "status": result["status"],
