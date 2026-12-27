@@ -48,14 +48,14 @@ _HOSTNAME_RE = re.compile(
 
 
 def parse_required_string(value, field: str, max_length: int, min_length: int = 1) -> str:
-    """Return a trimmed, bounded non-empty string or raise ``ValueError``."""
+    """Return a trimmed, bounded non-empty string or raise ``ValidationError``."""
     if not isinstance(value, str):
-        raise ValueError(_field_error("Field '{field}' must be text.", field))
+        raise ValidationError(_field_error("Field '{field}' must be text.", field))
     normalized = value.strip()
     if len(normalized) < min_length:
-        raise ValueError(_field_error("Field '{field}' is required.", field))
+        raise ValidationError(_field_error("Field '{field}' is required.", field))
     if len(normalized) > max_length:
-        raise ValueError(_field_error("Field '{field}' can have at most {max_length} characters.", field, max_length=max_length))
+        raise ValidationError(_field_error("Field '{field}' can have at most {max_length} characters.", field, max_length=max_length))
     return normalized
 
 
@@ -64,10 +64,10 @@ def parse_optional_string(value, field: str, max_length: int) -> str:
     if value is None:
         return ""
     if not isinstance(value, str):
-        raise ValueError(_field_error("Field '{field}' must be text.", field))
+        raise ValidationError(_field_error("Field '{field}' must be text.", field))
     normalized = value.strip()
     if len(normalized) > max_length:
-        raise ValueError(_field_error("Field '{field}' can have at most {max_length} characters.", field, max_length=max_length))
+        raise ValidationError(_field_error("Field '{field}' can have at most {max_length} characters.", field, max_length=max_length))
     return normalized
 
 
@@ -82,11 +82,11 @@ def parse_password(
     72 bytes is bcrypt's own limit; it refuses anything longer.
     """
     if not isinstance(value, str):
-        raise ValueError(_field_error("Field '{field}' must be text.", field))
+        raise ValidationError(_field_error("Field '{field}' must be text.", field))
     if len(value) < min_length:
-        raise ValueError(_field_error("Field '{field}' must have at least {min_length} characters.", field, min_length=min_length))
+        raise ValidationError(_field_error("Field '{field}' must have at least {min_length} characters.", field, min_length=min_length))
     if len(value) > max_length or len(value.encode("utf-8")) > max_length:
-        raise ValueError(_field_error("Field '{field}' can have at most {max_length} characters.", field, max_length=max_length))
+        raise ValidationError(_field_error("Field '{field}' can have at most {max_length} characters.", field, max_length=max_length))
     return value
 
 
@@ -94,30 +94,30 @@ def parse_email(value, field: str = N_("E-mail"), max_length: int = 254) -> str:
     """Return a normalized email address with a conservative valid shape."""
     normalized = parse_required_string(value, field, max_length=max_length)
     if not _EMAIL_RE.fullmatch(normalized) or ".." in normalized:
-        raise ValueError(_field_error("Field '{field}' must contain a valid e-mail address.", field))
+        raise ValidationError(_field_error("Field '{field}' must contain a valid e-mail address.", field))
     return normalized
 
 
 def parse_integer_id(value, field: str, maximum: int = None) -> int:
     """Return a positive integer ID, accepting digit strings from query input."""
     if isinstance(value, bool):
-        raise ValueError(_field_error("Field '{field}' must be a positive integer id.", field))
+        raise ValidationError(_field_error("Field '{field}' must be a positive integer id.", field))
     if isinstance(value, str):
         normalized = value.strip()
         if not normalized.isdigit():
-            raise ValueError(_field_error("Field '{field}' must be a positive integer id.", field))
+            raise ValidationError(_field_error("Field '{field}' must be a positive integer id.", field))
         value = int(normalized)
     if not isinstance(value, int) or value < 1:
-        raise ValueError(_field_error("Field '{field}' must be a positive integer id.", field))
+        raise ValidationError(_field_error("Field '{field}' must be a positive integer id.", field))
     if maximum is not None and value > maximum:
-        raise ValueError(_field_error("Field '{field}' is above the allowed range.", field))
+        raise ValidationError(_field_error("Field '{field}' is above the allowed range.", field))
     return value
 
 
 def parse_integer_id_list(value, field: str, maximum_items: int = 500) -> list:
     """Return a non-empty, bounded list of unique positive IDs in input order."""
     if not isinstance(value, list) or not value or len(value) > maximum_items:
-        raise ValueError(_field_error(
+        raise ValidationError(_field_error(
             "Field '{field}' must be a non-empty list of at most {maximum_items} ids.",
             field, maximum_items=maximum_items,
         ))
@@ -134,16 +134,16 @@ def parse_integer_id_list(value, field: str, maximum_items: int = 500) -> list:
 def parse_non_negative_integer(value, field: str, maximum: int = None) -> int:
     """Return a non-negative integer, accepting digit strings from JSON/query input."""
     if isinstance(value, bool):
-        raise ValueError(_field_error("Field '{field}' must be a non-negative integer.", field))
+        raise ValidationError(_field_error("Field '{field}' must be a non-negative integer.", field))
     if isinstance(value, str):
         normalized = value.strip()
         if not normalized.isdigit():
-            raise ValueError(_field_error("Field '{field}' must be a non-negative integer.", field))
+            raise ValidationError(_field_error("Field '{field}' must be a non-negative integer.", field))
         value = int(normalized)
     if not isinstance(value, int) or value < 0:
-        raise ValueError(_field_error("Field '{field}' must be a non-negative integer.", field))
+        raise ValidationError(_field_error("Field '{field}' must be a non-negative integer.", field))
     if maximum is not None and value > maximum:
-        raise ValueError(_field_error("Field '{field}' is above the allowed range.", field))
+        raise ValidationError(_field_error("Field '{field}' is above the allowed range.", field))
     return value
 
 
@@ -153,24 +153,24 @@ def parse_boolean_flag(value, field: str) -> int:
         return int(value)
     if isinstance(value, int) and value in (0, 1):
         return value
-    raise ValueError(_field_error("Field '{field}' must be a boolean.", field))
+    raise ValidationError(_field_error("Field '{field}' must be a boolean.", field))
 
 
 def parse_color(value, field: str = N_("Colour")) -> str:
     """Return a normalized six-digit hexadecimal color."""
     normalized = parse_required_string(value, field, max_length=7)
     if not _HEX_COLOR_RE.fullmatch(normalized):
-        raise ValueError(_field_error("Field '{field}' must be a colour in the #RRGGBB format.", field))
+        raise ValidationError(_field_error("Field '{field}' must be a colour in the #RRGGBB format.", field))
     return normalized
 
 
 def parse_enum(value, field: str, allowed) -> str:
     """Return a trimmed string present in the code-owned ``allowed`` values."""
     if not isinstance(value, str):
-        raise ValueError(_field_error("Field '{field}' has an invalid value.", field))
+        raise ValidationError(_field_error("Field '{field}' has an invalid value.", field))
     normalized = value.strip()
     if normalized not in allowed:
-        raise ValueError(_field_error("Field '{field}' has an invalid value: {value}", field, value=normalized))
+        raise ValidationError(_field_error("Field '{field}' has an invalid value: {value}", field, value=normalized))
     return normalized
 
 
@@ -182,17 +182,17 @@ def parse_finite_number(
 ) -> float:
     """Return a finite float within optional inclusive business bounds."""
     if isinstance(value, bool) or isinstance(value, (list, dict, tuple)) or value is None:
-        raise ValueError(_field_error("Field '{field}' must be a number.", field))
+        raise ValidationError(_field_error("Field '{field}' must be a number.", field))
     try:
         parsed = float(value)
     except (TypeError, ValueError, OverflowError):
-        raise ValueError(_field_error("Field '{field}' must be a number.", field))
+        raise ValidationError(_field_error("Field '{field}' must be a number.", field))
     if not math.isfinite(parsed):
-        raise ValueError(_field_error("Field '{field}' must be a finite number.", field))
+        raise ValidationError(_field_error("Field '{field}' must be a finite number.", field))
     if minimum is not None and parsed < minimum:
-        raise ValueError(_field_error("Field '{field}' is below the allowed range.", field))
+        raise ValidationError(_field_error("Field '{field}' is below the allowed range.", field))
     if maximum is not None and parsed > maximum:
-        raise ValueError(_field_error("Field '{field}' is above the allowed range.", field))
+        raise ValidationError(_field_error("Field '{field}' is above the allowed range.", field))
     return parsed
 
 
@@ -204,16 +204,16 @@ def parse_nip(value, field: str = "NIP") -> str:
     checksum is verified. Returns the bare ten-digit string.
     """
     if not isinstance(value, str):
-        raise ValueError(_field_error("Field '{field}' must be text.", field))
+        raise ValidationError(_field_error("Field '{field}' must be text.", field))
     normalized = value.strip().replace(" ", "").replace("-", "")
     if normalized[:2].upper() == "PL":
         normalized = normalized[2:]
     if len(normalized) != 10 or not normalized.isdigit():
-        raise ValueError(_field_error("Field '{field}' must consist of 10 digits.", field))
+        raise ValidationError(_field_error("Field '{field}' must consist of 10 digits.", field))
     digits = [int(d) for d in normalized]
     checksum = sum(w * d for w, d in zip(_NIP_WEIGHTS, digits)) % 11
     if checksum == 10 or checksum != digits[9]:
-        raise ValueError(_field_error("Field '{field}' has an invalid checksum.", field))
+        raise ValidationError(_field_error("Field '{field}' has an invalid checksum.", field))
     return normalized
 
 
@@ -225,7 +225,7 @@ def parse_website(value, field: str = N_("Website")) -> str:
     dot-separated hostname shape bounded at 253 characters.
     """
     if not isinstance(value, str):
-        raise ValueError(_field_error("Field '{field}' must be text.", field))
+        raise ValidationError(_field_error("Field '{field}' must be text.", field))
     normalized = value.strip().lower()
     if normalized.startswith("http://"):
         normalized = normalized[len("http://"):]
@@ -238,15 +238,15 @@ def parse_website(value, field: str = N_("Website")) -> str:
     if normalized.startswith("www."):
         normalized = normalized[len("www."):]
     if len(normalized) > 253 or not _HOSTNAME_RE.fullmatch(normalized):
-        raise ValueError(_field_error("Field '{field}' must be a valid domain.", field))
+        raise ValidationError(_field_error("Field '{field}' must be a valid domain.", field))
     return normalized
 
 
 def parse_allowed_fields(data, allowed, field: str = N_("Data")) -> dict:
     """Return a shallow copy after rejecting non-object input and unknown keys."""
     if not isinstance(data, dict):
-        raise ValueError(_field_error("Field '{field}' must be an object.", field))
+        raise ValidationError(_field_error("Field '{field}' must be an object.", field))
     unknown = sorted(set(data) - set(allowed))
     if unknown:
-        raise ValueError(_field_error("Field '{field}' contains fields that are not allowed: {fields}", field, fields=', '.join(unknown)))
+        raise ValidationError(_field_error("Field '{field}' contains fields that are not allowed: {fields}", field, fields=', '.join(unknown)))
     return dict(data)

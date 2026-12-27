@@ -422,6 +422,12 @@ def handle_login(handler, body: dict):
     role     = body.get("role", "")
     email = email if isinstance(email, str) else ""
     role = role if isinstance(role, str) else ""
+    # A control character (a NUL above all) cannot occur in a real address and
+    # would break the text parameters of the throttle query, the lookup and the
+    # audit entry alike. Such an address is no address: refuse it like any other
+    # failed sign-in, never with a 500.
+    if any(ord(ch) < 0x20 for ch in email):
+        email = ""
 
     ip = client_ip(handler)
     try:

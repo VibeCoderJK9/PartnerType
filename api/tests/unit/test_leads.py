@@ -731,7 +731,10 @@ class TestLeadStatusTransitions:
         with pytest.raises(ValueError) as exc_info:
             update_lead(lead["id"], admin_user, {"status": "not-a-status"})
 
-        assert exc_info.type is ValueError
+        # A rejected status is a caller-fixable validation error (a ValueError),
+        # never a database IntegrityError that escaped the validation layer.
+        assert isinstance(exc_info.value, ValueError)
+        assert "IntegrityError" not in type(exc_info.value).__name__
 
     def test_update_unknown_lead_raises_value_error(self, admin_user):
         with pytest.raises(ValueError):
