@@ -36,6 +36,7 @@ export interface TrialInfo {
 export interface BrandingInfo {
   company_name?: string | null;
   logo_version?: string | null;
+  company_url?: string | null;
   partner_terms_url?: string | null;
 }
 

@@ -125,11 +125,11 @@ _BACKGROUND = ThreadPoolExecutor(max_workers=2, thread_name_prefix="mail")
 def run_in_background(task, *args):
     """Run `task(*args)` after the response has gone out.
 
-    For public forms whose answer must not depend on whether an account
-    exists: work that happens only for a real account (a database write, an
-    SMTP conversation that can take seconds) would otherwise show up in the
-    response time. Failures are logged by class name only, like every other
-    mail failure here.
+    For mail nobody has to wait for, and for public forms whose answer must
+    not depend on whether an account exists: work that happens only for a real
+    account (a database write, an SMTP conversation that can take seconds)
+    would otherwise show up in the response time. Failures are logged by class
+    name only, like every other mail failure here.
     """
     def _guarded():
         try:
@@ -198,7 +198,10 @@ def _hello(name_safe: str) -> str:
     return "<p>" + t("Hello <strong>{name}</strong>,", name=name_safe) + "</p>"
 
 
-def send_lead_created(partner_email: str, partner_name: str, lead_id: str, client_name: str) -> dict:
+# The two mails below go out after the answer: whoever submits or decides on a
+# lead must not wait for the mail server, least of all with fifty leads at once.
+
+def send_lead_created(partner_email: str, partner_name: str, lead_id: str, client_name: str):
     partner_name = escape(str(partner_name))
     lead_id = escape(str(lead_id))
     client_name = escape(str(client_name))
@@ -209,7 +212,8 @@ def send_lead_created(partner_email: str, partner_name: str, lead_id: str, clien
             (t("Status"), _badge(t("Pending"), "warning"))])}
     <p>{t("You will be notified when the status of the lead changes.")}</p>
     """
-    return send(
+    return run_in_background(
+        send,
         partner_email,
         t("New lead accepted — {lead}", lead=lead_id),
         _base_html(t("New lead accepted"), content),
@@ -227,7 +231,7 @@ _STATUS_BADGES = {
 
 def send_lead_status_changed(partner_email: str, partner_name: str,
                               lead_id: str, client_name: str,
-                              status: str, commission=None) -> dict:
+                              status: str, commission=None):
     partner_name = escape(str(partner_name))
     lead_id = escape(str(lead_id))
     client_name = escape(str(client_name))
@@ -245,7 +249,8 @@ def send_lead_status_changed(partner_email: str, partner_name: str,
     <p>{t("The status of your lead has changed.")}</p>
     {_rows(rows)}
     """
-    return send(
+    return run_in_background(
+        send,
         partner_email,
         t("Lead {lead} — status: {status}", lead=lead_id, status=label),
         _base_html(t("Lead status change"), content),

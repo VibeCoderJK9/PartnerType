@@ -475,6 +475,13 @@
   pointer-events: none;
 }
 
+/* The bar with actions for the ticked rows sits at the end of its list, which
+   can be anywhere on the screen, so messages move under the header. */
+body:has(.partner-bulk-bar.visible, .bulk-bar.visible) .toast-container {
+  top: 72px;
+  bottom: auto;
+}
+
 /* ─── CUSTOM SEARCHABLE DROPDOWN ────────────────────────── */
 .custom-select-wrapper {
   position: relative;

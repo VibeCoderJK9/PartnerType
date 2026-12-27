@@ -3,6 +3,7 @@
 import json
 import logging
 import re
+import threading
 from email import message_from_string
 from unittest.mock import MagicMock
 
@@ -18,6 +19,8 @@ from api.tests.integration.conftest import lead_payload
 REAL_CREATE_NOTIFICATION = notifications.create_notification
 REAL_NOTIFY_ALL_ADMINS = notifications.notify_all_admins
 REAL_SEND_LEAD_CREATED = email_service.send_lead_created
+REAL_SEND_LEAD_STATUS_CHANGED = email_service.send_lead_status_changed
+REAL_RUN_IN_BACKGROUND = email_service.run_in_background
 
 # Copied from js/utils.js::SAFE_DESTINATION -- the client-side half of the
 # same link contract. Kept as a literal (not imported; it is JS) so a drift
@@ -205,6 +208,28 @@ def _operator_mail(monkeypatch, password="smtp-password"):
         monkeypatch.setenv("PARTNERTYPE_SMTP_" + key, value)
     monkeypatch.delenv("PARTNERTYPE_SMTP_PASSWORD_FILE", raising=False)
     monkeypatch.setattr(email_service, "get", lambda key: "")
+
+
+@pytest.mark.parametrize("mail", [
+    lambda: REAL_SEND_LEAD_CREATED("partner@example.pl", "Partner", "LD-TEST", "Client"),
+    lambda: REAL_SEND_LEAD_STATUS_CHANGED(
+        "partner@example.pl", "Partner", "LD-TEST", "Client", "accepted", 700),
+], ids=["submitted", "decided"])
+def test_a_lead_does_not_wait_for_a_slow_mail_server(monkeypatch, mail):
+    monkeypatch.setattr(email_service, "run_in_background", REAL_RUN_IN_BACKGROUND)
+    release, sent = threading.Event(), threading.Event()
+
+    def slow_send(to, *args, **kwargs):
+        release.wait(timeout=5)
+        sent.set()
+
+    monkeypatch.setattr(email_service, "send", slow_send)
+    try:
+        mail()
+        assert not sent.is_set()
+    finally:
+        release.set()
+    assert sent.wait(timeout=5)
 
 
 def test_smtp_enabled_uses_adapter_without_external_network(monkeypatch):

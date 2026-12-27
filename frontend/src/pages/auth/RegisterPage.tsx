@@ -7,21 +7,11 @@ import { Button, FormField, TextareaInput, TextInput } from "../../components/Fo
 import { useI18n } from "../../i18n";
 import { useLeadLabels } from "../../leads/labels";
 import { messageOf } from "../../leads/model";
-import { AccountPage } from "./AccountPage";
+import { AccountPage, safeAddress } from "./AccountPage";
 import { MIN_PASSWORD, NewPassword } from "./NewPassword";
 
 const EMPTY = { name: "", company: "", email: "", phone: "", bio: "" };
 type Field = keyof typeof EMPTY;
-
-/** The vendor's terms address, when it is one a browser may safely open. */
-function safeAddress(value: string | null | undefined): string | undefined {
-  try {
-    const url = new URL(value ?? "");
-    return url.protocol === "https:" || url.protocol === "http:" ? url.href : undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 export function RegisterPage() {
   const { api } = useAuth();

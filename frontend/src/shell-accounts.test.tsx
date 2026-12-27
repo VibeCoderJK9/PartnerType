@@ -40,7 +40,7 @@ function show(page: ReactElement, { role = "admin", url = "/admin/leads", lang =
   const sent: Sent[] = [];
   const answers: Record<string, unknown> = {
     "GET /api/auth/me": role === "none" ? new Refusal(401) : { user: { id: 1, email: "a@test.pl", name: "Ada", role, company: "Acme" } },
-    "GET /api/branding": { company_name: null, logo_version: null, partner_terms_url: null },
+    "GET /api/branding": { company_name: null, logo_version: null, company_url: null, partner_terms_url: null },
     "GET /api/notifications": contract.notifications,
     "GET /api/agent/status": contract.assistant_status,
     "GET /api/agent/history": { messages: [] },
@@ -418,6 +418,18 @@ describe("Registration", () => {
     await user.click(screen.getByRole("button", { name: "Create account" }));
     expect(screen.getByRole("alert")).toHaveTextContent("Complete all required fields.");
     expect(written()).toEqual([]);
+  });
+
+  it("opens the vendor's website from its name", async () => {
+    show(<RegisterPage />, { role: "none", url: "/register", routes: { "GET /api/branding": { company_name: "Acme", company_url: "https://acme.test" } } });
+    const [link] = await screen.findAllByRole("link", { name: "Acme" });
+    expect(link).toHaveAttribute("href", "https://acme.test/");
+  });
+
+  it("shows the vendor's name as plain words when its address is unsafe", async () => {
+    show(<RegisterPage />, { role: "none", url: "/register", routes: { "GET /api/branding": { company_name: "Acme", company_url: "javascript:alert(1)" } } });
+    await screen.findAllByText("Acme");
+    expect(screen.queryByRole("link", { name: "Acme" })).toBeNull();
   });
 
   it("leaves the terms as plain words without a safe address", async () => {

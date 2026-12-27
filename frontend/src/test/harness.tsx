@@ -34,7 +34,7 @@ export function show(page: ReactElement, { role = "admin", url = "/", lang = "en
   const sent: Sent[] = [];
   const answers: Record<string, unknown> = {
     "GET /api/auth/me": { user: { id: 1, email: "a@test.pl", name: "Ada", role, company: "Acme" } },
-    "GET /api/branding": { company_name: null, logo_version: null, partner_terms_url: null },
+    "GET /api/branding": { company_name: null, logo_version: null, company_url: null, partner_terms_url: null },
     "GET /api/notifications": { notifications: [], unread: 0 },
     "GET /api/agent/status": { available: false, disabled: true },
     ...routes,

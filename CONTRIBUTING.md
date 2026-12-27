@@ -32,6 +32,7 @@ npm run build                                    # Vite React production bundle
 python -m pytest tests_operations -o addopts=''  # operator tooling
 node scripts/security-sink-audit.mjs             # frontend XSS/HTML-sink gate (React/TS + legacy)
 ./scripts/test-e2e.sh                            # browser end-to-end suite (Docker + Playwright)
+./scripts/test-e2e.sh --project=pl               # the same in one language, as GitHub runs it
 ```
 
 All of these run in CI on every pull request and must pass. While you work, run only the tests

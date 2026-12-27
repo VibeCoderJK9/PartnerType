@@ -629,6 +629,10 @@ ul.notif-list {
   color: var(--text-primary);
 }
 
+.account-brand a {
+  color: inherit;
+}
+
 .account-brand img {
   object-fit: contain;
   border-radius: 8px;
