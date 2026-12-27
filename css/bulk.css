@@ -27,7 +27,7 @@
 }
 
 .bulk-bar-count {
-  font-size: 0.875rem;
+  font-size: var(--font-small);
   font-weight: 600;
   color: white;
   flex: 1;
@@ -43,7 +43,7 @@
 .bulk-btn {
   padding: 8px 16px;
   border-radius: var(--radius-md);
-  font-size: 0.8125rem;
+  font-size: var(--font-small);
   font-weight: 600;
   cursor: pointer;
   border: 1px solid rgba(255,255,255,0.2);
@@ -94,12 +94,12 @@
 
 .filter-date-row .form-input {
   width: 140px;
-  font-size: 0.8rem;
+  font-size: var(--font-small);
 }
 
 .filter-date-sep {
   color: var(--text-tertiary);
-  font-size: 0.75rem;
+  font-size: var(--font-small);
 }
 
 /* ─── Audit log ─────────────────────────────────────────── */
@@ -110,7 +110,7 @@
   gap: 5px;
   padding: 3px 8px;
   border-radius: var(--radius-sm);
-  font-size: 0.72rem;
+  font-size: var(--font-small);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -125,7 +125,7 @@
 .audit-action-export           { background: rgba(107,114,128,.15); color: var(--text-secondary); }
 
 .audit-detail {
-  font-size: 0.75rem;
+  font-size: var(--font-small);
   color: var(--text-tertiary);
   max-width: 300px;
   white-space: nowrap;
@@ -164,7 +164,7 @@
 }
 
 .filter-label {
-  font-size: 0.72rem;
+  font-size: var(--font-small);
   font-weight: 600;
   text-transform: none; /* normal letter case */
   letter-spacing: 0;

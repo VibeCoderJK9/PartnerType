@@ -57,7 +57,7 @@ test.describe('Screens a producer and a partner use every day', () => {
     for (const target of targets) {
       await page.goto('/pages/admin/dashboard.html', { waitUntil: 'domcontentloaded' });
       await page.locator(`.kpi-grid a.kpi-card[href="${target}"]`).click();
-      await expect(page).toHaveURL((url) => url.pathname + url.search === target);
+      await expect(page).toHaveURL((url) => url.pathname + url.search + url.hash === target);
       await expect(page.locator('.page-content [role="alert"]')).toHaveCount(0);
     }
 
@@ -86,10 +86,13 @@ test.describe('Screens a producer and a partner use every day', () => {
 
     await open(page, '/pages/admin/affiliate.html', t(lang, 'aff_title'));
     // A link can be created only once the shop address is known.
+    await page.locator('[data-tab="tab-settings"]').click();
     await page.locator('#aff-shop-url').fill('https://shop.example.com');
     await page.locator('#aff-save').click();
     await expect(page.locator('#toast-container')).toContainText(t(lang, 'int_saved'));
 
+    await page.locator('[data-tab="tab-links"]').click();
+    await page.locator('#aff-code-open').click();
     await page.locator('#aff-code-partner').selectOption({ index: 1 });
     await page.locator('#aff-code-text').fill(code);
     await page.locator('#aff-code-add').click();
@@ -98,6 +101,7 @@ test.describe('Screens a producer and a partner use every day', () => {
     await codeRow.getByRole('button', { name: t(lang, 'aff_code_revoke') }).click();
     await expect(codeRow).toContainText(t(lang, 'aff_code_status_revoked'));
 
+    await page.locator('#aff-link-open').click();
     await page.locator('#aff-link-partner').selectOption({ index: 1 });
     await page.locator('#aff-link-name').fill(token);
     await page.locator('#aff-link-create').click();
@@ -106,13 +110,16 @@ test.describe('Screens a producer and a partner use every day', () => {
     await open(page, '/pages/admin/settings.html', t(lang, 'st_system_settings'));
     await page.locator('#integrations-tile').click();
     // Keys work only while integrations are on; switching them on needs the owner's consent.
-    const enabled = page.locator('#int-enabled');
-    await expect(enabled).toBeAttached();
-    if (!(await enabled.isChecked())) {
-      await page.locator('#int-eu-ack').check({ force: true });
-      await page.locator('label', { has: enabled }).click();
-      await expect(enabled).toBeChecked();
+    const keyAdd = page.locator('#int-key-add');
+    const enable = page.locator('#int-enabled');
+    await expect(keyAdd.or(enable).first()).toBeVisible();
+    if (await enable.isVisible()) {
+      await enable.click();
+      await page.locator('#int-eu-ack').check();
+      await page.locator('#int-enable-confirm').click();
+      await expect(enable).toHaveCount(0);
     }
+    await keyAdd.click();
     await page.locator('#int-key-name').fill(token);
     await page.locator('#int-key-create').click();
     await expect(page.locator('#int-key-once')).toBeVisible();

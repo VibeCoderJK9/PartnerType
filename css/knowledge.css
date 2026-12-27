@@ -14,7 +14,7 @@
 .kb-search { max-width: 360px; flex: 1 1 240px; }
 
 .kb-usage { flex: 0 0 260px; }
-.kb-usage-text { font-size: 0.8rem; color: var(--text-secondary); margin-bottom: 6px; text-align: right; }
+.kb-usage-text { font-size: var(--font-small); color: var(--text-secondary); margin-bottom: 6px; text-align: right; }
 .kb-usage-bar { height: 6px; border-radius: 999px; background: var(--bg-tertiary); overflow: hidden; }
 .kb-usage-fill { height: 100%; width: 0; background: var(--brand-500); border-radius: inherit; transition: width 0.3s ease; }
 .kb-usage-full .kb-usage-fill { background: var(--error-400); }
@@ -41,7 +41,7 @@
   display: grid;
   place-items: center;
   border-radius: 10px;
-  font-size: 0.72rem;
+  font-size: var(--font-small);
   font-weight: 700;
   letter-spacing: 0.04em;
   background: var(--bg-tertiary);
@@ -55,7 +55,7 @@
 .kb-card-body { min-width: 0; }
 .kb-card-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .kb-card-title { margin: 0; font-size: 0.98rem; font-weight: 600; color: var(--text-primary); overflow-wrap: anywhere; }
-.kb-card-description { margin: 4px 0 0; color: var(--text-secondary); font-size: 0.875rem; white-space: pre-line; overflow-wrap: anywhere; }
+.kb-card-description { margin: 4px 0 0; color: var(--text-secondary); font-size: var(--font-small); white-space: pre-line; overflow-wrap: anywhere; }
 .kb-card-meta { margin-top: 6px; overflow-wrap: anywhere; }
 .kb-card-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .kb-card-actions .btn { display: inline-flex; align-items: center; gap: 6px; }

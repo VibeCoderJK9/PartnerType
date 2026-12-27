@@ -23,7 +23,6 @@ logger = logging.getLogger(__name__)
 # In the order of the lead form.
 FIELDS = ("client_name", "company", "client_email", "client_phone", "nip", "website",
           "product_id", "quantity", "value", "notes")
-OPTIONAL = ("client_phone", "notes")
 MAX_NOTES = 1000
 _MAX_VALUE = 1_000_000_000
 _MAX_QUANTITY = 1_000_000
@@ -79,9 +78,9 @@ class Reading:
     source: str           # "ai" or "rules"
 
 
-def missing(fields):
-    """The required fields still empty, in the order of the form."""
-    return [name for name in FIELDS if name not in OPTIONAL and fields.get(name) in (None, "")]
+def missing(fields, optional):
+    """The fields the lead cannot be submitted without and the mail did not give."""
+    return [name for name in (*FIELDS, "sector") if name not in optional and fields.get(name) in (None, "")]
 
 
 # ─── comparing ───────────────────────────────────────────────────────────────

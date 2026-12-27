@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useAuth } from "../../../auth/AuthContext";
-import { Button, Card, FormField, TextInput } from "../../../components/FormControls";
+import { Button, Card, FormField, UnitInput } from "../../../components/FormControls";
 import { useToast } from "../../../components/Toast";
 import { useI18n } from "../../../i18n";
 import { Check, ErrorBox, errorText, useList } from "./shared";
@@ -31,7 +31,7 @@ export function BlocksSettings() {
 
 function BlockCard({ block, onSaved }: { block: BlockRow; onSaved: () => Promise<boolean> }) {
   const { api } = useAuth();
-  const { t } = useI18n();
+  const { t, plural } = useI18n();
   const { showToast } = useToast();
   const [enabled, setEnabled] = useState(block.enabled);
   const [config, setConfig] = useState<Record<string, string>>({});
@@ -70,9 +70,9 @@ function BlockCard({ block, onSaved }: { block: BlockRow; onSaved: () => Promise
         <Check label={t("st_block_enabled")} checked={enabled} onChange={setEnabled} />
         {block.config_fields.map((field) => (
           <FormField key={field.name} label={t(field.label_key)} htmlFor={`block-${block.id}-${field.name}`}>
-            <TextInput
+            <UnitInput
               id={`block-${block.id}-${field.name}`}
-              type="number"
+              unit={plural(Number(config[field.name]), "unit_day")}
               min={field.min}
               max={field.max}
               value={config[field.name] ?? ""}

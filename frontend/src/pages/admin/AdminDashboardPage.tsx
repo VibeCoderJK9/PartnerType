@@ -90,7 +90,7 @@ export function AdminDashboardPage() {
         <KpiCard label={t("kpi_needs_info")} value={count(stats?.registration_dist.needs_info)} icon={MessageSquare} tone="green"
           to="/admin/leads?registration_status=needs_info" />
         <KpiCard label={t("kpi_commissions")} value={stats ? formatCurrency(stats.total_commissions) : "—"} icon={Coins}
-          tone="green" money to="/admin/commissions?tab=rates" trend={stats?.trends.commissions} />
+          tone="green" money to="/admin/commissions?accrued=1#evidence" trend={stats?.trends.commissions} />
         <KpiCard label={t("kpi_channel_revenue")} value={stats ? formatCurrency(stats.channel.won_value) : "—"}
           icon={TrendingUp} tone="blue" money to="/admin/analytics" />
       </div>

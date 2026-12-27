@@ -6,10 +6,10 @@ from datetime import datetime
 import os
 import math
 
-from api import audit
+from api import audit, lead_form
 from api.authz import can_configure, can_manage_users
 from api.db import get_conn
-from api.validation import ValidationError
+from api.validation import ValidationError, parse_enum
 from api.i18n import t
 
 DEFAULTS = {
@@ -38,6 +38,7 @@ DEFAULTS = {
     # sign-up form links "regulamin programu partnerskiego" here; empty means
     # the words stay plain text rather than a link to nowhere.
     "partner_terms_url": "",
+    **lead_form.SETTINGS,
 }
 
 # Mail server settings are not the producer's: the operator
@@ -113,6 +114,11 @@ def _validate_terms_url(updates):
             or any(ch.isspace() or ch in '"<>' for ch in value)):
         raise ValidationError(t("The terms address must be a full web address, e.g. "
                                 "https://yourcompany.com/terms."))
+
+
+def _validate_lead_form(updates):
+    for key in lead_form.SETTINGS.keys() & updates.keys():
+        updates[key] = parse_enum(updates[key], key, lead_form.PLACES)
 
 
 def _validate_switches(updates):
@@ -223,6 +229,7 @@ def set_many(updates: dict, user: dict):
         _validate_action_days(updates)
         _validate_terms_url(updates)
         _validate_switches(updates)
+        _validate_lead_form(updates)
         previous = get_all()
         if not can_manage_users(user):
             for key in ADMIN_ONLY_KEYS.intersection(updates):

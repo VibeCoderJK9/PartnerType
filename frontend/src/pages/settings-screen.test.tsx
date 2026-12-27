@@ -25,7 +25,7 @@ const STAGES = [
 type Sent = { key: string; body: unknown };
 const confirm = vi.fn((_question?: string) => true);
 
-function show(refused: Record<string, string> = {}) {
+function show(refused: Record<string, string> = {}, { at = "/admin/settings", answers = {} }: { at?: string; answers?: Record<string, unknown> } = {}) {
   const sent: Sent[] = [];
   const routes: Record<string, unknown> = {
     "GET /api/auth/me": { user: ADMIN },
@@ -42,6 +42,9 @@ function show(refused: Record<string, string> = {}) {
     "GET /api/blocks": { blocks: [contract.block] },
     "GET /api/lead-inbox": leadInbox.status,
     "GET /api/webhooks": operations.webhooks,
+    "GET /api/users?scope=team": { users: [ADMIN] },
+    "GET /api/affiliate/settings": { enabled: false },
+    ...answers,
     "POST /api/blocks/inactive_partner/run": contract.block_run,
   };
   const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -52,7 +55,7 @@ function show(refused: Record<string, string> = {}) {
   });
   const api = createApiClient({ getLang: () => "en", fetchImpl: fetchImpl as unknown as typeof fetch });
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[at]}>
       <I18nProvider initialLang="en">
         <ThemeProvider initialTheme="light">
           <ToastProvider>
@@ -68,6 +71,8 @@ function show(refused: Record<string, string> = {}) {
 }
 
 async function open(user: ReturnType<typeof userEvent.setup>, tab: string) {
+  const back = document.getElementById("settings-back");
+  if (back) await user.click(back);
   await user.click(await waitFor(() => {
     const button = document.querySelector(`[data-tab="${tab}"]`);
     expect(button).not.toBeNull();
@@ -91,53 +96,117 @@ describe("Settings screen matches the API", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("saves company details, deadline and the team MFA rule under the server's keys", async () => {
+  it("lists every topic in four groups with what it is set to", async () => {
+    show({}, { answers: {
+      "GET /api/integrations/settings": { enabled: true, mcp_url: "https://x/mcp", field_groups: [] },
+      "GET /api/products": { products: [{ id: 1, name: "ERP", active: 1, offered: 1 }, { id: 2, name: "TMS", active: 1, offered: 0 }] },
+      "GET /api/tiers": { tiers: [contract.tier, { ...contract.tier, id: 2, base_rate: 10 }] },
+    } });
+    await screen.findByRole("heading", { name: "Partner programme" });
+    expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(
+      ["Company", "Partner programme", "Leads", "Connections"]);
+    const row = (tab: string) => document.querySelector(`[data-tab="${tab}"] .row-value`);
+    await waitFor(() => expect(row("tab-tiers")).toHaveTextContent("2 tiers, 6–10%"));
+    expect(row("tab-company")).toHaveTextContent("PLN, own logo");
+    expect(row("tab-security")).toHaveTextContent("code at sign-in: off");
+    expect(row("tab-bonuses")).toHaveTextContent("1 active");
+    expect(row("tab-products")).toHaveTextContent("1 offered to partners");
+    expect(row("tab-stages")).toHaveTextContent("2 stages");
+    expect(row("tab-duplicates")).toHaveTextContent("queue of up to 3");
+    expect(row("tab-decision")).toHaveTextContent("2 days, automatic commission");
+    expect(row("tab-fields")).toHaveTextContent("6 fields at the start");
+    expect(row("tab-registration")).toHaveTextContent("no extra questions");
+    expect(row("tab-blocks")).toHaveTextContent("1 active");
+    expect(row("tab-integrations")).toHaveTextContent("Claude and ChatGPT, e-mails, 1 webhook");
+    const list = within(document.querySelector(".settings-list") as HTMLElement);
+    expect(list.getByRole("link", { name: /^Users/ })).toHaveAttribute("href", "/admin/users");
+    expect(list.getByRole("link", { name: /^Affiliate/ })).toHaveTextContent("off");
+    expect(document.querySelectorAll(".settings-list :is(input, select, button)")).toHaveLength(0);
+  });
+
+  it("opens one topic at a time and comes back to the list", async () => {
+    const user = userEvent.setup();
+    show();
+    await open(user, "tab-tiers");
+    await waitFor(() => expect(document.getElementById("tab-tiers")).toHaveFocus());
+    expect(document.querySelector(".settings-list")).toBeNull();
+    await user.click(document.getElementById("settings-back") as HTMLElement);
+    await waitFor(() => expect(document.querySelector('[data-tab="tab-tiers"]')).toHaveFocus());
+    expect(document.getElementById("tab-tiers")).not.toBeVisible();
+  });
+
+  it.each([["#plugins", "tab-blocks"], ["#tiers", "tab-tiers"]])("the address %s opens its topic", async (hash, tab) => {
+    show({}, { at: `/admin/settings${hash}` });
+    await waitFor(() => expect(document.getElementById(tab)).toBeVisible());
+  });
+
+  it("saves company details without touching anything else", async () => {
     const user = userEvent.setup();
     const sent = show();
-    const tab = await open(user, "tab-general");
+    const tab = await open(user, "tab-company");
     await retype(user, await tab.findByDisplayValue("Demo Co"), "New Co");
-    await retype(user, tab.getByLabelText("Lead decision deadline (days)"), "5");
-    await user.click(tab.getByLabelText("Require a second factor from the team"));
-    await user.click(tab.getByRole("button", { name: "Save settings" }));
-    await waitFor(() => expect(bodies(sent, "PATCH /api/settings")).toEqual([writes.general]));
+    await user.click(tab.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bodies(sent, "PATCH /api/settings")).toEqual([writes.company]));
+  });
+
+  it("saves the programme terms, the sign-in rule and the decision deadline, each on its own", async () => {
+    const user = userEvent.setup();
+    const sent = show();
+    const links = await open(user, "tab-links");
+    await user.type(links.getByLabelText("Partner programme terms (address)"), "https://example.test/terms");
+    await user.click(links.getByRole("button", { name: "Save" }));
+    const security = await open(user, "tab-security");
+    await user.click(security.getByLabelText("Require a second factor from the team"));
+    await user.click(security.getByRole("button", { name: "Save" }));
+    const decision = await open(user, "tab-decision");
+    await retype(user, decision.getByLabelText("Lead decision deadline"), "5");
+    await user.click(decision.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bodies(sent, "PATCH /api/settings")).toEqual([writes.links, writes.security, writes.decision]));
   });
 
   it("keeps an impossible deadline from being sent", async () => {
     const user = userEvent.setup();
     const sent = show();
-    const tab = await open(user, "tab-general");
-    await tab.findByDisplayValue("Demo Co");
-    await retype(user, tab.getByLabelText("Lead decision deadline (days)"), "120");
-    await user.click(tab.getByRole("button", { name: "Save settings" }));
+    const tab = await open(user, "tab-decision");
+    await retype(user, tab.getByLabelText("Lead decision deadline"), "120");
+    await user.click(tab.getByRole("button", { name: "Save" }));
     await screen.findByText(/between 1 and 90 days/);
     expect(bodies(sent, "PATCH /api/settings")).toEqual([]);
   });
 
+  it("lets the producer decide where each optional field of the lead form stands", async () => {
+    const user = userEvent.setup();
+    const sent = show();
+    const tab = await open(user, "tab-fields");
+    expect(await tab.findByText(/Company, NIP, contact, e-mail, product and value/)).toBeInTheDocument();
+    expect(tab.getByLabelText("Website")).toHaveValue("details");
+    await user.selectOptions(tab.getByLabelText("Website"), "Required");
+    await user.selectOptions(tab.getByLabelText("Notes"), "Hidden");
+    await user.selectOptions(tab.getByLabelText("Phone"), "At the start");
+    await waitFor(() => expect(bodies(sent, "PATCH /api/settings")).toHaveLength(3));
+    for (const body of bodies(sent, "PATCH /api/settings") as Record<string, string>[]) {
+      expect(writes.lead_form).toMatchObject(body);
+    }
+  });
+
   it("shows the stored logo", async () => {
-    show();
+    show({}, { at: "/admin/settings#company" });
     await waitFor(() => expect(document.querySelector("#st-logo-preview")).toHaveAttribute("src", "/api/branding/logo?v=abc123"));
     expect(document.querySelector("img.brand-logo, .sidebar img")).toHaveAttribute("src", "/api/branding/logo?v=abc123");
   });
 
-  it("keeps what is typed on one tab while another tab is saved", async () => {
+  it("keeps what is typed on one topic while another is saved", async () => {
     const user = userEvent.setup();
     const sent = show();
+    const company = await open(user, "tab-company");
+    await retype(user, await company.findByDisplayValue("Demo Co"), "New Co");
     const queue = await open(user, "tab-duplicates");
     await retype(user, await queue.findByLabelText("submission 2"), "40");
-    const general = await open(user, "tab-general");
-    await retype(user, general.getByDisplayValue("Demo Co"), "New Co");
-    await open(user, "tab-duplicates");
-    await user.click(queue.getByRole("button", { name: "Save queueing" }));
+    await user.click(queue.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(bodies(sent, "PATCH /api/settings")).toHaveLength(1));
     await screen.findByText("Saved", { selector: ".toast *" });
-    expect(general.getByLabelText("Platform name")).toHaveValue("New Co");
-
-    await retype(user, queue.getByLabelText("submission 2"), "30");
-    await open(user, "tab-general");
-    await user.click(general.getByRole("button", { name: "Save settings" }));
-    await waitFor(() => expect(bodies(sent, "PATCH /api/settings")).toHaveLength(2));
-    await waitFor(() => expect(general.getByRole("button", { name: "Save settings" })).toBeEnabled());
-    expect(queue.getByLabelText("submission 2")).toHaveValue(30);
+    await open(user, "tab-company");
+    expect(company.getByLabelText("Platform name")).toHaveValue("New Co");
   });
 
   it("saves the duplicate queue, one share per position", async () => {
@@ -148,7 +217,7 @@ describe("Settings screen matches the API", () => {
     expect(second).toHaveValue(50);
     await user.selectOptions(tab.getByLabelText("Duplicate policy"), "reject");
     await retype(user, second, "40");
-    await user.click(tab.getByRole("button", { name: "Save queueing" }));
+    await user.click(tab.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(bodies(sent, "PATCH /api/settings")).toEqual([writes.queue]));
   });
 
@@ -157,7 +226,7 @@ describe("Settings screen matches the API", () => {
     const sent = show();
     const tab = await open(user, "tab-duplicates");
     await retype(user, await tab.findByLabelText("submission 1"), "20");
-    await user.click(tab.getByRole("button", { name: "Save queueing" }));
+    await user.click(tab.getByRole("button", { name: "Save" }));
     expect(await tab.findByRole("alert")).toHaveTextContent("cannot increase");
     expect(bodies(sent, "PATCH /api/settings")).toEqual([]);
   });
@@ -210,7 +279,7 @@ describe("Settings screen matches the API", () => {
     const sent = show();
     const tab = await open(user, "tab-tiers");
     await tab.findByText("2 partners");
-    await retype(user, tab.getByLabelText("Base rate (%)"), "7.5");
+    await retype(user, tab.getByLabelText("Base rate"), "7.5");
     await user.click(tab.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(bodies(sent, "PATCH /api/tiers/1")).toEqual([{ name: "Srebro", name_en: "Silver", base_rate: 7.5, color: "#999999" }]),
@@ -222,7 +291,7 @@ describe("Settings screen matches the API", () => {
     const dialog = within(await screen.findByRole("dialog"));
     await user.type(dialog.getByLabelText(/^Tier name \*/), "Złoto");
     await user.type(dialog.getByLabelText("Tier name in English"), "Gold");
-    await retype(user, dialog.getByLabelText("Base rate (%)"), "8.5");
+    await retype(user, dialog.getByLabelText("Base rate"), "8.5");
     await user.click(dialog.getByRole("button", { name: "Create tier" }));
     await waitFor(() => expect(bodies(sent, "POST /api/tiers")).toEqual([writes.tier]));
   });
@@ -231,7 +300,7 @@ describe("Settings screen matches the API", () => {
     const user = userEvent.setup();
     const sent = show();
     const tab = await open(user, "tab-bonuses");
-    const value = await tab.findByLabelText("Value (%)");
+    const value = await tab.findByLabelText("Value");
     expect(value).toHaveValue(2);
     await retype(user, value, "3");
     await user.click(tab.getByRole("button", { name: "Save" }));
@@ -272,7 +341,7 @@ describe("Settings screen matches the API", () => {
   it("registration fields: adds, edits, switches on and deletes after a question", async () => {
     const user = userEvent.setup();
     const sent = show();
-    await open(user, "tab-fields");
+    await open(user, "tab-registration");
     const card = within(document.getElementById("registration-fields-card") as HTMLElement);
     await card.findByDisplayValue("Region");
     await user.click(card.getByLabelText("Show the English names"));

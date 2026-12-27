@@ -1,7 +1,7 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import contract from "../../../api/tests/contracts/leads_screen.json";
 import { createApiClient } from "../api/client";
 import { AuthProvider } from "../auth/AuthContext";
@@ -102,6 +102,15 @@ const envelope = (action: string, revision = 0) => ({
   operation_id: `${action}-${ID}-${revision}`,
 });
 
+beforeEach(() => window.localStorage.clear());
+
+const headings = () => screen.getAllByRole("columnheader").map((cell) => cell.textContent).filter(Boolean);
+/** The decisions behind "More" on one row. */
+async function more(user: ReturnType<typeof userEvent.setup>, name: string) {
+  await user.click(within(await rowOf("Acme Cloud")).getByRole("button", { name: "More" }));
+  await user.click(screen.getByRole("button", { name }));
+}
+
 async function openAdminLead(user: ReturnType<typeof userEvent.setup>) {
   await user.click(within(await rowOf("Acme Cloud")).getByText("Acme Cloud"));
   await waitFor(() => expect(el("lead-modal")).toHaveClass("show"));
@@ -140,9 +149,9 @@ describe("Admin leads list", () => {
     expect(screen.getByText("1–25 of 60")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Next page" }));
     await waitFor(() => expect(lists().at(-1)).toMatchObject({ page: "2" }));
-    await user.click(screen.getByRole("button", { name: "Order value" }));
+    await user.click(screen.getByRole("button", { name: "Value" }));
     await waitFor(() => expect(lists().at(-1)).toMatchObject({ sort: "value", dir: "asc", page: "1" }));
-    await user.click(screen.getByRole("button", { name: /Order value/ }));
+    await user.click(screen.getByRole("button", { name: /Value/ }));
     await waitFor(() => expect(lists().at(-1)).toMatchObject({ sort: "value", dir: "desc" }));
   });
 
@@ -165,14 +174,56 @@ describe("Admin leads list", () => {
     await screen.findByText("Nothing matches these filters");
   });
 
-  it("shows commission, status and funnel position on the row", async () => {
+  it("shows the commission under the value and one status with the stage", async () => {
     show("admin", { lead: { ...ACCEPTED, status: "offer", commission_override_pct: 5 } });
     const row = within(await rowOf("Acme Cloud"));
-    expect(row.getByText(/700/)).toBeInTheDocument();
-    expect(row.getByText(/projected.*adjustment 5%/)).toBeInTheDocument();
-    expect(row.getByText("Accepted")).toBeInTheDocument();
+    expect(headings()).toEqual(["Client", "Partner", "Product", "Value", "Status", "Waiting", "Actions"]);
+    expect(row.getByText(/commission forecast.*700.*adjustment 5%/)).toBeInTheDocument();
+    expect(row.queryByText("Accepted")).toBeNull();
     expect(row.getByText("Offer")).toBeInTheDocument();
     expect(row.getByText("Stage 2 of 2")).toBeInTheDocument();
+  });
+
+  it("lets each person choose the columns and remembers the choice", async () => {
+    const { user } = show("admin", { lead: { ...ACCEPTED, status: "offer" } });
+    await rowOf("Acme Cloud");
+    await user.click(screen.getByRole("button", { name: "Columns" }));
+    for (const name of ["Partner", "Commission value", "Funnel position", "Industry"]) {
+      await user.click(screen.getByRole("checkbox", { name }));
+    }
+    const chosen = ["Client", "Product", "Value", "Commission value", "Status", "Funnel position", "Waiting", "Industry", "Actions"];
+    expect(headings()).toEqual(chosen);
+    const row = within(await rowOf("Acme Cloud"));
+    // A column of its own takes the detail out of the shared one.
+    expect(row.getAllByText(/700/)).toHaveLength(1);
+    expect(row.getByText("Accepted")).toBeInTheDocument();
+    cleanup();
+    show("admin");
+    await rowOf("Acme Cloud");
+    expect(headings()).toEqual(chosen);
+    await user.click(screen.getByRole("button", { name: "Columns" }));
+    await user.click(screen.getByRole("button", { name: "Restore defaults" }));
+    expect(headings()).toHaveLength(7);
+  });
+
+  it("closes the column picker with Escape and returns to its button", async () => {
+    const { user } = show("admin");
+    await rowOf("Acme Cloud");
+    const open = screen.getByRole("button", { name: "Columns" });
+    await user.click(open);
+    expect(open).toHaveAttribute("aria-expanded", "true");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("checkbox", { name: "Partner" })).toBeNull();
+    expect(open).toHaveFocus();
+    await user.click(open);
+    await user.click(document.body);
+    expect(screen.queryByRole("checkbox", { name: "Partner" })).toBeNull();
+  });
+
+  it("opens a lead from the client's name", async () => {
+    const { user } = show("admin");
+    await user.click(within(await rowOf("Acme Cloud")).getByRole("button", { name: "Acme Cloud" }));
+    await waitFor(() => expect(el("lead-modal")).toHaveClass("show"));
   });
 
   it("accepts from the row", async () => {
@@ -184,7 +235,7 @@ describe("Admin leads list", () => {
 
   it("rejects from the row only with a reason", async () => {
     const { user, written } = show("admin");
-    await user.click(within(await rowOf("Acme Cloud")).getByRole("button", { name: "Reject — with a reason" }));
+    await more(user, "Reject — with a reason");
     const confirm = await screen.findByRole("button", { name: "Confirm rejection" });
     expect(confirm).toBeDisabled();
     await user.type(screen.getByLabelText("Reason for rejection"), writes.reject.message);
@@ -196,7 +247,7 @@ describe("Admin leads list", () => {
     const { user, written } = show("admin", { lead: { registration_status: "rejected", revision: 4 } });
     const row = within(await rowOf("Acme Cloud"));
     expect(row.queryByRole("button", { name: "Confirm" })).toBeNull();
-    await user.click(row.getByRole("button", { name: "Undo rejection" }));
+    await more(user, "Undo rejection");
     await waitFor(() => expect(written()[0]?.body).toEqual({ ...writes.undo_reject, ...envelope("undo_reject", 4) }));
   });
 
@@ -591,6 +642,17 @@ describe("Partner lead detail", () => {
     expect(screen.queryByLabelText("Phone")).toBeNull();
   });
 
+  it("does not ask for a field the producer hid, unless it was filled in before", async () => {
+    const { user, written } = show("partner", {
+      lead: { client_phone: "", field_places: { client_phone: "hidden", notes: "hidden" } } as Over,
+    });
+    await open(user);
+    expect(screen.queryByLabelText("Phone")).toBeNull();
+    expect(screen.getByLabelText("Notes")).toHaveValue(contract.detail.notes);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(written()[0]?.body).not.toHaveProperty("client_phone"));
+  });
+
   it("is read-only when the server says so, and promises a rejected lead nothing", async () => {
     const { user } = show("partner", { lead: { registration_status: "rejected", permissions: { edit_details: false } } });
     await open(user);
@@ -618,10 +680,66 @@ describe("New lead", () => {
     await user.type(await screen.findByLabelText("Budżet"), "tak");
   }
 
+  const standard = { client_phone: "details", website: "details", quantity: "details", sector: "details", notes: "details" };
+  const asked = (form: string, inside = "") =>
+    Array.from(document.querySelectorAll(`#${form} ${inside} :is(input, select, textarea)`)).map((one) => one.id.replace(/^(lead|assign)-/, ""));
+
+  it("starts with six fields and keeps the rest under the details", async () => {
+    const { user, written } = show("new");
+    await waitFor(() => expect(el("lead-product")).toBeEnabled());
+    await screen.findByLabelText("Budżet");
+    const details = asked("new-lead-form", "#lead-details");
+    expect(asked("new-lead-form").filter((id) => !details.includes(id))).toEqual(["company", "nip", "client-name", "email", "product", "value"]);
+    expect(details).toEqual(["phone", "website", "quantity", "sector", "field-1", "notes"]);
+    expect(el("lead-details")).not.toHaveAttribute("open");
+    await user.type(el("lead-company"), "Acme");
+    await user.type(el("lead-nip"), "5260250274");
+    await user.type(el("lead-client-name"), "Jan");
+    await user.type(el("lead-email"), "jan@acme.test");
+    await user.selectOptions(el("lead-product"), "1");
+    await user.type(el("lead-value"), "1000");
+    expect(el("commission-preview")).toHaveTextContent("70");
+    await user.click(el("submit-lead-btn"));
+    await waitFor(() => expect(written()[0]?.body).toEqual({
+      company: "Acme", nip: "5260250274", client_name: "Jan", client_email: "jan@acme.test", product_id: 1, value: 1000,
+      client_phone: "", website: "", sector: "", notes: "", lead_field_values: {},
+      lead_fields_version: contract.lead_fields.version,
+    }));
+  });
+
+  it("asks for what the producer requires and leaves out what is hidden", async () => {
+    const [base] = contract.lead_fields.fields;
+    const { user, written } = show("new", {
+      routes: { "GET /api/lead-fields": {
+        version: "2-0-x",
+        standard: { ...standard, website: "required", sector: "start", client_phone: "hidden", quantity: "hidden", notes: "hidden" },
+        fields: [{ ...base, required: true }],
+      } },
+    });
+    await screen.findByLabelText(/Budżet/);
+    expect(asked("new-lead-form")).toEqual(["company", "nip", "client-name", "email", "product", "value", "website", "sector", "field-1"]);
+    // Nothing is left for the details.
+    expect(document.getElementById("lead-details")).toBeNull();
+    await user.click(el("submit-lead-btn"));
+    await screen.findByText("Fill in the required fields");
+    expect(el("lead-website")).toHaveAttribute("aria-invalid", "true");
+    expect(el("lead-sector")).not.toHaveAttribute("aria-invalid");
+    expect(written()).toHaveLength(0);
+  });
+
+  it("recognises a client by the tax number alone", async () => {
+    const { user, sent } = show("new", { routes: { "POST /api/leads/precheck": contract.precheck } });
+    await waitFor(() => expect(el("lead-product")).toBeEnabled());
+    await user.type(el("lead-nip"), writes.precheck.nip);
+    await user.tab();
+    await screen.findByText("submission 2 — 50% commission");
+    expect(sent.find((s) => s.path === "/api/leads/precheck")?.body).toEqual({ nip: writes.precheck.nip, website: "" });
+  });
+
   it("sends the body the server accepts and checks for duplicates first", async () => {
     const { user, sent, written } = show("new");
     await fill(user);
-    const check = () => sent.find((s) => s.path === "/api/leads/precheck");
+    const check = () => sent.filter((s) => s.path === "/api/leads/precheck").at(-1);
     await waitFor(() => expect(check()?.body).toEqual(writes.precheck));
     await user.click(el("submit-lead-btn"));
     await waitFor(() => expect(written()[0]?.body).toEqual({

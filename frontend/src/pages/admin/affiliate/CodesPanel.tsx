@@ -19,6 +19,7 @@ export function CodesPanel({ partners, isAdmin }: { partners: PartnerOption[]; i
   const { showToast } = useToast();
   const { data, state, page, pages, setPage, reload } = usePagedList<Paged<AffiliateCoupon>>(CODES, {});
   const [draft, setDraft] = useState(EMPTY);
+  const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   const set = (part: Partial<typeof EMPTY>) => setDraft((now) => ({ ...now, ...part }));
 
@@ -49,6 +50,7 @@ export function CodesPanel({ partners, isAdmin }: { partners: PartnerOption[]; i
       "aff_code_added",
       () => {
         setDraft(EMPTY);
+        setAdding(false);
         setPage(1);
       },
     );
@@ -60,9 +62,18 @@ export function CodesPanel({ partners, isAdmin }: { partners: PartnerOption[]; i
   }
 
   return (
-    <Card title={t("aff_codes_title")} id="affiliate-codes">
-      <p className="form-hint">{t("aff_codes_intro")}</p>
-      {isAdmin ? (
+    <Card
+      id="affiliate-codes"
+      title={t("aff_codes_title")}
+      actions={
+        isAdmin ? (
+          <Button id="aff-code-open" size="sm" variant="secondary" aria-expanded={adding} onClick={() => setAdding(!adding)}>
+            {t("aff_code_add")}
+          </Button>
+        ) : undefined
+      }
+    >
+      {adding ? (
         <form className="panel-form" onSubmit={add}>
           <FormField label={t("aff_col_partner")} htmlFor="aff-code-partner">
             <PartnerSelect

@@ -154,6 +154,17 @@ class TestOutstanding:
         assert summary[0]["amount"] == 400
         assert summary[0]["lead_count"] == 1
 
+    def test_summary_names_the_periods_owed_to_every_partner(self, partner_user, partner_user_bronze):
+        _won_lead(partner_user, "LD-807", 400, "2026-07-10T10:00:00")
+        _won_lead(partner_user, "LD-808", 100, "2026-08-10T10:00:00")
+        _won_lead(partner_user_bronze, "LD-809", 50, "2026-10-10T10:00:00")
+
+        for row in get_outstanding_summary():
+            owed = get_partner_outstanding(row["partner_id"])
+            assert row["amount"] == owed["total"]
+            assert (row["months"], row["quarters"]) == (owed["months"], owed["quarters"])
+        assert [len(row["months"]) for row in get_outstanding_summary()] == [2, 1]
+
 
 class TestPayingAPeriod:
     def test_paying_a_month_shrinks_the_quarter_that_contains_it(
@@ -594,6 +605,24 @@ class TestEvidence:
         # out on its own -- the evidence is of money that is actually out.
         assert get_evidence()["total"] == 0
         assert get_evidence()["entries"] == []
+
+    def test_every_payout_can_be_found_with_what_it_paid_for(self, partner_user, partner_user_bronze, admin_user):
+        _won_lead(partner_user, "LD-876", 700, "2026-07-10T10:00:00")
+        _won_lead(partner_user_bronze, "LD-877", 90, "2026-08-10T10:00:00")
+        first = record_payout({"partner_id": partner_user["id"], "period_type": "month",
+                               "period_key": "2026-07"}, admin_user)
+        second = record_payout({"partner_id": partner_user_bronze["id"], "period_type": "month",
+                                "period_key": "2026-08"}, admin_user)
+        reverse_payout(second["id"], {}, admin_user)
+
+        evidence = get_evidence()
+
+        assert [(row["id"], row["partner_id"], bool(row["reversed_at"])) for row in evidence["payouts"]] == [
+            (second["id"], partner_user_bronze["id"], True), (first["id"], partner_user["id"], False)]
+        paid = evidence["payouts"][1]
+        assert paid["partner_name"] == partner_user["name"]
+        assert [entry["lead_id"] for entry in evidence["entries"]
+                if (entry["partner_id"], entry["paid_at"]) == (paid["partner_id"], paid["paid_at"])] == ["LD-876"]
 
     def test_totals_per_partner_rank_the_biggest_first(
         self, partner_user, partner_user_bronze, admin_user

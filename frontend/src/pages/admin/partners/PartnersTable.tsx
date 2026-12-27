@@ -37,21 +37,31 @@ export function PartnerState({ partner }: { partner: PartnerRow }) {
   );
 }
 
-export function PartnersTable({ partners, leads, tiers, highlight, busy, onDetails, onTier, onStatus, onDeactivate }: {
+export function PartnersTable({ partners, leads, tiers, highlight, busy, selected, onSelect, onDetails, onTier, onStatus, onDeactivate }: {
   partners: PartnerRow[];
   leads: Lead[];
   tiers: CommissionTier[];
   highlight: number | null;
   busy: boolean;
+  selected: ReadonlySet<number>;
+  onSelect: (ids: ReadonlySet<number>) => void;
   onDetails: (partner: PartnerRow) => void;
   onTier: (partner: PartnerRow, tierId: number) => void;
   onStatus: (partner: PartnerRow, status: AccountStatus) => void;
   onDeactivate: (partner: PartnerRow) => void;
 }) {
-  const { t, pluralize, formatCurrency } = useI18n();
+  const { t, pluralize, formatCurrency, formatNumber } = useI18n();
   const labels = useLeadLabels();
   const marked = useRef<HTMLTableRowElement>(null);
   useEffect(() => marked.current?.scrollIntoView?.({ block: "center" }), [highlight]);
+
+  // A change for many applies to accounts that work.
+  const working = partners.filter((partner) => partner.state === "active");
+  function toggle(id: number) {
+    const next = new Set(selected);
+    if (!next.delete(id)) next.add(id);
+    onSelect(next);
+  }
 
   function actions(partner: PartnerRow) {
     const act = (variant: "primary" | "secondary" | "danger", label: string, run: () => void) => (
@@ -81,6 +91,16 @@ export function PartnersTable({ partners, leads, tiers, highlight, busy, onDetai
       <table className="data-table">
         <thead>
           <tr>
+            <th>
+              <input
+                id="partner-select-all"
+                type="checkbox"
+                className="row-check"
+                aria-label={t("zaznacz_wszystkie")}
+                checked={working.length > 0 && working.every((partner) => selected.has(partner.id))}
+                onChange={(e) => onSelect(new Set(e.target.checked ? working.map((partner) => partner.id) : []))}
+              />
+            </th>
             {["partner", "ap_state_heading", "ap_tier_heading", "aktywnosc", "sprzedaz_laczna", "prowizja", "akcje"].map((key) => (
               <th key={key}>{t(key)}</th>
             ))}
@@ -93,7 +113,18 @@ export function PartnersTable({ partners, leads, tiers, highlight, busy, onDetai
             const latest = own.map((lead) => lead.created_at ?? "").sort().at(-1);
             const mark = partner.id === highlight;
             return (
-              <tr key={partner.id} ref={mark ? marked : undefined} className={mark ? "row-highlight" : undefined}>
+              <tr key={partner.id} ref={mark ? marked : undefined} className={mark ? "row-highlight" : selected.has(partner.id) ? "table-row-selected" : undefined}>
+                <td>
+                  {partner.state === "active" ? (
+                    <input
+                      type="checkbox"
+                      className="row-check"
+                      aria-label={partner.name}
+                      checked={selected.has(partner.id)}
+                      onChange={() => toggle(partner.id)}
+                    />
+                  ) : null}
+                </td>
                 <td>
                   <div className="cell-primary">{partner.name}</div>
                   <div className="text-xs text-tertiary">{partner.company || partner.email}</div>
@@ -115,7 +146,7 @@ export function PartnersTable({ partners, leads, tiers, highlight, busy, onDetai
                   </div>
                 </td>
                 <td className="font-semibold">{formatCurrency(revenue)}</td>
-                <td>{Number(partner.total_percent || 0).toFixed(2)}%</td>
+                <td>{formatNumber(Number(partner.total_percent || 0))}%</td>
                 <td>
                   <div className="row-actions">
                     <Button size="sm" variant="secondary" onClick={() => onDetails(partner)}>{t("ap_details")}</Button>

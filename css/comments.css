@@ -25,7 +25,7 @@
 .comments-empty {
   text-align: center;
   padding: 24px;
-  font-size: 0.8125rem;
+  font-size: var(--font-small);
   color: var(--text-tertiary);
 }
 
@@ -51,7 +51,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.65rem;
+  font-size: var(--font-small);
   font-weight: 700;
   color: white;
   flex-shrink: 0;
@@ -68,13 +68,13 @@
 }
 
 .comment-author {
-  font-size: 0.8rem;
+  font-size: var(--font-small);
   font-weight: 600;
   color: var(--text-primary);
 }
 
 .comment-time {
-  font-size: 0.7rem;
+  font-size: var(--font-small);
   color: var(--text-tertiary);
   margin-left: auto;
 }
@@ -95,7 +95,7 @@
 .comment-delete-btn:hover { color: var(--error-400); }
 
 .comment-text {
-  font-size: 0.8125rem;
+  font-size: var(--font-small);
   color: var(--text-secondary);
   line-height: 1.5;
   white-space: pre-wrap;
@@ -118,7 +118,7 @@
 
 .modal-tab {
   padding: 8px 14px;
-  font-size: 0.8125rem;
+  font-size: var(--font-small);
   font-weight: 500;
   color: var(--text-tertiary);
   cursor: pointer;
@@ -145,7 +145,7 @@
    there to tell two people with the same name apart at a glance, not to compete with the name or
    with what they actually wrote. */
 .comment-company {
-  font-size: 0.6875rem;
+  font-size: var(--font-small);
   color: var(--text-tertiary);
   white-space: nowrap;
   overflow: hidden;

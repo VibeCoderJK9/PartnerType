@@ -113,130 +113,80 @@ def _unpaid_rows(conn, partner_id: int = None, lock=False):
     return conn.execute(sql + " ORDER BY id ASC" + (" FOR UPDATE" if lock else ""), params).fetchall()
 
 
+def _periods(rows, awards):
+    """What a partner's unpaid rows add up to, by month and by quarter.
+
+    Both breakdowns come from the same rows, so a quarter is always exactly the
+    sum of its months. A one-off bonus has no win date and is placed in the
+    period it was GRANTED in: it then clears through that period's payout
+    alongside the commissions.
+    """
+    entries = [(row["won_at"], row["commission"] or 0, False) for row in rows]
+    entries += [(award["granted_at"], award["amount"] or 0, True) for award in awards]
+
+    def listed(period_type, key_of):
+        store = {}
+        for moment, amount, is_bonus in entries:
+            entry = store.setdefault(key_of(moment), {
+                "amount": 0.0, "lead_count": 0, "bonus_amount": 0.0, "bonus_count": 0})
+            entry["amount"] += amount
+            if is_bonus:
+                entry["bonus_amount"] += amount
+            entry["bonus_count" if is_bonus else "lead_count"] += 1
+        return [
+            {"period_type": period_type, "period_key": key, **value,
+             "amount": round(value["amount"], 2), "bonus_amount": round(value["bonus_amount"], 2)}
+            for key, value in sorted(store.items(), reverse=True)
+        ]
+
+    return {"months": listed("month", month_key), "quarters": listed("quarter", quarter_key)}
+
+
 def get_outstanding_summary():
     """One row per partner who is owed anything, largest debt first.
 
-    Two kinds of debt, deliberately added together: unpaid commission on
-    confirmed wins, and one-off cash bonuses that were granted and not yet paid
-   . A producer asking "how much do I owe this partner" means both
-    -- and a bonus that showed on a card but in no total was exactly the gap
-    this closes. `lead_count` still counts deals only; `bonus_count` is
-    separate, because a bonus is not a deal.
+    Unpaid commission on confirmed wins and granted cash bonuses are added
+    together, because "how much do I owe this partner" means both. `lead_count`
+    counts deals only; a bonus is not a deal.
     """
     conn = get_conn()
     try:
-        rows = conn.execute(
-            """SELECT u.id AS partner_id, u.name, u.company,
-                      COUNT(l.id)        AS lead_count,
-                      SUM(l.commission)  AS amount,
-                      MIN(l.won_at)      AS oldest_won_at
-                 FROM users u
-                 JOIN leads l ON l.partner_id = u.id
-                WHERE u.role = 'partner'
-                  AND l.commission_paid_at IS NULL
-                  AND l.commission IS NOT NULL
-                  AND l.won_at IS NOT NULL
-                  -- Same three conditions as _unpaid_rows, and this one is easy
-                  -- to forget because the summary has its own query: an
-                  -- unconfirmed win is a partner's claim, not money owed.
-                  AND l.win_confirmed_at IS NOT NULL
-             GROUP BY u.id
-             ORDER BY amount DESC"""
-        ).fetchall()
-        owed = {
-            r["partner_id"]: {
-                "partner_id": r["partner_id"],
-                "name": r["name"],
-                "company": r["company"],
-                "lead_count": r["lead_count"],
-                "commission_amount": round(r["amount"] or 0, 2),
-                "bonus_amount": 0.0,
-                "bonus_count": 0,
-                "oldest_won_at": r["oldest_won_at"],
-            }
-            for r in rows
-        }
-        bonuses = conn.execute(
-            """SELECT a.partner_id, u.name, u.company,
-                      COUNT(a.id) AS bonus_count, SUM(a.amount) AS amount
-                 FROM bonus_awards a
-                 JOIN users u ON u.id = a.partner_id
-                WHERE a.paid_at IS NULL
-             GROUP BY a.partner_id, u.name, u.company"""
-        ).fetchall()
-        for r in bonuses:
-            entry = owed.setdefault(r["partner_id"], {
-                "partner_id": r["partner_id"],
-                "name": r["name"],
-                "company": r["company"],
-                "lead_count": 0,
-                "commission_amount": 0.0,
-                "bonus_amount": 0.0,
-                "bonus_count": 0,
-                "oldest_won_at": None,
+        owed = {}
+        for kind, found in (("rows", _unpaid_rows(conn)), ("awards", bonus_awards.unpaid_rows(conn))):
+            for row in found:
+                owed.setdefault(row["partner_id"], {"rows": [], "awards": []})[kind].append(row)
+        people = conn.execute(
+            f"SELECT id, name, company FROM users WHERE id IN ({', '.join('?' for _ in owed)})", list(owed),
+        ).fetchall() if owed else []
+        summary = []
+        for person in people:
+            rows, awards = owed[person["id"]]["rows"], owed[person["id"]]["awards"]
+            commission = round(sum(row["commission"] or 0 for row in rows), 2)
+            bonus = round(sum(award["amount"] or 0 for award in awards), 2)
+            summary.append({
+                "partner_id": person["id"],
+                "name": person["name"],
+                "company": person["company"],
+                "lead_count": len(rows),
+                "commission_amount": commission,
+                "bonus_amount": bonus,
+                "bonus_count": len(awards),
+                "oldest_won_at": min((row["won_at"] for row in rows), default=None),
+                "amount": round(commission + bonus, 2),
+                **_periods(rows, awards),
             })
-            entry["bonus_amount"] = round(r["amount"] or 0, 2)
-            entry["bonus_count"] = r["bonus_count"]
-
-        result = []
-        for entry in owed.values():
-            entry["amount"] = round(entry["commission_amount"] + entry["bonus_amount"], 2)
-            result.append(entry)
-        return sorted(result, key=lambda row: row["amount"], reverse=True)
+        return sorted(summary, key=lambda row: row["amount"], reverse=True)
     finally:
         conn.close()
 
 
 def get_partner_outstanding(partner_id: int):
-    """What one partner is owed, broken down by month and by quarter.
-
-    Both breakdowns are returned from the same lead rows, so a quarter total is
-    always exactly the sum of its months — the producer never has to wonder
-    which of two numbers to trust.
-    """
+    """What one partner is owed, broken down by month and by quarter."""
     partner_id = parse_integer_id(partner_id, N_("Partner"))
     conn = get_conn()
     try:
         rows = _unpaid_rows(conn, partner_id, lock=True)
         awards = bonus_awards.unpaid_rows(conn, partner_id, lock=True)
-        months, quarters = {}, {}
-
-        def bucket_for(key, store):
-            return store.setdefault(key, {
-                "amount": 0.0, "lead_count": 0, "bonus_amount": 0.0, "bonus_count": 0,
-            })
-
-        for row in rows:
-            for store, key in ((months, month_key(row["won_at"])),
-                               (quarters, quarter_key(row["won_at"]))):
-                entry = bucket_for(key, store)
-                entry["amount"] += row["commission"] or 0
-                entry["lead_count"] += 1
-        # A one-off bonus has no deal and no win date, so it is placed in the
-        # period it was GRANTED in -- it then clears
-        # through that period's payout alongside the commissions, and there is
-        # one button to press rather than two ledgers to reconcile.
-        for award in awards:
-            for store, key in ((months, month_key(award["granted_at"])),
-                               (quarters, quarter_key(award["granted_at"]))):
-                entry = bucket_for(key, store)
-                entry["amount"] += award["amount"] or 0
-                entry["bonus_amount"] += award["amount"] or 0
-                entry["bonus_count"] += 1
-
-        def listed(store, period_type):
-            return [
-                {
-                    "period_type": period_type,
-                    "period_key": key,
-                    "amount": round(value["amount"], 2),
-                    "lead_count": value["lead_count"],
-                    "bonus_amount": round(value["bonus_amount"], 2),
-                    "bonus_count": value["bonus_count"],
-                }
-                for key, value in sorted(store.items(), reverse=True)
-            ]
-
         commission_total = sum(r["commission"] or 0 for r in rows)
         bonus_total = sum(a["amount"] or 0 for a in awards)
         return {
@@ -251,8 +201,7 @@ def get_partner_outstanding(partner_id: int):
                  "amount": round(a["amount"], 2), "granted_at": a["granted_at"]}
                 for a in awards
             ],
-            "months": listed(months, "month"),
-            "quarters": listed(quarters, "quarter"),
+            **_periods(rows, awards),
         }
     finally:
         conn.close()
@@ -690,6 +639,15 @@ def get_evidence(year=None):
         bonus_rows = conn.execute(
             bonus_sql + " ORDER BY a.paid_at DESC", bonus_params).fetchall()
 
+        # The receipts themselves, reversed ones included. An entry belongs to the
+        # receipt of the same partner and moment: record_payout stamps both at once.
+        receipts = conn.execute(
+            "SELECT p.id, p.partner_id, u.name AS partner_name, u.company AS partner_company, "
+            "p.period_type, p.period_key, p.amount, p.lead_count, p.paid_at, p.reversed_at "
+            "FROM commission_payouts p JOIN users u ON u.id = p.partner_id"
+            + (" WHERE substr(p.paid_at, 1, 4) = ?" if year else "") + " ORDER BY p.paid_at DESC, p.id DESC",
+            params).fetchall()
+
         years = sorted({r["year"] for r in conn.execute(
             "SELECT DISTINCT substr(commission_paid_at, 1, 4) AS year FROM leads "
             "WHERE commission_paid_at IS NOT NULL"
@@ -797,6 +755,9 @@ def get_evidence(year=None):
             "year": str(year) if year else None,
             "total": round(sum(entry["amount"] for entry in entries), 2),
             "entries": entries,
+            "payouts": [
+                {**dict(row), "amount": round(row["amount"] or 0, 2)} for row in receipts
+            ],
             "months": listed(months, "month"),
             "quarters": listed(quarters, "quarter"),
             "partners": sorted(

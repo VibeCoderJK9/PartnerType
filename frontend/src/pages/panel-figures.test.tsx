@@ -50,7 +50,7 @@ async function kpi(label: string) {
   return digits(card.querySelector(".kpi-value"));
 }
 const metric = (name: string) =>
-  digits(screen.queryByText(name, { selector: ".channel-metric-name" })?.parentElement?.querySelector(".channel-metric-value"));
+  digits(screen.queryByText(name, { selector: ".channel-metric-name" })?.closest("#channel-metrics > div")?.querySelector(".channel-metric-value"));
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -95,20 +95,17 @@ describe("panel figures match the API", () => {
     const sent = show(<AdminCommissionsPage />, ADMIN, {
       "GET /api/payouts/outstanding": { partners: [contract.outstanding_partner] },
       "GET /api/payouts/evidence": contract.evidence,
-      "GET /api/payouts/partner/2": { months: [], quarters: [] },
-      "GET /api/payouts/partner/2/history": contract.partner_history,
     });
-    await waitFor(() => expect(digits(document.querySelector("#settlement-tbody tr td:nth-child(2)"))).toBe("800"));
+    await user.click(await screen.findByRole("tab", { name: "Payable (1)" }));
+    await waitFor(() => expect(digits(document.querySelector("#settlement-tbody tr td:nth-child(3)"))).toBe("800"));
+    await user.click(screen.getByRole("tab", { name: "Paid out" }));
     const evidence = document.getElementById("tab-evidence") as HTMLElement;
+    expect(evidence).toHaveTextContent("November 2026");
+    expect(within(evidence).queryByText("PaidCorp")).toBeNull();
+    await user.click(await within(evidence).findByRole("button", { name: /What for/ }));
     expect(within(evidence).getByText("PaidCorp")).toBeInTheDocument();
-    await user.click(document.querySelector("#settlement-tbody button") as HTMLElement);
-    const history = await waitFor(() => {
-      const el = document.getElementById("payout-history");
-      expect(el).not.toBeNull();
-      return el as HTMLElement;
-    });
-    await user.click(await within(history).findByRole("button", { name: "Undo", hidden: true }));
-    expect(confirm.mock.calls[0]?.[0]).toContain("2026-11");
+    await user.click(within(evidence).getByRole("button", { name: "Undo" }));
+    expect(confirm.mock.calls[0]?.[0]).toContain("November 2026");
     await waitFor(() => expect(sent).toContain("POST /api/payouts/31/reverse"));
   });
 
@@ -116,6 +113,12 @@ describe("panel figures match the API", () => {
     show(<AdminAnalyticsPage />, ADMIN, { "GET /api/stats": contract.admin_stats });
     await waitFor(async () => expect(metric("Partner activation")).toBe("50%"));
     expect(metric("Sales win rate")).toBe("66.7%");
+    // The figure and what it is made of; the definition opens on request.
+    const note = (name: string) => screen.getByText(name).closest("#channel-metrics > div")?.querySelector(".channel-metric-note")?.textContent;
+    expect(note("Sales win rate")).toMatch(/^\d+ of \d+ closed deals$/);
+    expect(screen.queryByText(/half of the partners/i)).toBeNull();
+    await userEvent.setup().click(screen.getByRole("button", { name: /^Explain: / }));
+    expect(screen.getByText(/half of the partners/i)).toBeInTheDocument();
     expect(document.getElementById("an-donut-legend")).toHaveTextContent("Negotiation");
     expect(document.getElementById("an-partners-tbody")).toHaveTextContent(contract.admin_stats.partner_ranking[0]!.company);
   });

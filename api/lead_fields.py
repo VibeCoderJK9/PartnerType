@@ -12,6 +12,7 @@ shared, user-keyed table would have made impossible.
 """
 import json
 
+from api import lead_form
 from api.authz import can_configure_lead_fields
 from api.db import get_conn
 from api.validation import (
@@ -144,10 +145,11 @@ def schema_version(*, conn=None):
         row = conn.execute(
             "SELECT COUNT(*) AS n, COALESCE(SUM(revision), 0) AS r FROM lead_fields"
         ).fetchone()
+        form = lead_form.version(conn)
     finally:
         if owns_connection:
             conn.close()
-    return f"{row['n']}-{row['r']}"
+    return f"{row['n']}-{row['r']}-{form}"
 
 
 def create_field(data, user):
@@ -410,7 +412,9 @@ def validate_partner_patch(conn, raw_values):
     return prepared, cleared
 
 def handle_list(handler, user, qs):
-    return 200, {"fields": list_fields(), "version": schema_version()}
+    with get_conn() as conn:
+        return 200, {"fields": list_fields(conn=conn), "version": schema_version(conn=conn),
+                     "standard": lead_form.places(conn)}
 
 
 def handle_create(handler, user, body):

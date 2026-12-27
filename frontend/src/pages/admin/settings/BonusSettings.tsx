@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { BonusDef } from "../../../api/types";
 import { useAuth } from "../../../auth/AuthContext";
-import { Button, Card, EmptyState, FormField, TextInput } from "../../../components/FormControls";
+import { Button, Card, EmptyState, FormField, TextInput, UnitInput } from "../../../components/FormControls";
 import { Modal } from "../../../components/Modal";
 import { useToast } from "../../../components/Toast";
 import { useI18n } from "../../../i18n";
@@ -19,7 +19,8 @@ const KINDS = {
     newTitle: "st_new_percent_bonus",
     hint: "st_percent_bonus_hint",
     example: "st_bonus_webinar_example",
-    value: "st_value_percent",
+    value: "st_value",
+    unit: "%",
     create: "st_create_percent_bonus",
     start: "1",
   },
@@ -32,7 +33,8 @@ const KINDS = {
     newTitle: "st_new_cash_bonus",
     hint: "st_cash_bonus_hint",
     example: "st_bonus_quarter_example",
-    value: "st_amount_pln",
+    value: "st_amount",
+    unit: "PLN",
     create: "st_create_cash_bonus",
     start: "500",
   },
@@ -195,8 +197,8 @@ function BonusRow({
         ) : null}
         <label className="settings-number text-sm">
           <span>{t(KINDS[kind].value)}</span>
-          <TextInput
-            type="number"
+          <UnitInput
+            unit={KINDS[kind].unit}
             min="0"
             max={kind === "percent" ? "100" : undefined}
             step="any"
@@ -273,9 +275,9 @@ function NewBonus({
           <TextInput id="new-bonus-name-en" maxLength={100} value={draft.name_en} onChange={set("name_en")} />
         </FormField>
         <FormField label={t(copy.value)} htmlFor="new-bonus-value">
-          <TextInput
+          <UnitInput
             id="new-bonus-value"
-            type="number"
+            unit={copy.unit}
             min="0"
             max={kind === "percent" ? "100" : undefined}
             step="any"

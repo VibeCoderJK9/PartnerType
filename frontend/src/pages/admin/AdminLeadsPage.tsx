@@ -11,6 +11,8 @@ import { messageOf, orderStages, REGISTRATION_STATUSES } from "../../leads/model
 import { AdminLeadDetail } from "./leads/AdminLeadDetail";
 import { AssignLead } from "./leads/AssignLead";
 import { BulkBar } from "./leads/BulkBar";
+import { ColumnPicker } from "./leads/ColumnPicker";
+import { useLeadColumns } from "./leads/columns";
 import { RejectForm, RequestInfoForm } from "./leads/DecisionForms";
 import { LeadFilters, NO_FILTERS, type Filters } from "./leads/LeadFilters";
 import { LeadsTable, type Sort } from "./leads/LeadsTable";
@@ -40,6 +42,7 @@ export function AdminLeadsPage() {
   const [params] = useSearchParams();
 
   const [filters, setFilters] = useState(() => filtersFrom(params));
+  const columns = useLeadColumns(user?.id);
   const [sort, setSort] = useState<Sort>({ sort: "attention", dir: "asc" });
   const [page, setPage] = useState(1);
   const [data, setData] = useState<LeadPage | null>(null);
@@ -162,7 +165,7 @@ export function AdminLeadsPage() {
   } else {
     body = (
       <>
-        <LeadsTable leads={data.leads} stages={stages} sort={sort} selected={selected} staff={staff} busy={busy}
+        <LeadsTable leads={data.leads} stages={stages} columns={columns.chosen} sort={sort} selected={selected} staff={staff} busy={busy}
           onSort={changeSort} onSelect={setSelected} onOpen={(id) => void openLead(id)} onDecide={decideFromRow} />
         <div className="table-pagination">
           <span className="pagination-info">
@@ -189,8 +192,11 @@ export function AdminLeadsPage() {
         ) : null}
       </div>
     )}>
-      <Card actions={data && !failed ? <span id="leads-count" className="text-sm text-tertiary">{pluralize(total, "unit_lead")}</span> : null}>
-        <LeadFilters filters={filters} partners={partners} onChange={changeFilters} />
+      <Card>
+        <LeadFilters filters={filters} partners={partners} onChange={changeFilters}>
+          <ColumnPicker {...columns} />
+          {data && !failed ? <span id="leads-count" className="filter-count text-tertiary">{pluralize(total, "unit_lead")}</span> : null}
+        </LeadFilters>
         {body}
         {staff ? (
           <BulkBar leads={(data?.leads ?? []).filter((lead) => selected.includes(lead.id))} onClear={() => setSelected([])} onDone={load} />

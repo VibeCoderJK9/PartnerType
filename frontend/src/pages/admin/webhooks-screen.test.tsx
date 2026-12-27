@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import contract from "../../../../api/tests/contracts/operations_screens.json";
-import { el, Refusal, show } from "../../test/harness";
+import { el, found, Refusal, show } from "../../test/harness";
 import { AdminWebhooksPanel } from "./AdminWebhooksPanel";
 
 const { writes } = contract;
@@ -37,8 +37,7 @@ describe("Outgoing webhooks", () => {
       [`GET ${LIST}`]: { ...contract.webhooks, endpoints: [] },
       [`POST ${LIST}`]: contract.webhook_created,
     });
-    expect(await screen.findByText("Configured webhook addresses appear here.")).toBeInTheDocument();
-    await user.click(el("wh-add-btn"));
+    await user.click(await found("wh-add-btn"));
     await user.type(el("wh-url"), writes.webhook.url);
     await user.type(el("wh-description"), writes.webhook.description);
     await user.click(el("wh-save"));

@@ -16,12 +16,14 @@ test.describe('Affiliate order review (approve flagged + reject)', () => {
     await expect(page.locator('html')).toHaveAttribute('lang', lang);
     await expect(page.locator('.page-heading')).toHaveText(t(lang, 'aff_title'));
 
+    await page.locator('[data-tab="tab-settings"]').click();
     await expect(page.locator('#aff-shop-url')).toBeVisible();
     await page.locator('#aff-shop-url').fill('https://shop.example.com');
     await page.locator('#aff-save').click();
     await expect(page.locator('#toast-container')).toContainText(t(lang, 'int_saved'));
 
     // Generate or rotate the shop signing secret so this test owns a known secret.
+    await page.locator('#aff-shop-open').click();
     await page.locator('#aff-secret-create').click();
     const rotateConfirm = page.locator('#aff-rotate-confirm');
     if (await rotateConfirm.isVisible().catch(() => false)) {

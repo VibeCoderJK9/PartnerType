@@ -26,7 +26,7 @@ The programme is **off by default**. Nothing is reachable until an administrator
 3. Choose how long the shop **remembers a referral** (30 days by default; the last click wins) and
    how many months renewals earn commission (**0** by default = first payment only, **12**
    suggested, maximum **60** calendar months).
-4. **Create the signing secret.** It is shown once; copy it into your shop's configuration. You
+4. Under **Connecting your shop**, **create the signing secret.** It is shown once; copy it into your shop's configuration. You
    can create a new one at any time; the old one stops working at once.
 5. Copy the **code for the shop's pages** into every page of the shop (see below).
 6. Configure the shop to send the **webhook** (generic, or Stripe) to the address shown on the
@@ -180,11 +180,11 @@ order-paid hook) or from an automation service such as Zapier. No plugin is ship
    events `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `invoice.paid`
    and `charge.refunded`.
 2. Copy its **signing secret** (`whsec_…`) into **Affiliate › Settings ›
-   Stripe signing secret**.
+   Stripe**, field **Stripe signing secret**.
 3. Create Checkout Sessions with `client_reference_id` set to `PartnerTypeRef.get()` (or
    `metadata[pt_ref]`).
-4. For discount codes, create the promotion code in Stripe. Then, in the **Discount codes** panel on
-   **Affiliate**, assign its code to the partner and paste its id (`promo_…`, from the Stripe
+4. For discount codes, create the promotion code in Stripe. Then, in **Affiliate › Links and
+   codes**, assign its code to the partner and paste its id (`promo_…`, from the Stripe
    Dashboard). PartnerType reads `discounts[].promotion_code` from the Checkout session, which
    Stripe includes for webhook endpoints on API version `2025-01-27.acacia` or newer. For an older
    endpoint, or a coupon applied without a promotion code, set `metadata[pt_coupon]` on the
@@ -314,7 +314,7 @@ unique regardless of letter case; switching a link off frees its name for a futu
 
 **Who creates links.** A partner creates and switches off their own named links under **Affiliate ›
 My links** while the programme is on. An administrator creates named links for any active partner
-and switches named links off in **Affiliate › Partner links** (also while the programme is off, so
+and switches named links off in **Affiliate › Links and codes** (also while the programme is off, so
 links can be prepared in advance). Managers read the full list of partners' links and results and
 download QR codes.
 
@@ -412,8 +412,8 @@ stable code.
 | `refund_share` | Many of this partner's recent orders were refunded | Among the partner's last N orders (first payments and one-time orders; N is `refund_share_window`), the share of fully refunded orders reaches the percentage, and at least the minimum number of orders exists. Fully refunded means status Refunded or Commission reversed, or an approved order refunded in full. | `flag_refund_share` (on), `refund_share_percent` (30, range 1 to 100), `refund_share_window` (20, range 5 to 100), `refund_share_min_orders` (5, range 1 to the value of `refund_share_window`) |
 | `fast_purchase` | Paid within seconds of the click | A link order with a click id is paid at the moment of the click or fewer than the configured seconds after it. A payment time earlier than the click gives no signal. | `flag_fast_purchase` (on), `fast_purchase_seconds` (10, range 1 to 120) |
 
-All four switches are on by default. Set them in **Affiliate › Settings** under **Orders to
-review**; the administrator changes them, and a change applies to orders that arrive or are
+All four switches are on by default. Set them in **Affiliate › Settings** under **Checking
+suspicious orders**; the administrator changes them, and a change applies to orders that arrive or are
 assigned afterwards. Orders that existed before the upgrade start without reasons, and orders
 assigned by hand before the upgrade keep the state they had.
 
@@ -439,8 +439,8 @@ e-mail hash is compared once when an order arrives and kept nowhere. An assigned
 reason waits in **To review** and is approved one at a time after a confirmation, like a shop
 order; an order without a reason waits for approval as before. A renewal is never checked.
 
-**Who sees the reasons.** Administrators and managers read them in **Affiliate › Sales from
-referrals**, where the **To review** filter lists the pending orders with reasons. Every administrator
+**Who sees the reasons.** Administrators and managers read them in **Affiliate › Orders**,
+where the **To review** filter lists the pending orders with reasons. Every administrator
 gets a bell notice with a link to that filter, and the audit log records the entry `affiliate.flag`
 with the order id and the codes. When an administrator assigns an order by hand, that administrator
 reads the reasons in a message at once and the bell goes to the other administrators, so with a
@@ -494,7 +494,7 @@ it nowhere.
 
 ## Approving and paying
 
-**Affiliate › Sales from referrals** lists the orders, marking subscription renewals with a
+**Affiliate › Orders** lists the orders, marking subscription renewals with a
 **Renewal** badge. Saving affiliate settings refreshes this list immediately, so pending renewal
 approval controls reflect the updated renewal window right away. On the partner's referral card,
 **Purchases** counts initial subscription payments and one-time orders, **Renewals** counts

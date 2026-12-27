@@ -156,6 +156,45 @@ describe("Partner core screens (dashboard, leads, new lead, earnings)", () => {
     expect(screen.getByText("6%")).toBeInTheDocument();
   });
 
+  it("shows the forecast on Earnings until the commission is recorded", async () => {
+    const lead = { client_name: "Jan", value: 10000, status: "new", registration_status: "accepted" };
+    const api = makeApi({
+      "GET /api/auth/me": () => ({ data: { user: PARTNER } }),
+      "GET /api/leads": () => ({ data: { leads: [
+        { ...lead, id: "LD-1", company: "Ahead", commission: null, commission_projected: 700 },
+        { ...lead, id: "LD-2", company: "Won", commission: 650, commission_projected: 650, won_at: "2026-12-01", win_confirmed_at: "2026-12-02" },
+        { ...lead, id: "LD-3", company: "Gone", status: "dropped", commission: null, commission_projected: 700 },
+        { ...lead, id: "LD-4", company: "Refused", status: null, registration_status: "rejected", commission: null, commission_projected: 700 },
+      ] } }),
+      "GET /api/lead-stages": () => ({ data: { stages: [
+        { id: 1, key: "new", name: "Nowy", kind: "progress", is_terminal: 0 }, { id: 2, key: "dropped", name: "Stracony", kind: "lose", is_terminal: 1 },
+      ] } }),
+      "GET /api/my-earnings": () => ({ data: contract.partner_earnings }),
+    });
+    render(
+      <MemoryRouter initialEntries={["/partner/earnings"]}>
+        <I18nProvider initialLang="en">
+          <ThemeProvider initialTheme="light">
+            <ToastProvider>
+              <AuthProvider apiClientOverride={api}>
+                <PartnerEarningsPage />
+              </AuthProvider>
+            </ToastProvider>
+          </ThemeProvider>
+        </I18nProvider>
+      </MemoryRouter>,
+    );
+    const row = async (company: string) => (await screen.findByText(company)).closest("tr") as HTMLElement;
+    expect(await row("Ahead")).toHaveTextContent("700");
+    expect(await row("Ahead")).toHaveTextContent("Projected");
+    expect(await row("Won")).toHaveTextContent("650");
+    // A lost or refused deal promises nothing.
+    for (const [company, state] of [["Gone", "Lost"], ["Refused", "Rejected"]] as const) {
+      expect(await row(company)).not.toHaveTextContent("700");
+      expect(await row(company)).toHaveTextContent(state);
+    }
+  });
+
   it("finds a submission, opens it and posts a comment on PartnerLeadsPage", async () => {
     const user = userEvent.setup();
     let commentSent: unknown = null;

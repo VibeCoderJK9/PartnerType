@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { CommissionTier } from "../../../api/types";
 import { useAuth } from "../../../auth/AuthContext";
-import { Button, Card, EmptyState, FormField, TextInput } from "../../../components/FormControls";
+import { Button, Card, EmptyState, FormField, TextInput, UnitInput } from "../../../components/FormControls";
 import { Modal } from "../../../components/Modal";
 import { useToast } from "../../../components/Toast";
 import { useI18n } from "../../../i18n";
@@ -57,7 +57,7 @@ export function TiersSettings({ english }: { english: EnglishNames }) {
 
   return (
     <Card
-      title={t("poziomy_partnerow")}
+      title={t("st_topic_tiers")}
       actions={
         <Button size="sm" disabled={full} title={full ? t("st_tier_limit") : undefined} onClick={() => setAdding(true)}>
           {t("st_add_tier")}
@@ -154,9 +154,9 @@ function TierRow({
           />
         ) : null}
         <label className="settings-number text-sm">
-          <span>{t("st_base_rate_percent")}</span>
-          <TextInput
-            type="number"
+          <span>{t("st_base_rate")}</span>
+          <UnitInput
+            unit="%"
             min="0"
             max="100"
             step="any"
@@ -215,10 +215,10 @@ function NewTier({ onClose, onCreate }: { onClose: () => void; onCreate: (body: 
             onChange={(e) => setDraft({ ...draft, name_en: e.target.value })}
           />
         </FormField>
-        <FormField label={t("st_base_rate_percent")} htmlFor="new-tier-rate">
-          <TextInput
+        <FormField label={t("st_base_rate")} htmlFor="new-tier-rate">
+          <UnitInput
             id="new-tier-rate"
-            type="number"
+            unit="%"
             min="0"
             max="100"
             step="any"

@@ -20,6 +20,8 @@ export interface DataTableProps<T> {
   emptyText?: string;
   onRowClick?: (row: T) => void;
   rowClassName?: (row: T) => string;
+  /** On a narrow screen every row is a card. `cell-client` heads it, `cell-actions` ends it. */
+  cards?: boolean;
 }
 
 export function DataTable<T>({
@@ -32,6 +34,7 @@ export function DataTable<T>({
   emptyText,
   onRowClick,
   rowClassName,
+  cards = false,
 }: DataTableProps<T>) {
   const { t } = useI18n();
   const [sortKey, setSortKey] = useState<string | null>(null);
@@ -63,8 +66,8 @@ export function DataTable<T>({
   }
 
   return (
-    <div className="table-wrap table-scroll">
-      <table className="data-table" id={tableId}>
+    <div className={`table-wrap table-scroll${cards ? " table-cards" : ""}`}>
+      <table className={`data-table${cards ? " card-table" : ""}`} id={tableId}>
         <thead>
           <tr>
             {columns.map((col) => {
@@ -121,6 +124,7 @@ export function DataTable<T>({
                   <td
                     key={col.key}
                     className={col.className}
+                    data-label={cards && !/^cell-(check|client|actions)$/.test(col.className ?? "") ? col.header : undefined}
                     style={col.align ? { textAlign: col.align } : undefined}
                   >
                     {col.render(row)}

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useAuth } from "../../auth/AuthContext";
 import { AppShell } from "../../components/AppShell";
+import { Tabs } from "../../components/Tabs";
 import { useI18n } from "../../i18n";
 import { CodesPanel } from "./affiliate/CodesPanel";
 import { LinksPanel } from "./affiliate/LinksPanel";
@@ -24,13 +25,24 @@ export function AdminAffiliatePage() {
 
   return (
     <AppShell area="admin" heading={t("aff_title")}>
-      <p className="page-subheading">{t("aff_page_sub")}</p>
-      <div className="stack-md">
-        <SalesPanel partners={partners} isAdmin={isAdmin} reads={saves} />
-        <CodesPanel partners={partners} isAdmin={isAdmin} />
-        <LinksPanel partners={partners} isAdmin={isAdmin} />
-        {isAdmin ? <SettingsPanel onSaved={() => setSaves((n) => n + 1)} /> : null}
-      </div>
+      <Tabs
+        tabs={[
+          { id: "orders", label: t("aff_tab_orders"), content: <SalesPanel partners={partners} isAdmin={isAdmin} reads={saves} /> },
+          {
+            id: "links",
+            label: t("aff_tab_links"),
+            content: (
+              <div className="stack-md">
+                <LinksPanel partners={partners} isAdmin={isAdmin} />
+                <CodesPanel partners={partners} isAdmin={isAdmin} />
+              </div>
+            ),
+          },
+          ...(isAdmin
+            ? [{ id: "settings", label: t("aff_settings_title"), content: <SettingsPanel onSaved={() => setSaves((n) => n + 1)} /> }]
+            : []),
+        ]}
+      />
     </AppShell>
   );
 }

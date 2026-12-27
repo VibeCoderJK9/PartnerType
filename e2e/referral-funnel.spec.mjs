@@ -17,7 +17,6 @@ test.describe('Core referral funnel (lead -> won -> commission -> payout)', () =
     const contactName = `Jan ${token}`;
     const contactEmail = `${token}@client.example.test`;
     const nip = makeValidNip(Date.now() + (lang === 'en' ? 17 : 3));
-    const website = `${token}.example.com`;
     const dealValue = 10000;
     const expectedCommission = Math.round(dealValue * DEMO_USERS.partnerSilver.tierRate);
 
@@ -44,17 +43,13 @@ test.describe('Core referral funnel (lead -> won -> commission -> payout)', () =
     await expect(productSelect).toBeEnabled();
     await expect.poll(async () => productSelect.locator('option').count()).toBeGreaterThan(1);
 
+    // The six fields every lead starts with are enough.
     await page.locator('#lead-client-name').fill(contactName);
     await page.locator('#lead-company').fill(companyName);
     await page.locator('#lead-email').fill(contactEmail);
-    await page.locator('#lead-phone').fill('+48 600 111 222');
-    await page.locator('#lead-sector').selectOption('IT');
     await page.locator('#lead-nip').fill(nip);
-    await page.locator('#lead-website').fill(website);
     await productSelect.selectOption({ index: 1 });
-    await page.locator('#lead-quantity').fill('1');
     await page.locator('#lead-value').fill(String(dealValue));
-    await page.locator('#lead-notes').fill(`Lead created in ${lang} safety-net run`);
 
     const submitBtn = page.locator('#submit-lead-btn');
     await expect(submitBtn).toBeEnabled();
@@ -120,13 +115,8 @@ test.describe('Core referral funnel (lead -> won -> commission -> payout)', () =
 
     const partnerRow = page.locator('#settlement-tbody tr', { hasText: DEMO_USERS.partnerSilver.name }).first();
     await expect(partnerRow).toBeVisible();
-    await partnerRow.getByRole('button', { name: t(lang, 'cm_settle') }).click();
-
-    const payMonthBtn = page.locator('#payout-months button', { hasText: t(lang, 'cm_paid') }).first();
-    await expect(payMonthBtn).toBeVisible();
-
     page.once('dialog', (dialog) => dialog.accept());
-    await payMonthBtn.click();
+    await partnerRow.getByRole('button', { name: t(lang, 'cm_paid') }).click();
 
     await expect(page.locator('#toast-container')).toContainText(t(lang, 'cm_payout_recorded'));
 

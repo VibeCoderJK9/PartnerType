@@ -10,7 +10,6 @@ import { AuthProvider } from "../auth/AuthContext";
 import { ToastProvider } from "../components/Toast";
 import { I18nProvider } from "../i18n";
 import { ThemeProvider } from "../theme/ThemeContext";
-import { AdminCommissionsPage } from "./admin/AdminCommissionsPage";
 import { AdminPartnersPage } from "./admin/AdminPartnersPage";
 import { AdminProfilePage } from "./admin/AdminProfilePage";
 import { PartnerProfilePage } from "./partner/PartnerProfilePage";
@@ -134,7 +133,7 @@ describe("Partners list", () => {
     expect(within(gold).getByText("Active")).toBeInTheDocument();
     expect(within(gold).getByLabelText("Change partner tier: Gold Partner")).toHaveValue("3");
     expect(within(gold).getByText("3 leads")).toBeInTheDocument();
-    expect(within(gold).getByText("8.00%")).toBeInTheDocument();
+    expect(within(gold).getByText("8%")).toBeInTheDocument();
     expect(gold.textContent).toMatch(/10,000/);
     const fresh = await partnerRow("Fresh");
     expect(within(fresh).getByText("Awaiting approval")).toBeInTheDocument();
@@ -205,7 +204,7 @@ describe("Partners list", () => {
 
   it("adds up only won deals as the partner's revenue", async () => {
     show(<AdminPartnersPage />);
-    expect(digits((await partnerRow()).querySelector("td:nth-child(5)"))).toBe("10000");
+    expect(digits((await partnerRow()).querySelector("td:nth-child(6)"))).toBe("10000");
   });
 
   it("marks the partner a link points at", async () => {
@@ -236,13 +235,11 @@ describe("Partner details", () => {
 
   it("lists the tier rate, bonuses, unpaid cash and the total", async () => {
     await open();
-    const box = el("pd-bonuses");
-    await within(box).findByText("Certificate");
-    const lines = Array.from(box.children).map((line) => line.textContent);
-    expect(lines[0]).toBe("Tier rate (Gold)7%");
-    expect(lines[1]).toBe("Certificate+1%");
-    expect(lines[2]).toMatch(/^Reward.*500/);
-    expect(lines[3]).toBe("Total rate8%");
+    const box = el("pd-rate");
+    await within(box).findByLabelText("Certificate");
+    const lines = Array.from(el("commission-summary-box").children).map((line) => line.textContent);
+    expect(lines).toEqual(["Base rate (Gold)7%", "+ Certificate+1%", "Total8%"]);
+    expect(el("panel-awards")).toHaveTextContent(/Reward.*500/);
   });
 
   it("saves the edited details and reads the list again", async () => {
@@ -270,12 +267,10 @@ describe("Partner details", () => {
     expect(written()).toEqual([]);
   });
 
-  it("changes the tier and links to e-mail and phone", async () => {
-    const { user, written } = await open();
+  it("links to e-mail and phone", async () => {
+    await open();
     expect(screen.getByRole("link", { name: "Write an e-mail" })).toHaveAttribute("href", "mailto:gold%40test.pl");
     expect(screen.getByRole("link", { name: "Call" })).toHaveAttribute("href", "tel:+48600100200");
-    await user.selectOptions(el("pd-tier-select"), "4");
-    await waitFor(() => expect(written()).toEqual([{ method: "POST", url: "/api/partner-bonuses/2/tier", body: writes.tier }]));
   });
 });
 
@@ -311,38 +306,43 @@ describe("Partner invitation", () => {
   });
 });
 
-describe("Partner rates on Commissions", () => {
-  async function openRates(over = {}) {
-    const shown = show(<AdminCommissionsPage />, over);
-    await screen.findByRole("heading", { level: 1 }).catch(() => null);
-    await shown.user.click(await waitFor(() => document.querySelector('[data-tab="tab-rates"]') as HTMLElement));
-    await within(await waitFor(() => el("partner-comm-tbody"))).findByText("Gold Partner");
+describe("Partner rates", () => {
+  const openRates = async (over = {}) => {
+    const shown = show(<AdminPartnersPage />, { ...over });
+    await partnerRow();
     return shown;
-  }
+  };
   async function openPanel(over = {}) {
     const shown = await openRates(over);
-    await shown.user.click(screen.getByRole("button", { name: "Edit commissions: Gold Partner" }));
-    await within(await waitFor(() => el("partner-bonus-modal"))).findByLabelText("Certificate");
+    await shown.user.click(button(await partnerRow(), "Details"));
+    await within(await waitFor(() => el("partner-details-modal"))).findByLabelText("Certificate");
     return shown;
   }
-  const bonusBox = (name: string) => within(el("partner-bonus-modal")).getByLabelText(name);
+  const bonusBox = (name: string) => within(el("partner-details-modal")).getByLabelText(name);
 
-  it("lists bonuses and the total rate, and the accrued commissions with a sum", async () => {
+  it("shows the rate as a plain number", async () => {
     await openRates();
-    const first = el("partner-comm-tbody").querySelector("tr") as HTMLElement;
-    expect(first).toHaveTextContent("+1%");
-    expect(first).toHaveTextContent("8.00%");
-    const ledger = within(await waitFor(() => el("ledger-tbody")));
-    await ledger.findByText("Wonder");
-    expect(ledger.queryByText("Opening")).toBeNull();
-    expect(el("ledger-total").textContent).toMatch(/9,800/);
+    expect(within(await partnerRow()).getByText("8%")).toBeInTheDocument();
+  });
+
+  it("offers bulk changes for accounts that work, and says how many are chosen", async () => {
+    const { user } = await openRates({
+      routes: {
+        "GET /api/partner-bonuses?scope=roster": {
+          partners: [contract.roster_row, row({ id: 5, name: "Fresh", state: "self_registered", account_status: "pending" })],
+        },
+      },
+    });
+    expect(within(await partnerRow("Fresh")).queryByRole("checkbox")).toBeNull();
+    await user.click(el("partner-select-all"));
+    expect(el("partner-bulk-bar")).toHaveTextContent("1partners selected");
   });
 
   it("offers active percentage bonuses only and assigns one at its catalogue value", async () => {
     const { user, written } = await openPanel();
     expect(bonusBox("Certificate")).toBeChecked();
-    expect(within(el("partner-bonus-modal")).queryByLabelText("Retired")).toBeNull();
-    expect(within(el("partner-bonus-modal")).queryByLabelText("Reward")).toBeNull();
+    expect(within(el("partner-details-modal")).queryByLabelText("Retired")).toBeNull();
+    expect(within(el("partner-details-modal")).queryByLabelText("Reward")).toBeNull();
     await user.click(bonusBox("Webinar"));
     await waitFor(() => expect(written()).toEqual([
       { method: "POST", url: "/api/partner-bonuses/2/assign", body: { bonus_def_id: 22, custom_value: null } },
@@ -355,7 +355,7 @@ describe("Partner rates on Commissions", () => {
     await waitFor(() => expect(written()).toEqual([
       { method: "DELETE", url: "/api/partner-bonuses/2/bonus/21", body: undefined },
     ]));
-    await waitFor(() => expect(el("commission-summary-box")).toHaveTextContent("7.00%"));
+    await waitFor(() => expect(el("commission-summary-box")).toHaveTextContent("Total7%"));
     expect(bonusBox("Certificate")).not.toBeChecked();
   });
 
@@ -373,12 +373,12 @@ describe("Partner rates on Commissions", () => {
   it("asks before a tier change and leaves the tier alone on a no", async () => {
     const confirm = answerConfirm(false);
     const { user, written } = await openPanel();
-    await user.selectOptions(el("panel-tier-select"), "4");
+    await user.selectOptions(el("pd-tier-select"), "4");
     expect(confirm.mock.calls[0]?.[0]).toMatch(/Platinum.*7%.*9%/);
     expect(written()).toEqual([]);
-    expect(el("panel-tier-select")).toHaveValue("3");
+    expect(el("pd-tier-select")).toHaveValue("3");
     confirm.mockReturnValue(true);
-    await user.selectOptions(el("panel-tier-select"), "4");
+    await user.selectOptions(el("pd-tier-select"), "4");
     await waitFor(() => expect(written()).toEqual([{ method: "POST", url: "/api/partner-bonuses/2/tier", body: writes.tier }]));
   });
 
@@ -409,7 +409,12 @@ describe("Partner rates on Commissions", () => {
   });
 
   it("names the partners a bulk change was refused for", async () => {
-    const { user } = await openRates({ routes: { "POST /api/partner-bonuses/bulk": contract.bulk } });
+    const { user } = await openRates({
+      routes: {
+        "GET /api/partner-bonuses?scope=roster": { partners: [contract.roster_row, row({ id: 3, name: "Second Partner" })] },
+        "POST /api/partner-bonuses/bulk": contract.bulk,
+      },
+    });
     await user.click(el("partner-select-all"));
     await user.selectOptions(el("pbulk-action-select"), "assign_bonus");
     await user.selectOptions(el("pbulk-bonus-select"), "22");
@@ -417,13 +422,13 @@ describe("Partner rates on Commissions", () => {
     expect(await screen.findByText(/Second Partner: The bonus does not exist/)).toBeInTheDocument();
   });
 
-  it("grants a cash award once even on a double click and refreshes what is owed", async () => {
+  it("grants a cash award once even on a double click and reads the list again", async () => {
     const { user, written, reads } = await openRates({ routes: { "POST /api/bonus-awards": contract.awards } });
     await user.click(screen.getByRole("checkbox", { name: "Gold Partner" }));
     await user.selectOptions(el("pbulk-action-select"), "grant_bonus");
     await user.selectOptions(el("pbulk-award-select"), "31");
     await user.dblClick(screen.getByRole("button", { name: "Apply" }));
-    await waitFor(() => expect(reads("/api/payouts/outstanding")).toBe(2));
+    await waitFor(() => expect(reads("/api/partner-bonuses?scope=roster")).toBe(2));
     expect(written()).toEqual([{ method: "POST", url: "/api/bonus-awards", body: writes.award }]);
   });
 

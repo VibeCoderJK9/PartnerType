@@ -54,8 +54,8 @@ test.describe('Outgoing webhook settings', () => {
     // Reload page and confirm endpoint persisted as enabled without re-exposing the secret.
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(page.locator('html')).toHaveAttribute('lang', lang);
-    await expect(page.locator('#integrations-tile')).toBeVisible();
-    await page.locator('#integrations-tile').click();
+    // The address keeps the screen: a reload comes back to Integrations.
+    await expect(page.locator('#tab-integrations')).toHaveClass(/active/);
 
     const reloadedCard = page.locator('#wh-list .wh-item', { hasText: endpointUrl });
     await expect(reloadedCard).toBeVisible();

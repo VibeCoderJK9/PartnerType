@@ -33,9 +33,25 @@
   margin-bottom: 16px;
 }
 
+/* In a card the bar lines up with the table below it. */
+.card-body .filter-bar {
+  padding-inline: 0;
+}
+
+.card-body > .filter-bar:first-child {
+  padding-top: 0;
+}
+
 .filter-bar .form-input,
 .filter-bar .form-select {
+  flex: 1 1 170px;
   max-width: 280px;
+}
+
+/* A number that belongs to the whole list stands at the end of its bar. */
+.filter-bar > .filter-count {
+  margin-left: auto;
+  white-space: nowrap;
 }
 
 .tabs-bar {
@@ -53,6 +69,7 @@
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary, #475569);
+  font: inherit;
   font-weight: 500;
   cursor: pointer;
 }
@@ -81,7 +98,7 @@
   background: var(--danger-bg, #fef2f2);
   color: var(--danger-text, #b91c1c);
   border: 1px solid var(--danger-border, #fecaca);
-  font-size: 0.9rem;
+  font-size: var(--font-small);
 }
 
 .checkbox-inline {
@@ -336,6 +353,10 @@
 
 #new-lead-form .lead-notice .badge {
   margin-top: 8px;
+}
+
+#new-lead-form .commission-line {
+  margin-top: 16px;
 }
 
 #submit-lead-btn {
@@ -649,7 +670,7 @@ ul.notif-list {
 
 .account-owner {
   padding: 10px 14px;
-  font-size: 0.875rem;
+  font-size: var(--font-small);
   color: var(--text-primary);
   background: var(--bg-secondary);
   border: 1px solid var(--border-subtle);
@@ -660,7 +681,7 @@ ul.notif-list {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  font-size: 0.875rem;
+  font-size: var(--font-small);
   color: var(--text-secondary);
   cursor: pointer;
 }
@@ -677,7 +698,7 @@ ul.notif-list {
 }
 
 .account-foot {
-  font-size: 0.875rem;
+  font-size: var(--font-small);
   text-align: center;
   color: var(--text-tertiary);
 }
@@ -723,7 +744,7 @@ ul.notif-list {
   align-items: center;
   gap: 6px;
   margin-top: 6px;
-  font-size: 0.8125rem;
+  font-size: var(--font-small);
 }
 
 .password-match.is-match {
@@ -801,7 +822,7 @@ p.notice-box {
   border-radius: var(--radius-sm);
   background: var(--bg-secondary);
   font-family: ui-monospace, monospace;
-  font-size: 0.8125rem;
+  font-size: var(--font-small);
   overflow-wrap: anywhere;
   user-select: all;
 }
@@ -842,11 +863,11 @@ p.notice-box {
 
 .code-input-area {
   font-family: ui-monospace, monospace;
-  font-size: 0.8125rem;
+  font-size: var(--font-small);
 }
 
 .wh-item-meta {
-  font-size: 0.8125rem;
+  font-size: var(--font-small);
   color: var(--text-tertiary);
 }
 
@@ -934,7 +955,7 @@ input[type="file"].form-input::file-selector-button {
 }
 
 .chart-tick {
-  font-size: 11px;
+  font-size: var(--font-small);
   fill: var(--text-tertiary);
 }
 
@@ -979,7 +1000,7 @@ input[type="file"].form-input::file-selector-button {
   grid-template-columns: minmax(90px, 200px) 1fr 40px;
   align-items: center;
   gap: 12px;
-  font-size: 0.875rem;
+  font-size: var(--font-small);
 }
 
 .bar-list-name {
@@ -1011,7 +1032,7 @@ input[type="file"].form-input::file-selector-button {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 0.8125rem;
+  font-size: var(--font-small);
 }
 
 .rate-cell .bar-list-bar {
@@ -1211,4 +1232,481 @@ td > .text-xs + .btn {
 .form-select[aria-invalid="true"],
 .form-textarea[aria-invalid="true"] {
   border-color: var(--error-600);
+}
+
+/* Rows that name a thing and say what it is set to (components/RowList.tsx). */
+.row-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.row-name {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.row-title {
+  margin: 0;
+  font-size: 1.0625rem;
+}
+
+.row-about {
+  margin-top: 2px;
+  color: var(--text-secondary);
+}
+
+.row-value {
+  color: var(--text-secondary);
+  text-align: right;
+}
+
+.row-link {
+  margin: 0 -10px;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  text-decoration: none;
+}
+
+/* The line between two rows is straight, although a row has round corners. */
+.row-link + .row-link {
+  position: relative;
+}
+
+.row-link + .row-link::before {
+  content: "";
+  position: absolute;
+  inset: 0 10px auto;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.row-link:hover {
+  background: var(--bg-hover);
+}
+
+.row-link:focus-visible {
+  outline: 2px solid var(--brand-500);
+  outline-offset: -2px;
+}
+
+.row-link svg {
+  flex: none;
+  color: var(--text-tertiary);
+}
+
+.row-panel {
+  padding: 16px 0;
+}
+
+.row-panel + .row-panel {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.row-content {
+  margin-top: 16px;
+}
+
+.settings-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
+  align-items: start;
+  gap: 18px;
+}
+
+.settings-group {
+  padding: 18px 22px 10px;
+}
+
+.settings-group-title {
+  margin: 0 0 6px;
+  font-size: 1.0625rem;
+}
+
+.settings-topic[hidden] {
+  display: none;
+}
+
+.settings-topic:focus {
+  outline: none;
+}
+
+.settings-save {
+  margin-top: 16px;
+}
+
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 14px;
+  color: var(--text-secondary);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.back-link:hover {
+  color: var(--text-primary);
+}
+
+/* A number field that carries its unit inside. */
+.unit-field {
+  position: relative;
+  display: block;
+}
+
+.unit-field::after {
+  content: attr(data-unit);
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  transform: translateY(-50%);
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+
+.unit-field > .unit-input {
+  padding-right: 58px;
+  appearance: textfield;
+}
+
+.unit-input::-webkit-inner-spin-button {
+  appearance: none;
+}
+
+.form-label-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.help-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-full);
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.help-btn:hover,
+.help-btn[aria-expanded="true"] {
+  border-color: var(--text-secondary);
+  color: var(--text-primary);
+}
+
+.help-text {
+  flex-basis: 100%;
+  color: var(--text-secondary);
+}
+
+.row-panels {
+  padding-block: 8px;
+}
+
+.fold > summary {
+  padding: 8px 0;
+  list-style: none;
+  cursor: pointer;
+}
+
+.fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.fold > summary:focus-visible {
+  outline: 2px solid var(--brand-500);
+  outline-offset: 2px;
+}
+
+.fold-mark {
+  flex: none;
+  color: var(--text-tertiary);
+  transition: transform var(--transition-fast);
+}
+
+.fold[open] > summary > .fold-mark {
+  transform: rotate(90deg);
+}
+
+.fold > .row-content {
+  margin: 4px 0 12px 28px;
+}
+
+/* A panel opened by a button and drawn over the page. */
+.pop-menu {
+  display: inline-flex;
+}
+
+.pop-menu .btn[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.pop-panel {
+  position: fixed;
+  z-index: 900;
+  display: flex;
+  flex-direction: column;
+  min-width: 190px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  padding: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+}
+
+.pop-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pop-item:is(:hover, :focus-visible) {
+  background: var(--bg-hover);
+}
+
+.pop-item-last {
+  margin-top: 4px;
+  border-top: 1px solid var(--border-default);
+  border-radius: 0;
+  color: var(--text-secondary);
+}
+
+.card-table thead :is(.cell-check, .cell-client, .cell-actions) {
+  background: var(--bg-tertiary);
+}
+
+.card-table:where([data-theme="dark"] *) thead :is(.cell-check, .cell-client, .cell-actions) {
+  background: var(--bg-elevated);
+}
+
+/* A table with many columns: its first and last cells stay in view while the
+   rest scrolls between them, and on a narrow screen each row is a card. */
+.card-table :is(.cell-check, .cell-client, .cell-actions) {
+  position: sticky;
+  z-index: 1;
+  background: var(--bg-card);
+}
+
+.card-table .cell-check {
+  left: 0;
+  width: 42px;
+  min-width: 42px;
+  padding-right: 0;
+}
+
+.card-table .cell-client {
+  left: 0;
+  min-width: 170px;
+}
+
+.card-table .cell-check + .cell-client {
+  left: 42px;
+}
+
+.card-table .cell-actions {
+  right: 0;
+  width: 1%;
+}
+
+.card-table .row-actions {
+  justify-content: flex-end;
+  opacity: 1;
+}
+
+.card-table .row-actions .btn {
+  white-space: nowrap;
+}
+
+.cell-open {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cell-open:hover {
+  text-decoration: underline;
+}
+
+/* Narrow: every row is a card with its columns as labelled lines. */
+.table-cards {
+  container-type: inline-size;
+}
+
+@container (max-width: 760px) {
+  .card-table,
+  .card-table :is(tbody, tr, td) {
+    display: block;
+    width: auto;
+  }
+
+  .card-table thead {
+    display: block;
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--border-default);
+  }
+
+  .card-table thead tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 14px;
+  }
+
+  .card-table thead :is(th, .cell-check, .cell-client) {
+    position: static;
+    min-width: 0;
+    width: auto;
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+
+  /* The heading row keeps what can be pressed: select all and the sorting. */
+  .card-table thead:not(:has(input, button)),
+  .card-table thead th:not(:has(input, button)) {
+    display: none;
+  }
+
+  .card-table tbody tr {
+    position: relative;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border-default);
+  }
+
+  .card-table tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  .card-table tbody tr:hover td {
+    background: none;
+  }
+
+  .card-table tbody td {
+    position: static;
+    padding: 2px 0;
+    border: 0;
+  }
+
+  .card-table tbody :is(.cell-check, .cell-client, .cell-actions) {
+    position: static;
+    width: auto;
+    min-width: 0;
+  }
+
+  .card-table .nowrap {
+    white-space: normal;
+  }
+
+  .card-table tbody td[data-label] {
+    display: grid;
+    grid-template-columns: minmax(90px, 32%) 1fr;
+    gap: 0 10px;
+    overflow-wrap: anywhere;
+  }
+
+  .card-table tbody td[data-label]::before {
+    content: attr(data-label);
+    color: var(--text-tertiary);
+  }
+
+  /* A cell made of two lines stays one cell of the grid. */
+  .card-table tbody td[data-label] > * {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .card-table tbody .cell-check {
+    position: absolute;
+    top: 12px;
+    right: 14px;
+    left: auto;
+    width: auto;
+  }
+
+  .card-table tbody .cell-client {
+    margin-bottom: 4px;
+  }
+
+  .card-table tbody .cell-check + .cell-client {
+    padding-right: 32px;
+  }
+
+  .card-table tbody .cell-actions:not(:has(button)) {
+    display: none;
+  }
+
+  .card-table .row-actions {
+    justify-content: flex-start;
+    margin-top: 6px;
+  }
+}
+
+/* A payment taken back, and the deals one payment covered. */
+.data-table .row-off td {
+  color: var(--text-tertiary);
+}
+
+.data-table .row-detail td {
+  background: var(--bg-tertiary);
+}
+
+.paid-for {
+  display: grid;
+  gap: 4px;
+  max-width: 480px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.paid-for li {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+/* A phone has room for the whole width of a filter and for three tabs in a row. */
+@media (max-width: 640px) {
+  .filter-bar .form-input,
+  .filter-bar .form-select {
+    max-width: none;
+  }
+
+  .tabs-bar {
+    gap: 2px;
+  }
+
+  .tab-btn {
+    padding-inline: 8px;
+  }
+}
+
+.card-body > p + .settings-rows,
+.modal-body > p + form,
+.form-label-row:has([type="checkbox"]) + .form-group {
+  margin-top: 12px;
 }

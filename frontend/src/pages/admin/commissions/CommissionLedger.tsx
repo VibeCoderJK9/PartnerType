@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Lead, LeadStage } from "../../../api/types";
 import { useAuth } from "../../../auth/AuthContext";
-import { Card } from "../../../components/FormControls";
 import { useI18n } from "../../../i18n";
 import { useLeadLabels } from "../../../leads/labels";
 
@@ -26,7 +25,7 @@ export function CommissionLedger() {
   };
 
   return (
-    <Card title={t("naliczone_prowizje")}>
+    <>
       {failed ? <p role="alert">{t("nie_udalo_sie_wczytac_danych_sprobuj_ponownie")}</p> : null}
       {leads && !leads.length ? <p className="text-sm text-tertiary">{t("brak_naliczonych_prowizji")}</p> : null}
       {leads?.length ? (
@@ -59,6 +58,6 @@ export function CommissionLedger() {
           </table>
         </div>
       ) : null}
-    </Card>
+    </>
   );
 }

@@ -1,47 +1,40 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { Plus } from "lucide-react";
 import type { IntegrationSettings } from "../../../api/types";
 import { useAuth } from "../../../auth/AuthContext";
-import { Card } from "../../../components/FormControls";
+import { Button } from "../../../components/FormControls";
+import { RowPanel } from "../../../components/RowList";
 import { useToast } from "../../../components/Toast";
 import { useI18n } from "../../../i18n";
-import { ConnectionTable, KeyForm, KeyTable, live } from "../../integrations/access";
-import { ConnectHelp } from "../../integrations/ConnectHelp";
+import { KeyForm, KeyTable, live } from "../../integrations/access";
 import { errorText } from "../settings/shared";
-import { AccessSwitches } from "./AccessSwitches";
-import { CallLog, type Call, type Overview, type UsageRow } from "./CallLog";
-import { DataScope } from "./DataScope";
+import { AssistantsRow } from "./AssistantsRow";
+import type { Overview } from "./CallLog";
 
 /** Resolves to true when the server took the change. */
 export type SaveSettings = (body: Record<string, unknown>) => Promise<boolean>;
 
-const ADMIN = "/api/integrations/admin";
-
+/** The rows of assistants and API keys; what is passed in stands between them. */
 export function IntegrationsTab({
   settings,
   onSettings,
+  children,
 }: {
   settings: IntegrationSettings;
   onSettings: (next: IntegrationSettings) => void;
+  children?: ReactNode;
 }) {
   const { api } = useAuth();
   const { t } = useI18n();
   const { showToast } = useToast();
-  const [loaded, setLoaded] = useState(false);
-  const [overview, setOverview] = useState<Overview | null>(null);
-  const [calls, setCalls] = useState<Call[] | null>(null);
-  const [usage, setUsage] = useState<UsageRow[] | null>(null);
+  // Undefined until the answer arrives, null when it could not be read.
+  const [overview, setOverview] = useState<Overview | null>();
+  const [adding, setAdding] = useState(false);
 
   const loadOverview = useCallback(async () => {
-    setOverview(await api.get<Overview>(`${ADMIN}/connections`).catch(() => null));
+    setOverview(await api.get<Overview>("/api/integrations/admin/connections").catch(() => null));
   }, [api]);
-
-  useEffect(() => {
-    void Promise.all([
-      loadOverview(),
-      api.get<{ calls: Call[] }>(`${ADMIN}/log?limit=50`).then((answer) => setCalls(answer.calls)).catch(() => null),
-      api.get<{ usage: UsageRow[] }>(`${ADMIN}/usage?days=30`).then((answer) => setUsage(answer.usage)).catch(() => null),
-    ]).then(() => setLoaded(true));
-  }, [api, loadOverview]);
+  useEffect(() => void loadOverview(), [loadOverview]);
 
   const save: SaveSettings = async (body) => {
     try {
@@ -54,39 +47,30 @@ export function IntegrationsTab({
     }
   };
 
-  const connections = live(overview?.connections ?? []);
   const keys = live(overview?.keys ?? []);
   return (
     <>
-      <AccessSwitches settings={settings} save={save} />
-      <Card id="int-connect" title={t("int_connect_title")}>
-        <ConnectHelp prefix="int" url={settings.mcp_url} />
-      </Card>
-      {loaded ? (
-        <>
-          <Card id="int-connections" title={t("int_connections_title")}>
-            {connections.length > 0 ? (
-              <ConnectionTable items={connections} withPerson onChange={loadOverview} />
-            ) : (
-              <p className="form-hint">{t(overview ? "int_connections_empty" : "int_load_failed")}</p>
-            )}
-          </Card>
-          <Card id="int-keys" title={t("int_keys_title")}>
-            {keys.length > 0 ? (
-              <KeyTable items={keys} withPerson onChange={loadOverview} />
-            ) : (
-              <p className="form-hint">{t(overview ? "int_keys_empty" : "int_load_failed")}</p>
-            )}
-            <KeyForm prefix="int" onChange={loadOverview} />
-          </Card>
-          <DataScope settings={settings} save={save} />
-          <CallLog overview={overview} calls={calls} usage={usage} />
-        </>
-      ) : (
-        <Card>
-          <p className="form-hint">{t("loading")}</p>
-        </Card>
-      )}
+      <AssistantsRow settings={settings} save={save} overview={overview} onRevoked={loadOverview} />
+      {children}
+      <RowPanel
+        id="int-keys"
+        name={t("int_keys_title")}
+        about={t(overview === null ? "int_load_failed" : "int_keys_about")}
+        action={
+          <Button id="int-key-add" variant="secondary" size="sm" aria-expanded={adding} onClick={() => setAdding(!adding)}>
+            <Plus size={14} aria-hidden="true" />
+            {t("int_key_add")}
+          </Button>
+        }
+      >
+        {adding || keys.length ? (
+          <>
+            {settings.enabled ? null : <p className="notice-box is-warning text-sm">{t("int_keys_wait")}</p>}
+            {adding ? <KeyForm prefix="int" onChange={loadOverview} /> : null}
+            {keys.length ? <KeyTable items={keys} withPerson onChange={loadOverview} /> : null}
+          </>
+        ) : null}
+      </RowPanel>
     </>
   );
 }

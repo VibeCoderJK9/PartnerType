@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
 import { useAuth } from "../../../auth/AuthContext";
-import { Button, Card, FormField, SelectInput, TextInput } from "../../../components/FormControls";
+import { Button, Card, FormField, SelectInput, UnitInput } from "../../../components/FormControls";
 import { useToast } from "../../../components/Toast";
 import { useI18n } from "../../../i18n";
-import type { StoredSettings } from "./GeneralSettings";
-import { ErrorBox, errorText } from "./shared";
+import { ErrorBox, errorText, type SettingsProps, type StoredSettings } from "./shared";
 
 const MAX_DEPTH = 5;
 
@@ -18,13 +17,7 @@ function problem(shares: string[]): string | null {
   return null;
 }
 
-export function QueueSettings({
-  settings,
-  onSaved,
-}: {
-  settings: StoredSettings | null;
-  onSaved: (next: StoredSettings) => void;
-}) {
+export function QueueSettings({ settings, onSaved }: SettingsProps) {
   const { api } = useAuth();
   const { t } = useI18n();
   const { showToast } = useToast();
@@ -60,7 +53,7 @@ export function QueueSettings({
         lead_queue_max: String(shares.length),
       });
       onSaved(data.settings);
-      showToast("success", t("st_saved"), t("st_queue_saved"));
+      showToast("success", t("st_saved"), t("st_topic_duplicates"));
     } catch (err) {
       setError(errorText(err, t("st_save_failed")));
     } finally {
@@ -69,7 +62,7 @@ export function QueueSettings({
   }
 
   return (
-    <Card title={t("kolejkowanie_duplikatow")}>
+    <Card title={t("st_topic_duplicates")}>
       <div className="stack-sm">
         <FormField label={t("polityka_duplikatow")} htmlFor="st-dup-policy" hint={t("co_zrobic_z_kolejnym_zgloszeniem_tego_samego_kli")}>
           <SelectInput id="st-dup-policy" value={policy} onChange={(e) => setPolicy(e.target.value)}>
@@ -94,9 +87,9 @@ export function QueueSettings({
         <div className="action-row">
           {shares.map((share, i) => (
             <FormField key={i} label={t("st_nth_submission", { n: i + 1 })} htmlFor={`st-queue-share-${i + 1}`}>
-              <TextInput
+              <UnitInput
                 id={`st-queue-share-${i + 1}`}
-                type="number"
+                unit="%"
                 min="0"
                 max="100"
                 step="0.1"
@@ -106,15 +99,10 @@ export function QueueSettings({
             </FormField>
           ))}
         </div>
-        <div className="text-sm text-secondary">
-          {shares.map((share, i) => (
-            <div key={i}>{t("st_nth_submission_share", { n: i + 1, pct: Number(share) || 0 })}</div>
-          ))}
-        </div>
         <ErrorBox>{error}</ErrorBox>
         <div>
           <Button onClick={() => void save()} disabled={busy || !settings}>
-            {t("zapisz_kolejkowanie")}
+            {t("st_save")}
           </Button>
         </div>
       </div>

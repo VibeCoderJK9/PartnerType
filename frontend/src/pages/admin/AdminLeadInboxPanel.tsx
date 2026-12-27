@@ -1,12 +1,12 @@
-import { Ban, Check, Send } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useAuth } from "../../auth/AuthContext";
-import { Button, Card, StatusBadge } from "../../components/FormControls";
+import { Button, StatusBadge } from "../../components/FormControls";
+import { RowPanel } from "../../components/RowList";
 import { useI18n } from "../../i18n";
 import { DATE_TIME } from "../../i18n/dateTime";
 import { messageOf } from "../../leads/model";
 
-interface LeadInbox {
+export interface LeadInbox {
   configured: boolean;
   enabled: boolean;
   address: string;
@@ -64,19 +64,33 @@ export function AdminLeadInboxPanel() {
   const counted = OUTCOMES.filter((name) => inbox.outcomes[name]);
 
   return (
-    <Card id="int-lead-inbox" title={t("li_title")}
-      actions={inbox.configured ? (
-        <StatusBadge tone={inbox.enabled ? "success" : "neutral"}>{t(inbox.enabled ? "wh_on" : "wh_off")}</StatusBadge>
-      ) : undefined}>
-      <p className="form-hint">{t("li_intro")}</p>
+    <RowPanel
+      id="int-lead-inbox"
+      name={t("li_title")}
+      about={t(inbox.configured ? "li_intro" : "li_not_configured")}
+      state={<StatusBadge tone={inbox.enabled ? "success" : "neutral"}>{t(inbox.enabled ? "wh_on" : "wh_off")}</StatusBadge>}
+      action={inbox.configured ? (
+        <Button id="li-toggle" variant={inbox.enabled ? "secondary" : "primary"} size="sm" disabled={busy}
+          onClick={() => void toggle()}>
+          {t(inbox.enabled ? "wh_switch_off" : "wh_switch_on")}
+        </Button>
+      ) : undefined}
+    >
       {inbox.configured ? (
-        <div className="wh-item">
-          {inbox.address ? <div className="wh-item-url">{inbox.address}</div> : null}
-          <div className="text-xs text-secondary">{t(`li_reader_${inbox.reader}`)}</div>
+        <div className="stack-xs">
+          <div className="row-line">
+            <span className="row-name">{inbox.address}</span>
+            <Button id="li-test" variant="secondary" size="sm" disabled={busy} onClick={() => void test()}>
+              {t("li_test")}
+            </Button>
+          </div>
+          {notice ? (
+            <div className={`wh-row-result is-${notice.ok ? "success" : "error"} text-xs`} aria-live="polite">{notice.text}</div>
+          ) : null}
           {inbox.error ? <div className="wh-row-result is-error text-xs" role="alert">{t(errorKey(inbox.error))}</div> : null}
           {inbox.verifies_senders ? null : <div className="wh-row-result is-warning text-xs">{t("li_unverified")}</div>}
-          <div className="wh-item-meta text-xs text-tertiary">
-            {t("li_checked")}: {inbox.checked_at ? formatDate(inbox.checked_at, DATE_TIME) : t("li_never")}
+          <div className="text-xs text-secondary">
+            {t(`li_reader_${inbox.reader}`)} {t("li_checked")}: {inbox.checked_at ? formatDate(inbox.checked_at, DATE_TIME) : t("li_never")}
           </div>
           {counted.length ? (
             <div className="wh-item-events" aria-label={t("li_last_30_days")}>
@@ -88,22 +102,8 @@ export function AdminLeadInboxPanel() {
               ))}
             </div>
           ) : null}
-          <div className="action-row">
-            <Button id="li-toggle" variant={inbox.enabled ? "secondary" : "primary"} size="sm" disabled={busy}
-              onClick={() => void toggle()}>
-              {inbox.enabled ? <Ban size={14} aria-hidden="true" /> : <Check size={14} aria-hidden="true" />}
-              {t(inbox.enabled ? "wh_switch_off" : "wh_switch_on")}
-            </Button>
-            <Button id="li-test" variant="secondary" size="sm" disabled={busy} onClick={() => void test()}>
-              <Send size={14} aria-hidden="true" />
-              {t("li_test")}
-            </Button>
-          </div>
-          {notice ? (
-            <div className={`wh-row-result is-${notice.ok ? "success" : "error"} text-xs`} aria-live="polite">{notice.text}</div>
-          ) : null}
         </div>
-      ) : <p className="form-hint">{t("li_not_configured")}</p>}
-    </Card>
+      ) : null}
+    </RowPanel>
   );
 }

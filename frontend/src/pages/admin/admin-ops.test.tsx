@@ -96,16 +96,23 @@ describe("Admin operations screens (settings, users, profile)", () => {
 
     render(wrap(api, <AdminSettingsPage />));
 
-    // General & branding & queueing
+    const open = async (tab: string) => {
+      const back = document.getElementById("settings-back");
+      if (back) await user.click(back);
+      await user.click(document.querySelector(`[data-tab="${tab}"]`) as HTMLElement);
+    };
+
+    // Company, branding & repeated submissions
+    await open("tab-company");
     await screen.findByDisplayValue("Demo Co");
-    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
     await user.click(await screen.findByRole("button", { name: "Remove logo" }));
-    await user.click(document.querySelector('[data-tab="tab-duplicates"]') as HTMLElement);
-    await user.click(screen.getByRole("button", { name: "Save queueing" }));
+    await open("tab-duplicates");
+    await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(settingsPatched.length).toBeGreaterThanOrEqual(2));
 
     // Products CRUD
-    await user.click(document.querySelector('[data-tab="tab-products"]') as HTMLElement);
+    await open("tab-products");
     await user.click(document.getElementById("add-product-btn") as HTMLElement);
     await user.type(document.getElementById("p-name") as HTMLElement, "Wdrożenie ERP");
     await user.type(document.getElementById("p-name-en") as HTMLElement, "ERP rollout");
@@ -120,16 +127,16 @@ describe("Admin operations screens (settings, users, profile)", () => {
     await waitFor(() => expect(products).toHaveLength(0));
 
     // Stages, Tiers, Fields, Blocks tabs
-    await user.click(document.querySelector('[data-tab="tab-stages"]') as HTMLElement);
+    await open("tab-stages");
     await user.click(screen.getByRole("button", { name: "Add stage" }));
     await user.type(document.getElementById("new-stage-name") as HTMLElement, "Demo{Enter}");
     await waitFor(() => expect(stageAdded).toBe(true));
 
-    await user.click(document.querySelector('[data-tab="tab-tiers"]') as HTMLElement);
+    await open("tab-tiers");
     await screen.findByDisplayValue("Srebro");
-    await user.click(document.querySelector('[data-tab="tab-fields"]') as HTMLElement);
+    await open("tab-fields");
     await screen.findByDisplayValue("Budżet");
-    await user.click(document.querySelector('[data-tab="tab-blocks"]') as HTMLElement);
+    await open("tab-blocks");
     await user.click(screen.getByRole("button", { name: "Check now" }));
     await waitFor(() => expect(blockRan).toBe(true));
   });

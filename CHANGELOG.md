@@ -14,6 +14,21 @@ Database migration `0031_lead_inbox` is applied automatically on start.
   one, by its AI model. The partner checks the draft and submits it. The operator connects a mailbox
   with `tools.instance … inbox` or `PARTNERTYPE_INBOX_*`; the administrator switches it on in
   Settings › Integrations.
+- The producer decides where each optional field of the lead form stands (Settings › Lead form):
+  required, at the start, under "Add details", or hidden. The rule holds for the form, the AI
+  assistant and the lead inbox.
+- Leads: a **Columns** menu with twelve columns to show or hide, remembered in the browser.
+
+### Changed
+
+- The lead form opens with six fields: company, tax number, contact, e-mail, product and value.
+  **Website and quantity are now optional**; set them to "required" in Settings › Lead form to keep
+  the previous rule. An empty quantity counts as 1.
+- Settings are one list in four groups, Affiliate has three tabs (Orders, Links and codes,
+  Settings), Integrations is four rows, and Commissions are three steps: to approve, to pay, paid.
+- A partner's own rate and bonuses moved from Commissions to the partner's details.
+- Explanations under fields are shorter, and the smallest text is 12 px with a stronger grey.
+- On a phone, leads and commissions are cards instead of a table that scrolls sideways.
 
 ### Fixed
 

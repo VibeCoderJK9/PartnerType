@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { User } from "../../../api/types";
 import { Button, SelectInput, TextInput } from "../../../components/FormControls";
 import { useI18n } from "../../../i18n";
@@ -11,10 +11,12 @@ export const NO_FILTERS = {
 };
 export type Filters = typeof NO_FILTERS;
 
-export function LeadFilters({ filters, partners, onChange }: {
+export function LeadFilters({ filters, partners, onChange, children }: {
   filters: Filters;
   partners: User[];
   onChange: (patch: Partial<Filters>) => void;
+  /** Stands after the buttons of the bar. */
+  children?: ReactNode;
 }) {
   const { t } = useI18n();
   const labels = useLeadLabels();
@@ -44,6 +46,7 @@ export function LeadFilters({ filters, partners, onChange }: {
         {active || open ? (
           <Button id="filter-clear-btn" variant="ghost" size="sm" onClick={() => onChange(NO_FILTERS)}>{t("wyczysc_filtry")}</Button>
         ) : null}
+        {children}
       </div>
       <div id="filter-panel" className={`filter-panel ${open ? "open" : ""}`.trim()}>
         <div className="filter-group">

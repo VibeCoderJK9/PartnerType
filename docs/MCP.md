@@ -21,14 +21,14 @@ operator and their AI agent.
 
 ## Switching it on (administrator)
 
-Settings › **Integrations**:
+Settings › **Integrations**, row **Claude and ChatGPT**:
 
-1. **GDPR.** Tick the confirmation that data will go to the AI provider the company chose
-   (Anthropic processes it outside the EU). Without it the "Enable integrations" switch is locked,
-   and the server refuses to enable it anyway. Use a Claude business plan with a data processing
-   agreement.
-2. **Enable integrations.** The instance's MCP address appears, with a "Copy address" button.
-3. **Partners.** The "Partners can connect too" switch is off by default. Through Claude a partner
+1. **Switch on.** Press the button and tick the confirmation that data will go to the AI provider
+   the company chose (Anthropic and OpenAI process it outside the EU). The server refuses to switch
+   integrations on without it. Use a business plan with a data processing agreement.
+2. **How to connect.** Press **Change** in the row: the instance's MCP address is there, with a
+   "Copy" button.
+3. **Partners.** The "Partners may connect too" switch is off by default. Through Claude a partner
    sees only their own data.
 4. **Data scope.** Always visible: client company, value, product, quantity, stage, registration
    status, partner (the partner's company) and dates. Five groups are off by default: contact
@@ -119,8 +119,8 @@ administrators and managers. A `link_id` with an empty `link_name` is the partne
 `attribution` is empty for an order an administrator assigned by hand, for the renewals of its
 subscription and for an order without a partner. A link that belongs to another partner reads as
 an empty `link_id` and `link_name`. Link names are text written by partners and arrive inside
-`untrusted_data` next to `security_note`. Review reasons stay in **Affiliate › Sales from
-referrals** for administrators and managers.
+`untrusted_data` next to `security_note`. Review reasons stay in **Affiliate ›
+Orders** for administrators and managers.
 
 Someone else's lead looks exactly like a lead that does not exist (404 / "not found"), and a tool
 the role may not use gives the same error as an unknown tool. The gateway never shows partner
@@ -150,7 +150,7 @@ as "Limit exceeded" in the call log and in the "Refusals" column.
 
 ## Call log (what the gateway records)
 
-Settings › Integrations shows the call log and usage for the last 30 days. One row is: time,
+Settings › Integrations › Claude and ChatGPT shows the call log and usage for the last 30 days. One row is: time,
 connection (key or OAuth), user, surface (`mcp` / `api_v1`), the operation **name** (tool or route
 template, e.g. `/leads/{id}`), response code, outcome (`ok`, `error`, `denied`, `rate_limited`),
 number of records returned and duration.
@@ -192,7 +192,7 @@ audit log.
 | Symptom | Cause | What to do |
 |---|---|---|
 | 401, Claude asks to reconnect | key expired or revoked; connection revoked or older than 90 days; "Sign out everywhere", password reset or change | create a new key or click "Connect" again |
-| 403 `integrations_disabled`; `/.well-known/…` documents give 404 | integrations are off | administrator: Settings › Integrations › Enable integrations |
+| 403 `integrations_disabled`; `/.well-known/…` documents give 404 | integrations are off | administrator: Settings › Integrations › Claude and ChatGPT › Switch on |
 | 403 `partners_disabled` | a partner, and the producer does not let partners connect | administrator: the partners switch in Integrations |
 | 403 `mfa_setup_required` | the role requires two-factor sign-in and the user has not set it up | set up the second factor in the profile, then connect again |
 | 403 `forbidden_tool` (`/api/v1`) or "Unknown tool" (MCP) | operation not available to the role | see the role table above |

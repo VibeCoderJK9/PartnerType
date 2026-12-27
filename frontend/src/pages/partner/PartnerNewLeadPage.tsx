@@ -8,7 +8,7 @@ import { Button, Card, EmptyState } from "../../components/FormControls";
 import { useToast } from "../../components/Toast";
 import { useI18n } from "../../i18n";
 import { formKeys, formValues, type LeadDraft } from "../../leads/draft";
-import { focusFirstInvalid, LeadFormFields, useLeadForm } from "../../leads/LeadForm";
+import { focusFirstInvalid, LeadFormFields, useLeadForm, type Places } from "../../leads/LeadForm";
 import { messageOf } from "../../leads/model";
 import { DraftMail } from "./leads/DraftMail";
 
@@ -37,6 +37,7 @@ function NewLead({ draftId }: { draftId: string | null }) {
 
   const [products, setProducts] = useState<Product[]>([]);
   const [fields, setFields] = useState<LeadField[]>([]);
+  const [places, setPlaces] = useState<Places>({});
   const [version, setVersion] = useState<string | null>(null);
   const [rate, setRate] = useState<number | null>(null);
   const [duplicate, setDuplicate] = useState<Precheck | null>(null);
@@ -80,8 +81,9 @@ function NewLead({ draftId }: { draftId: string | null }) {
       api.get<T>(path).then((data) => { if (active) use(data); }).catch(() => undefined);
     void read<{ products?: Product[] }>("/api/products", (data) =>
       setProducts((data.products ?? []).filter((product) => product.active && product.offered)));
-    void read<{ fields?: LeadField[]; version?: string }>("/api/lead-fields", (data) => {
+    void read<{ fields?: LeadField[]; version?: string; standard?: Places }>("/api/lead-fields", (data) => {
       setFields((data.fields ?? []).filter((field) => field.active));
+      setPlaces(data.standard ?? {});
       setVersion(data.version ?? null);
     });
     if (userId) {
@@ -97,7 +99,7 @@ function NewLead({ draftId }: { draftId: string | null }) {
     const nip = state.form.nip.trim();
     const website = state.form.website.trim();
     const key = `${nip}|${website}`;
-    if (!/^\d{10}$/.test(nip) || !website || key === checked.current) return;
+    if (!/^\d{10}$/.test(nip) || key === checked.current) return;
     checked.current = key;
     let found: Precheck | null = null;
     try {
@@ -121,7 +123,7 @@ function NewLead({ draftId }: { draftId: string | null }) {
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (submitting || blocked) return;
-    const body = state.read(fields);
+    const body = state.read(fields, places);
     if (!body) {
       showToast("error", t("pt_fill_required"), t("pt_fill_starred"));
       focusFirstInvalid("new-lead-form");
@@ -172,7 +174,7 @@ function NewLead({ draftId }: { draftId: string | null }) {
         {opened ? <DraftMail draft={opened} onDiscard={discard} /> : null}
         <Card title={t("dane_klienta")}>
           <form id="new-lead-form" onSubmit={(e) => void submit(e)} noValidate>
-            <LeadFormFields state={state} prefix="lead" products={products} fields={fields}
+            <LeadFormFields state={state} prefix="lead" products={products} fields={fields} places={places}
               onIdentityBlur={() => void checkDuplicate()} />
 
             {duplicate ? (
@@ -186,7 +188,7 @@ function NewLead({ draftId }: { draftId: string | null }) {
               </div>
             ) : null}
 
-            <p className="text-sm text-secondary">
+            <p className="commission-line text-secondary">
               {t("pt_estimated_commission")}:{" "}
               <strong id="commission-preview">{commission === null ? "—" : formatCurrency(commission)}</strong>
               {rate === null ? null : (

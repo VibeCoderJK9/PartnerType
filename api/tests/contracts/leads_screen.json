@@ -143,6 +143,7 @@
         "partner_editable": true
       }
     ],
+    "field_places": {"client_phone": "details", "website": "details", "quantity": "details", "sector": "details", "notes": "details"},
     "field_schema": [
       {
         "id": 1,
@@ -172,7 +173,8 @@
         "revision": 0
       }
     ],
-    "version": "1-0"
+    "version": "1-0-ddddd",
+    "standard": {"client_phone": "details", "website": "details", "quantity": "details", "sector": "details", "notes": "details"}
   },
   "precheck": {
     "duplicate": true,

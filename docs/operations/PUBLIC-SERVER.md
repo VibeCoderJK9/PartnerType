@@ -60,7 +60,7 @@ python3 -m tools.instance --env production --id my-company mail-test --to you@yo
 ```
 
 - **The invitation link works once and is valid for 7 days.**
-- **Partners register through a link** the owner finds in Settings → General → "Partner links".
+- **Partners register through a link** the owner finds in Settings → "Partner links and terms".
 
 ## What this guide does not cover
 

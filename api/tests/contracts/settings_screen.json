@@ -14,7 +14,12 @@
     "lead_queue_max": "3",
     "lead_action_days": "2",
     "mfa_required_for_staff": "0",
-    "partner_terms_url": ""
+    "partner_terms_url": "",
+    "lead_form_client_phone": "details",
+    "lead_form_website": "details",
+    "lead_form_quantity": "details",
+    "lead_form_sector": "details",
+    "lead_form_notes": "details"
   },
   "branding": {"company_name": "Demo Co", "logo_version": "abc123", "partner_terms_url": null},
   "tier": {"id": 1, "name": "Srebro", "name_en": "Silver", "base_rate": 6, "color": "#999999", "sort_order": 0, "active": 1, "created_at": "2026-01-01T00:00:00"},
@@ -30,10 +35,15 @@
   },
   "block_run": {"result": {"checked": 3, "reminded": 1}},
   "writes": {
-    "general": {
-      "company_name": "New Co", "company_email": "hello@example.test", "company_url": "https://example.test",
-      "partner_terms_url": "", "currency": "PLN", "lead_auto_commission": "1", "lead_action_days": "5",
-      "mfa_required_for_staff": "1"
+    "company": {
+      "company_name": "New Co", "company_email": "hello@example.test", "company_url": "https://example.test", "currency": "PLN"
+    },
+    "links": {"partner_terms_url": "https://example.test/terms"},
+    "security": {"mfa_required_for_staff": "1"},
+    "decision": {"lead_auto_commission": "1", "lead_action_days": "5"},
+    "lead_form": {
+      "lead_form_client_phone": "start", "lead_form_website": "required", "lead_form_quantity": "details",
+      "lead_form_sector": "details", "lead_form_notes": "hidden"
     },
     "queue": {"lead_duplicate_policy": "reject", "lead_queue_shares": "100,40,0", "lead_queue_max": "3"},
     "stage": {"name": "Oferta", "name_en": "Offer", "color": "#6246ea"},
