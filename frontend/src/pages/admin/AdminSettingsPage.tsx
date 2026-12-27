@@ -7,6 +7,7 @@ import { Button, Card, FormField, SelectInput, TextInput } from "../../component
 import { Modal } from "../../components/Modal";
 import { useToast } from "../../components/Toast";
 import { useI18n } from "../../i18n";
+import { AdminLeadInboxPanel } from "./AdminLeadInboxPanel";
 import { AdminWebhooksPanel } from "./AdminWebhooksPanel";
 import { IntegrationsTab } from "./integrations/IntegrationsTab";
 import { BlocksSettings } from "./settings/BlocksSettings";
@@ -306,6 +307,7 @@ export function AdminSettingsPage() {
       >
         <div className="stack-md">
           {integrations ? <IntegrationsTab settings={integrations} onSettings={setIntegrations} /> : null}
+          <AdminLeadInboxPanel />
           <AdminWebhooksPanel />
         </div>
       </section>

@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import type { Lead, LeadField, Product } from "../../api/types";
+import { ApiError } from "../../api/client";
 import { useAuth } from "../../auth/AuthContext";
 import { AppShell } from "../../components/AppShell";
-import { Button, Card } from "../../components/FormControls";
+import { Button, Card, EmptyState } from "../../components/FormControls";
 import { useToast } from "../../components/Toast";
 import { useI18n } from "../../i18n";
+import { formKeys, formValues, type LeadDraft } from "../../leads/draft";
 import { focusFirstInvalid, LeadFormFields, useLeadForm } from "../../leads/LeadForm";
 import { messageOf } from "../../leads/model";
+import { DraftMail } from "./leads/DraftMail";
 
 interface Precheck {
   duplicate: boolean;
@@ -17,7 +20,15 @@ interface Precheck {
   policy: string;
 }
 
+/** The lead form, empty or filled in from an e-mail (?draft=12). */
 export function PartnerNewLeadPage() {
+  const draftId = useSearchParams()[0].get("draft");
+  return <NewLead key={draftId} draftId={draftId} />;
+}
+
+type DraftState = LeadDraft | "none" | "loading" | "gone" | "failed";
+
+function NewLead({ draftId }: { draftId: string | null }) {
   const { user, api } = useAuth();
   const { t, formatCurrency, formatNumber } = useI18n();
   const { showToast } = useToast();
@@ -33,6 +44,35 @@ export function PartnerNewLeadPage() {
   const [submitting, setSubmitting] = useState(false);
   const checked = useRef("");
   const userId = user?.id;
+  const [draft, setDraft] = useState<DraftState>(draftId === null ? "none" : "loading");
+  const opened = typeof draft === "object" ? draft : null;
+  const { fill } = state;
+
+  useEffect(() => {
+    if (draft !== "loading") return;
+    if (!/^\d{1,19}$/.test(draftId ?? "")) {
+      setDraft("gone");
+      return;
+    }
+    let active = true;
+    api.get<{ draft: LeadDraft }>(`/api/lead-drafts/${draftId}`).then(({ draft: found }) => {
+      if (!active) return;
+      fill(formValues(found), formKeys(found.missing));
+      setDraft(found);
+    }).catch((err: unknown) => {
+      if (active) setDraft(err instanceof ApiError && err.status === 404 ? "gone" : "failed");
+    });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fill only sets state
+  }, [api, draft, draftId]);
+
+  // The client from the e-mail is checked for a duplicate like a typed one.
+  useEffect(() => {
+    if (opened) void checkDuplicate();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per opened draft
+  }, [opened]);
 
   useEffect(() => {
     let active = true;
@@ -90,7 +130,7 @@ export function PartnerNewLeadPage() {
     setError("");
     setSubmitting(true);
     try {
-      const { lead } = await api.post<{ lead?: Lead }>("/api/leads", {
+      const { lead } = await api.post<{ lead?: Lead }>(opened ? `/api/lead-drafts/${opened.id}/submit` : "/api/leads", {
         ...body, ...(version === null ? {} : { lead_fields_version: version }),
       });
       showToast("success", t("pt_lead_submitted"), lead ? t("pt_submitted_detail", { id: lead.id }) : "");
@@ -102,8 +142,33 @@ export function PartnerNewLeadPage() {
     }
   }
 
+  async function discard() {
+    try {
+      await api.delete(`/api/lead-drafts/${draftId}`);
+      showToast("success", t("ld_discarded"), "");
+      navigate("/partner/leads");
+    } catch (err) {
+      showToast("error", t("pt_save_failed"), messageOf(err));
+    }
+  }
+
+  if (draft === "loading" || draft === "failed") {
+    return (
+      <AppShell area="partner" heading={t("form_lead_title")}>
+        {draft === "loading" ? (
+          <div className="comments-loading"><span className="spinner" aria-label={t("ld_mail_title")} /></div>
+        ) : (
+          <EmptyState title={t("nie_udalo_sie_zaladowac_danych_sprobuj_ponownie")}
+            action={<Button variant="secondary" size="sm" onClick={() => setDraft("loading")}>{t("sprobuj_ponownie")}</Button>} />
+        )}
+      </AppShell>
+    );
+  }
+
   return (
     <AppShell area="partner" heading={t("form_lead_title")}>
+      {draft === "gone" ? <div className="lead-notice" role="status"><p>{t("ld_gone")}</p></div> : null}
+      {opened ? <DraftMail draft={opened} onDiscard={discard} /> : null}
       <Card title={t("dane_klienta")}>
         <form id="new-lead-form" onSubmit={(e) => void submit(e)} noValidate>
           <LeadFormFields state={state} prefix="lead" products={products} fields={fields}

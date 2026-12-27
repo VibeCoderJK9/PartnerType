@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import leadInbox from "../../../api/tests/contracts/lead_inbox.json";
 import contract from "../../../api/tests/contracts/operations_screens.json";
 import { el, Refusal, show } from "../test/harness";
 import { AdminSettingsPage } from "./admin/AdminSettingsPage";
@@ -29,6 +30,7 @@ describe("Settings › Integrations", () => {
       routes: {
         "GET /api/settings": { settings: {} },
         "GET /api/products": { products: [] },
+        "GET /api/lead-inbox": leadInbox.status,
         "GET /api/webhooks": contract.webhooks,
         [`GET ${SETTINGS}`]: integrations,
         "GET /api/integrations/admin/connections": contract.integration_connections,

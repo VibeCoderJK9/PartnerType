@@ -2,6 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
+import leadInbox from "../../../../api/tests/contracts/lead_inbox.json";
 import operations from "../../../../api/tests/contracts/operations_screens.json";
 import settingsContract from "../../../../api/tests/contracts/settings_screen.json";
 import { createApiClient } from "../../api/client";
@@ -89,6 +90,7 @@ describe("Admin operations screens (settings, users, profile)", () => {
         return settingsContract.block_run;
       },
       "GET /api/integrations/settings": () => operations.integrations,
+      "GET /api/lead-inbox": () => leadInbox.status,
       "GET /api/webhooks": () => operations.webhooks,
     });
 

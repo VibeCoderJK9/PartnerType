@@ -1134,3 +1134,52 @@ td > .text-xs + .btn {
     grid-column: 1 / -1;
   }
 }
+
+/* Drafts read from a partner's e-mails. */
+.lead-drafts {
+  display: flex;
+  flex-direction: column;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lead-draft {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.lead-draft > :first-child {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.lead-draft .badge {
+  white-space: normal;
+}
+
+.lead-draft-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.lead-draft-body {
+  max-height: 320px;
+  margin: 12px 0;
+  padding: 12px 14px;
+  overflow: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md, 8px);
+  background: var(--bg-elevated);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+#lead-drafts,
+#lead-draft-mail {
+  margin-bottom: 20px;
+}

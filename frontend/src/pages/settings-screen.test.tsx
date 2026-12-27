@@ -2,6 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import leadInbox from "../../../api/tests/contracts/lead_inbox.json";
 import operations from "../../../api/tests/contracts/operations_screens.json";
 import contract from "../../../api/tests/contracts/settings_screen.json";
 import { createApiClient } from "../api/client";
@@ -39,6 +40,7 @@ function show(refused: Record<string, string> = {}) {
     "GET /api/lead-fields": { fields: [contract.lead_field] },
     "GET /api/registration-fields": { fields: [contract.registration_field] },
     "GET /api/blocks": { blocks: [contract.block] },
+    "GET /api/lead-inbox": leadInbox.status,
     "GET /api/webhooks": operations.webhooks,
     "POST /api/blocks/inactive_partner/run": contract.block_run,
   };

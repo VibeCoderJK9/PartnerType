@@ -8,6 +8,7 @@ import { Modal } from "../../components/Modal";
 import { useI18n } from "../../i18n";
 import { orderStages } from "../../leads/model";
 import { AnswerForm } from "./leads/AnswerForm";
+import { LeadDrafts } from "./leads/LeadDrafts";
 import { PartnerLeadDetail } from "./leads/PartnerLeadDetail";
 import { RegistrationTable } from "./leads/RegistrationTable";
 import { SalesBoard } from "./leads/SalesBoard";
@@ -92,6 +93,7 @@ export function PartnerLeadsPage() {
       heading={t("nav_my_leads")}
       headerActions={<Link className="btn btn-primary btn-sm" to="/partner/new-lead">{t("nav_new_lead")}</Link>}
     >
+      <LeadDrafts />
       <Card>
         <div className="view-toggle lead-views">
           {(["sales", "registration"] as const).map((name) => (
