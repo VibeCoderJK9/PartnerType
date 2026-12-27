@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import pytest
 from api.config import Config
-from tools.instance import create
+from tools.instance import apply_inbox, create
 
 
 def args(**overrides):
@@ -488,7 +488,7 @@ def lifecycle_instance(tmp_path,**state):
     return root
 
 
-@pytest.mark.parametrize('command',[['upgrade','--image','sha256:'+'b'*64],['mail'],
+@pytest.mark.parametrize('command',[['upgrade','--image','sha256:'+'b'*64],['mail'],['inbox'],
                                      ['migrate'],['start'],['restore','x.age','--identity','k'],
                                      ['model'],['maintenance'],
                                      ['knowledge-quota','--default']])
@@ -849,3 +849,46 @@ def test_no_ai_and_shared_ai_exclude_each_other(tmp_path,monkeypatch):
     with pytest.raises(SystemExit):
         run_cli(monkeypatch,tmp_path,'create','--name','A','--email','o@example.test','--base-url','https://a.example.test',
                 '--port','18001','--image','sha256:'+'a'*64,'--edge','--no-ai','--shared-ai','--prepare-only')
+
+
+def _instance_with_inbox(root, **inbox):
+    create(args(),root/'a')
+    (root/'a'/'inbox.json').write_text(json.dumps({'host':'imap.provider.test','user':'leads@producer.test',**inbox}))
+    (root/'a'/'inbox_password').write_text('synthetic-inbox-secret\n')
+    return root/'a'
+
+
+def test_the_lead_inbox_belongs_to_one_instance(tmp_path):
+    root=tmp_path/'staging'
+    directory=_instance_with_inbox(root,authserv_id='mx.provider.test')
+    create(args(id='producer-b',port=9443,base_url='https://b.localhost:9443'),root/'b')
+    apply_inbox(directory);apply_inbox(root/'b')
+    one,other=(json.loads((root/name/'compose.json').read_text()) for name in 'ab')
+    environment=one['services']['app']['environment']
+    assert environment['PARTNERTYPE_INBOX_HOST']=='imap.provider.test'
+    assert environment['PARTNERTYPE_INBOX_AUTHSERV_ID']=='mx.provider.test'
+    assert environment['PARTNERTYPE_INBOX_PASSWORD_FILE']=='/run/secrets/inbox_password'
+    assert 'synthetic-inbox-secret' not in json.dumps(one)
+    assert (directory/'secrets'/'inbox_password').read_text()=='synthetic-inbox-secret'
+    assert 'inbox_password' in one['services']['app']['secrets'] and 'inbox_password' in one['secrets']
+    assert 'INBOX' not in json.dumps(other)
+    create(args(),directory)  # re-running create stays idempotent with an inbox set
+
+
+def test_removing_the_inbox_file_disconnects_the_mailbox(tmp_path):
+    directory=_instance_with_inbox(tmp_path/'staging')
+    apply_inbox(directory)
+    (directory/'inbox.json').unlink()
+    apply_inbox(directory)
+    document=json.loads((directory/'compose.json').read_text())
+    assert 'inbox_password' not in document['secrets']
+    assert not [name for name in document['services']['app']['environment'] if 'INBOX' in name]
+    assert not (directory/'secrets'/'inbox_password').exists()
+
+
+@pytest.mark.parametrize('change',[{'host':''},{'user':''},{'password':'x'},{'tls':'off'}])
+def test_a_wrong_inbox_file_is_refused_and_changes_nothing(tmp_path,change):
+    directory=_instance_with_inbox(tmp_path/'staging',**change)
+    before=(directory/'compose.json').read_text()
+    with pytest.raises(ValueError,match='inbox.json'):apply_inbox(directory)
+    assert (directory/'compose.json').read_text()==before
