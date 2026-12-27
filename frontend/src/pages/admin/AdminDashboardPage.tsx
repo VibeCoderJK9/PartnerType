@@ -188,7 +188,7 @@ function RecentLeads({ leads, onLead }: { leads: Lead[]; onLead: (lead: Lead) =>
                     </td>
                     <td data-label={t("col_date")}>
                       <div className="nowrap">{labels.date(lead.created_at)}</div>
-                      <div className="text-xs text-tertiary">{lead.partner_name}</div>
+                      <div className="text-xs text-tertiary nowrap">{lead.partner_name}</div>
                     </td>
                     {staff ? (
                       <td className="cell-actions">

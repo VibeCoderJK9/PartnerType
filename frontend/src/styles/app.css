@@ -1481,7 +1481,7 @@ td > .text-xs + .btn {
   }
 
   .table-cards-phone :is(th, td) {
-    padding-inline: 10px;
+    padding-inline: 8px;
   }
 }
 

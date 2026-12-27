@@ -193,7 +193,7 @@ export function AdminAuditPage() {
                             {log.ip ? <div className="text-xs text-tertiary">{log.ip}</div> : null}
                           </td>
                           <td data-label={t("audit_who")}>
-                            <div className="cell-primary">{log.user_name || "—"}</div>
+                            <div className="cell-primary nowrap">{log.user_name || "—"}</div>
                             <div className="text-xs text-tertiary">{ROLE_LABELS[role] ? t(ROLE_LABELS[role]) : role}</div>
                           </td>
                           <td data-label={t("audit_change")}>
