@@ -157,12 +157,11 @@ function RecentLeads({ leads, onLead }: { leads: Lead[]; onLead: (lead: Lead) =>
       {leads.length === 0 ? (
         <EmptyState title={t("dash_empty_title")} description={t("dash_empty_body")} />
       ) : (
-        <div className="table-scroll">
-          <table className="data-table">
+        <div className="table-scroll table-cards table-cards-phone">
+          <table className="data-table card-table">
             <thead>
               <tr>
-                <th>{t("col_client")}</th>
-                <th>{t("col_partner")}</th>
+                <th className="cell-client">{t("col_client")}</th>
                 <th>{t("col_value")}</th>
                 <th>{t("col_status")}</th>
                 <th>{t("col_date")}</th>
@@ -179,18 +178,20 @@ function RecentLeads({ leads, onLead }: { leads: Lead[]; onLead: (lead: Lead) =>
                       navigate(`/admin/leads?lead=${encodeURIComponent(lead.id)}`);
                     }}
                   >
-                    <td>
-                      <div className="cell-primary">{lead.client_name}</div>
-                      <div className="text-xs text-tertiary">{`${lead.company} · ${lead.id}`}</div>
+                    <td className="cell-client">
+                      <div className="cell-primary">{lead.company || lead.client_name}</div>
+                      <div className="text-xs text-tertiary">{lead.client_name}</div>
                     </td>
-                    <td>{lead.partner_name || "—"}</td>
-                    <td className="cell-primary nowrap">{formatCurrency(lead.value)}</td>
-                    <td>
+                    <td data-label={t("col_value")}><span className="cell-primary nowrap">{formatCurrency(lead.value)}</span></td>
+                    <td data-label={t("col_status")}>
                       <RegistrationBadge lead={lead} />
                     </td>
-                    <td className="text-tertiary nowrap">{labels.date(lead.created_at)}</td>
+                    <td data-label={t("col_date")}>
+                      <div className="nowrap">{labels.date(lead.created_at)}</div>
+                      <div className="text-xs text-tertiary">{lead.partner_name}</div>
+                    </td>
                     {staff ? (
-                      <td>
+                      <td className="cell-actions">
                         <div className="row-actions">
                           <DecisionButtons lead={lead} busy={busy} onDecide={(action) => void run(lead, action)} />
                         </div>
@@ -199,7 +200,7 @@ function RecentLeads({ leads, onLead }: { leads: Lead[]; onLead: (lead: Lead) =>
                   </tr>
                   {asking?.id === lead.id ? (
                     <tr>
-                      <td colSpan={6}>
+                      <td colSpan={5}>
                         {asking.action === "reject" ? (
                           <RejectForm busy={busy} onSend={(message) => void run(lead, "reject", message)} />
                         ) : (
@@ -237,7 +238,7 @@ function Activity({ leads, stages }: { leads: Lead[]; stages: LeadStage[] }) {
               </div>
               <div className="activity-body">
                 <div className="activity-text">
-                  {`Lead ${lead.id} (${lead.client_name}) — ${stage ? labels.stage(stage) : labels.registration(lead.registration_status)}`}
+                  {`${lead.company || lead.client_name} — ${stage ? labels.stage(stage) : labels.registration(lead.registration_status)}`}
                 </div>
                 <div className="activity-time">{`${labels.date(lead.created_at)} · ${lead.partner_name ?? ""}`}</div>
               </div>
@@ -271,14 +272,8 @@ function TopPartners({ partners }: { partners: TopPartner[] }) {
                 <div className="partner-card-name">{company}</div>
               </div>
               <div className="partner-card-stats">
-                <div className="partner-stat">
-                  <div className="partner-stat-value">{partner.accepted_leads}</div>
-                  <div className="partner-stat-label">{t("kpi_accepted")}</div>
-                </div>
-                <div className="partner-stat">
-                  <div className="partner-stat-value">{formatCurrency(partner.total_earnings)}</div>
-                  <div className="partner-stat-label">{t("kpi_commissions")}</div>
-                </div>
+                <span>{`${t("kpi_accepted")}: `}<strong>{partner.accepted_leads}</strong></span>
+                <span>{`${t("kpi_commissions")}: `}<strong>{formatCurrency(partner.total_earnings)}</strong></span>
               </div>
             </Link>
           );

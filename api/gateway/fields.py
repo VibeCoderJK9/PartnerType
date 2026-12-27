@@ -7,7 +7,7 @@ row and deletes keys -- with a delete-list, every column added to `leads`
 later would leak by default.
 
 `base` is always on. The administrator switches the other groups on in
-Settings › Integrations; all of them are off by default.
+Settings › Connections; all of them are off by default.
 Payout data, partner earnings and settlement fields are in no group at all and
 therefore can never be exposed.
 """

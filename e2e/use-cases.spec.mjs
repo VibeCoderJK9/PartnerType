@@ -101,8 +101,8 @@ test.describe('Stories of a producer and its partners', () => {
     const win = admin.locator('#wins-tbody tr', { hasText: company });
     await expect(money(win, 3637.5)).toBeVisible();
     await win.locator('input[type="checkbox"]').check();
-    admin.on('dialog', (dialog) => dialog.accept());
     await admin.locator('#confirm-wins-btn').click();
+    await admin.locator('#ask-yes').click();
     await expect(win).toHaveCount(0);
 
     // With the 300 in cash the payment is 3937.50.
@@ -110,6 +110,7 @@ test.describe('Stories of a producer and its partners', () => {
     const owed = admin.locator('#settlement-tbody tr', { hasText: name });
     await expect(money(owed, 3937.5)).toBeVisible();
     await owed.getByRole('button', { name: t(lang, 'cm_paid') }).click();
+    await admin.locator('#ask-yes').click();
     await expect(owed).toHaveCount(0);
 
     await visit(marta, '/partner/earnings');

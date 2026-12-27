@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { AuthProvider, canAccessAdminSection, isPartnerRole, safePostLoginTarget, useAuth } from "./auth/AuthContext";
+import { AskProvider } from "./components/Ask";
 import { ToastProvider } from "./components/Toast";
 import { I18nProvider, useI18n } from "./i18n";
 import { AdminAffiliatePage } from "./pages/admin/AdminAffiliatePage";
@@ -50,7 +51,7 @@ export function App() {
   return (
     <I18nProvider>
       <ThemeProvider>
-        <ToastProvider>
+        <ToastProvider><AskProvider>
           <AuthProvider>
             <BrowserRouter>
               <Routes>
@@ -109,7 +110,7 @@ export function App() {
               </Routes>
             </BrowserRouter>
           </AuthProvider>
-        </ToastProvider>
+        </AskProvider></ToastProvider>
       </ThemeProvider>
     </I18nProvider>
   );

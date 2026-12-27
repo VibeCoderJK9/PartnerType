@@ -156,7 +156,7 @@ function NewLead({ draftId }: { draftId: string | null }) {
 
   if (draft === "loading" || draft === "failed") {
     return (
-      <AppShell area="partner" heading={t("form_lead_title")}>
+      <AppShell area="partner" heading={t("nav_new_lead")}>
         {draft === "loading" ? (
           <div className="comments-loading"><span className="spinner" aria-label={t("ld_mail_title")} /></div>
         ) : (
@@ -168,7 +168,7 @@ function NewLead({ draftId }: { draftId: string | null }) {
   }
 
   return (
-    <AppShell area="partner" heading={t("form_lead_title")}>
+    <AppShell area="partner" heading={t("nav_new_lead")}>
       {draft === "gone" ? <div className="lead-notice" role="status"><p>{t("ld_gone")}</p></div> : null}
       <div className={opened ? "lead-draft-check" : undefined}>
         {opened ? <DraftMail draft={opened} onDiscard={discard} /> : null}

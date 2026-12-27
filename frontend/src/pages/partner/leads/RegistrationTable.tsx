@@ -32,7 +32,7 @@ export function RegistrationTable({ leads, hasOthers, onOpen, onAnswer }: {
 
   const columns: Column<Lead>[] = [
     {
-      key: "client", header: t("klient_firma"), render: (lead) => (
+      key: "client", className: "cell-client", header: t("klient_firma"), render: (lead) => (
         <>
           <div className="cell-primary">{lead.company}</div>
           <div className="text-xs text-tertiary">{lead.client_name} · {lead.id}</div>
@@ -86,7 +86,7 @@ export function RegistrationTable({ leads, hasOthers, onOpen, onAnswer }: {
           ))}
         </SelectInput>
       </div>
-      <DataTable rows={shown} columns={columns} rowKey={(lead) => lead.id} tbodyId="leads-tbody"
+      <DataTable cards rows={shown} columns={columns} rowKey={(lead) => lead.id} tbodyId="leads-tbody"
         emptyText={t("leads_empty_filtered_title")} />
     </>
   );

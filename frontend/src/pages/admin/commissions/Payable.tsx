@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useAuth } from "../../../auth/AuthContext";
+import { useAsk } from "../../../components/Ask";
 import { DataTable, type Column } from "../../../components/DataTable";
 import { Button, Card } from "../../../components/FormControls";
 import { useToast } from "../../../components/Toast";
@@ -45,11 +46,12 @@ export function Payable({ partners, onChanged }: { partners: OutstandingPartner[
   const { t, formatCurrency } = useI18n();
   const period = usePeriod();
   const { showToast } = useToast();
+  const ask = useAsk();
   const [busy, setBusy] = useState(false);
 
   async function pay({ partner, amount, period_type, period_key }: Row) {
     const question = t("cm_mark_paid_q", { amount: formatCurrency(amount), name: partner.name, period: period(period_key) });
-    if (!window.confirm(question)) return;
+    if (!(await ask({ text: question, action: t("cm_mark_paid") }))) return;
     setBusy(true);
     try {
       await api.post("/api/payouts", { partner_id: partner.partner_id, period_type, period_key });

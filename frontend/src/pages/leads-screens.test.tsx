@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import contract from "../../../api/tests/contracts/leads_screen.json";
 import { createApiClient } from "../api/client";
 import { AuthProvider } from "../auth/AuthContext";
+import { AskProvider } from "../components/Ask";
 import { ToastProvider } from "../components/Toast";
 import { I18nProvider } from "../i18n";
 import { ThemeProvider } from "../theme/ThemeContext";
@@ -73,11 +74,11 @@ function show(page: "admin" | "partner" | "new", {
     <MemoryRouter initialEntries={[url]}>
       <I18nProvider initialLang="en">
         <ThemeProvider initialTheme="light">
-          <ToastProvider>
+          <ToastProvider><AskProvider>
             <AuthProvider apiClientOverride={api}>
               <Page />
             </AuthProvider>
-          </ToastProvider>
+          </AskProvider></ToastProvider>
         </ThemeProvider>
       </I18nProvider>
     </MemoryRouter>,
@@ -224,11 +225,12 @@ describe("Admin leads list", () => {
     const { user } = show("admin");
     await user.click(within(await rowOf("Acme Cloud")).getByRole("button", { name: "Acme Cloud" }));
     await waitFor(() => expect(el("lead-modal")).toHaveClass("show"));
+    await waitFor(() => expect(el("lead-modal-title")).toHaveTextContent("Acme Cloud"));
   });
 
   it("accepts from the row", async () => {
     const { user, written } = show("admin");
-    await user.click(within(await rowOf("Acme Cloud")).getByRole("button", { name: "Confirm" }));
+    await user.click(within(await rowOf("Acme Cloud")).getByRole("button", { name: "Accept" }));
     await waitFor(() => expect(written()).toHaveLength(1));
     expect(written()[0]).toMatchObject({ path: `${URL_OF}/registration`, body: { ...writes.accept, ...envelope("accept") } });
   });
@@ -246,7 +248,7 @@ describe("Admin leads list", () => {
   it("offers undo on a rejected lead and no decision on an accepted one", async () => {
     const { user, written } = show("admin", { lead: { registration_status: "rejected", revision: 4 } });
     const row = within(await rowOf("Acme Cloud"));
-    expect(row.queryByRole("button", { name: "Confirm" })).toBeNull();
+    expect(row.queryByRole("button", { name: "Accept" })).toBeNull();
     await more(user, "Undo rejection");
     await waitFor(() => expect(written()[0]?.body).toEqual({ ...writes.undo_reject, ...envelope("undo_reject", 4) }));
   });
@@ -512,6 +514,7 @@ describe("Partner sales board", () => {
   it("moves a card with the select, with the version it was read at", async () => {
     const { user, written } = show("partner", { lead: ACCEPTED });
     const box = within(await card());
+    expect(box.queryByRole("button", { name: "Change stage" })).toBeNull();
     await user.selectOptions(box.getByRole("combobox"), "offer");
     await user.click(box.getByRole("button", { name: "Change stage" }));
     await waitFor(() => expect(written()[0]).toMatchObject({

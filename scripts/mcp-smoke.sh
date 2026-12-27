@@ -53,7 +53,7 @@ esac
 BASE=${1%/}
 
 if [ -z "${PARTNERTYPE_KEY:-}" ]; then
-    echo "Refused: no key. Set the PARTNERTYPE_KEY variable (a key from Settings › Integrations)." >&2
+    echo "Refused: no key. Set the PARTNERTYPE_KEY variable (a key from Settings › Connections)." >&2
     usage
     exit 2
 fi

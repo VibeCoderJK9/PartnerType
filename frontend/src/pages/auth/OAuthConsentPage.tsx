@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError } from "../../api/client";
-import type { OAuthConsentRequest } from "../../api/types";
+import type { BrandingInfo, OAuthConsentRequest } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import { Button, Card, StatusBadge } from "../../components/FormControls";
 import { useI18n } from "../../i18n";
+import { AccountPage } from "./AccountPage";
 import { ROLE_LABELS } from "../admin/audit/roles";
 
 /** Refusals the person can act on. A missing request reads as an expired one. */
@@ -33,7 +34,8 @@ const OAUTH_REQ_RE = /^[A-Za-z0-9_-]{32,64}$/;
 
 export function OAuthConsentPage() {
   const { api, user } = useAuth();
-  const { lang, languages, setLang, t } = useI18n();
+  const { t } = useI18n();
+  const [branding, setBranding] = useState<BrandingInfo | null>(null);
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const reqId = params.get("req") || "";
@@ -44,6 +46,10 @@ export function OAuthConsentPage() {
   const [mfaNeeded, setMfaNeeded] = useState(false);
   const [working, setWorking] = useState(false);
   const [leaving, setLeaving] = useState(false);
+
+  useEffect(() => {
+    api.get<BrandingInfo>("/api/branding").then(setBranding).catch(() => undefined);
+  }, [api]);
 
   useEffect(() => {
     if (!OAUTH_REQ_RE.test(reqId)) {
@@ -93,25 +99,8 @@ export function OAuthConsentPage() {
   }
 
   return (
-    <main className="main-content" style={{ maxWidth: 600, margin: "40px auto" }}>
-      <Card
-        title={t("oauth_title")}
-        actions={
-          <div className="lang-switcher">
-            {languages.map((code) => (
-              <button
-                key={code}
-                type="button"
-                className={`lang-btn lang-switcher-btn ${lang === code ? "active" : ""}`.trim()}
-                data-lang={code}
-                onClick={() => setLang(code)}
-              >
-                {code.toUpperCase()}
-              </button>
-            ))}
-          </div>
-        }
-      >
+    <AccountPage branding={branding}>
+      <Card title={t("oauth_title")}>
         <p className="text-sm text-secondary" style={{ marginBottom: 16 }}>
           {t("oauth_intro")}
         </p>
@@ -181,6 +170,6 @@ export function OAuthConsentPage() {
           </div>
         )}
       </Card>
-    </main>
+    </AccountPage>
   );
 }

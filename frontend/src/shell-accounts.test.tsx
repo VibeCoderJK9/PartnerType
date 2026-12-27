@@ -10,6 +10,7 @@ import contract from "../../api/tests/contracts/shell_accounts.json";
 import { createApiClient } from "./api/client";
 import { AuthProvider } from "./auth/AuthContext";
 import { AppShell } from "./components/AppShell";
+import { AskProvider } from "./components/Ask";
 import { ToastProvider } from "./components/Toast";
 import { I18nProvider } from "./i18n";
 import { AdminSettingsPage } from "./pages/admin/AdminSettingsPage";
@@ -17,6 +18,7 @@ import { AdminUsersPage } from "./pages/admin/AdminUsersPage";
 import { RegisterPage } from "./pages/auth/RegisterPage";
 import { SetPasswordPage } from "./pages/auth/SetPasswordPage";
 import { ThemeProvider } from "./theme/ThemeContext";
+import { answer } from "./test/answer";
 
 // Responses and expected request bodies come from the file the backend suite
 // checks against the real API.
@@ -64,12 +66,12 @@ function show(page: ReactElement, { role = "admin", url = "/admin/leads", lang =
     <MemoryRouter initialEntries={[url]}>
       <I18nProvider initialLang={lang}>
         <ThemeProvider>
-          <ToastProvider>
+          <ToastProvider><AskProvider>
             <AuthProvider apiClientOverride={api}>
               <Address />
               <Routes><Route path="*" element={page} /></Routes>
             </AuthProvider>
-          </ToastProvider>
+          </AskProvider></ToastProvider>
         </ThemeProvider>
       </I18nProvider>
     </MemoryRouter>,
@@ -488,9 +490,9 @@ describe("Team", () => {
   });
 
   it("changes a role after a confirmation", async () => {
-    vi.stubGlobal("confirm", () => true);
     const { user, written } = show(<AdminUsersPage />, { url: "/admin/users", routes });
     await user.selectOptions(await screen.findByLabelText("Role: Anna Nowak"), "observer");
+    expect(await answer(user)).toContain("Anna Nowak");
     await waitFor(() => expect(written()).toEqual([{ method: "PATCH", url: "/api/users/5", body: writes.role }]));
   });
 });

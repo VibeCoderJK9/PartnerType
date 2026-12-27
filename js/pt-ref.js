@@ -3,7 +3,7 @@
    ============================================================
 
    Paste it into the shop's pages (the administrator copies it from
-   Settings › Integrations › Affiliate). It never contacts PartnerType.
+   Affiliate › Settings). It never contacts PartnerType.
 
    A visitor arrives from a partner's link as
    https://shop.example.com/?pt_ref=<code>&pt_click=<click id>.

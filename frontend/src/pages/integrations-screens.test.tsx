@@ -24,7 +24,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("Settings › Integrations", () => {
+describe("Settings › Connections", () => {
   const open = async (routes: Record<string, unknown> = {}) => {
     const view = show(<AdminSettingsPage />, {
       url: "/admin/settings#integrations",

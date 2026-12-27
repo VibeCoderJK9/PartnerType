@@ -45,7 +45,7 @@ test.describe('Screens a producer and a partner use every day', () => {
     await page.goto('/pages/partner/dashboard.html', { waitUntil: 'domcontentloaded' });
     await expect(page.locator('.lead-card', { hasText: company })).toBeVisible();
     await expect(page.locator('#acceptance-rate')).toHaveText(/^\d+%$/);
-    await open(page, '/pages/partner/earnings.html', t(lang, 'earn_heading'));
+    await open(page, '/pages/partner/earnings.html', t(lang, 'nav_earnings'));
     await expect(page.locator('#earnings-retry-btn')).toHaveCount(0);
     await logout(page);
 
@@ -81,10 +81,9 @@ test.describe('Screens a producer and a partner use every day', () => {
     const lang = projectLang(testInfo);
     const token = uniqueToken(lang);
     const code = token.replaceAll('-', '').toUpperCase();
-    page.on('dialog', (dialog) => dialog.accept());
     await login(page, { ...DEMO_USERS.admin, lang });
 
-    await open(page, '/pages/admin/affiliate.html', t(lang, 'aff_title'));
+    await open(page, '/pages/admin/affiliate.html', t(lang, 'nav_affiliate'));
     // A link can be created only once the shop address is known.
     await page.locator('[data-tab="tab-settings"]').click();
     await page.locator('#aff-shop-url').fill('https://shop.example.com');
@@ -99,6 +98,7 @@ test.describe('Screens a producer and a partner use every day', () => {
     const codeRow = page.locator('#aff-codes-table tbody tr', { hasText: code });
     await expect(codeRow).toContainText(t(lang, 'aff_code_status_live'));
     await codeRow.getByRole('button', { name: t(lang, 'aff_code_revoke') }).click();
+    await page.locator('#ask-yes').click();
     await expect(codeRow).toContainText(t(lang, 'aff_code_status_revoked'));
 
     await page.locator('#aff-link-open').click();
@@ -204,6 +204,7 @@ test.describe('Screens a producer and a partner use every day', () => {
     await page.locator('#audit-clear-btn').click();
     await expect(page.locator('#audit-tbody')).not.toContainText(t(lang, 'audit_empty'));
 
+    await page.locator('[data-tab="tab-requests"]').click();
     await page.locator('#data-request-email').fill(DEMO_USERS.partnerSilver.email);
     await page.locator('#data-requests').getByRole('button', { name: t(lang, 'data_requests_preview') }).click();
     await expect(page.locator('#data-request-preview')).toContainText(

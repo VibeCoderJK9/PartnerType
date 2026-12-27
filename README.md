@@ -131,7 +131,7 @@ signed-in click on a short-lived token carries it out. A typed "yes" in the chat
 confirmation. Partners can only read their own leads and prepare a new lead.
 
 **Claude and other AI clients.** The gateway is off by default. An administrator switches it on
-in Settings › Integrations and chooses which data groups are visible. Then:
+in Settings › Connections and chooses which data groups are visible. Then:
 
 - claude.ai, Claude Desktop and the mobile app connect with **Connect** (OAuth 2.1, PKCE). The
   password never reaches Claude.

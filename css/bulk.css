@@ -127,10 +127,7 @@
 .audit-detail {
   font-size: var(--font-small);
   color: var(--text-tertiary);
-  max-width: 300px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 /* ─── Filter panel (collapsible) ────────────────────────── */

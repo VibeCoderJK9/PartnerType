@@ -18,12 +18,12 @@ export function When({ at }: { at: string | null }) {
 
 export function PlainTable({ head, children }: { head: string[]; children: ReactNode }) {
   return (
-    <div className="table-scroll">
-      <table className="data-table">
+    <div className="table-scroll table-cards">
+      <table className="data-table card-table">
         <thead>
           <tr>
             {head.map((label, index) => (
-              <th key={index}>{label}</th>
+              <th key={index} className={index === 0 ? "cell-client" : label ? undefined : "cell-actions"}>{label}</th>
             ))}
           </tr>
         </thead>
@@ -87,18 +87,18 @@ export function ConnectionTable({
     >
       {items.map((item) => (
         <tr key={item.id}>
-          <td>
+          <td className="cell-client">
             <div className="font-medium text-primary">{item.client_name}</div>
             <div className="text-xs text-tertiary">{item.redirect_hosts?.join(", ") ?? item.redirect_host}</div>
           </td>
-          {withPerson ? <td>{item.user_name}</td> : null}
-          <td>
+          {withPerson ? <td data-label={t("int_col_person")}>{item.user_name}</td> : null}
+          <td data-label={t("int_col_created")}>
             <When at={item.created_at} />
           </td>
-          <td>
+          <td data-label={t("int_col_last_used")}>
             <When at={item.last_used_at} />
           </td>
-          <td>
+          <td className="cell-actions">
             <RevokeButton path={`connections/${item.id}`} onChange={onChange} />
           </td>
         </tr>
@@ -130,19 +130,19 @@ export function KeyTable({
     >
       {items.map((item) => (
         <tr key={item.id}>
-          <td>
+          <td className="cell-client">
             <div className="font-medium text-primary">{item.name}</div>
             <code className="text-xs text-tertiary">{item.display_prefix}…</code>
           </td>
-          {withPerson ? <td>{item.user_name}</td> : null}
-          <td>
+          {withPerson ? <td data-label={t("int_col_person")}>{item.user_name}</td> : null}
+          <td data-label={t("int_col_created")}>
             <When at={item.created_at} />
           </td>
-          <td>
+          <td data-label={t("int_col_last_used")}>
             <When at={item.last_used_at} />
           </td>
-          <td>{item.expires_at ? <When at={item.expires_at} /> : "—"}</td>
-          <td>
+          <td data-label={t("int_col_expires")}>{item.expires_at ? <When at={item.expires_at} /> : "—"}</td>
+          <td className="cell-actions">
             <RevokeButton path={`keys/${item.id}`} onChange={onChange} />
           </td>
         </tr>

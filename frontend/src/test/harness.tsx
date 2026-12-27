@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { vi } from "vitest";
 import { createApiClient } from "../api/client";
 import { AuthProvider } from "../auth/AuthContext";
+import { AskProvider } from "../components/Ask";
 import { ToastProvider } from "../components/Toast";
 import { I18nProvider } from "../i18n";
 import { ThemeProvider } from "../theme/ThemeContext";
@@ -60,12 +61,12 @@ export function show(page: ReactElement, { role = "admin", url = "/", lang = "en
     <MemoryRouter initialEntries={[url]}>
       <I18nProvider initialLang={lang}>
         <ThemeProvider>
-          <ToastProvider>
+          <ToastProvider><AskProvider>
             <AuthProvider apiClientOverride={api}>
               <Address />
               <Routes><Route path="*" element={page} /></Routes>
             </AuthProvider>
-          </ToastProvider>
+          </AskProvider></ToastProvider>
         </ThemeProvider>
       </I18nProvider>
     </MemoryRouter>,

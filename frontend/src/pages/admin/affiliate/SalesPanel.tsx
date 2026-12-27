@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import type { AffiliateConversion } from "../../../api/types";
 import { useAuth } from "../../../auth/AuthContext";
+import { useAsk } from "../../../components/Ask";
 import { Button, Card, SelectInput, StatusBadge } from "../../../components/FormControls";
 import { useToast } from "../../../components/Toast";
 import { useI18n } from "../../../i18n";
-import { DAY } from "../../../i18n/dateTime";
 import { OrderBadges, OrderStatus, useMoney } from "../../affiliate/parts";
 import { errorText } from "../settings/shared";
 import { Pager } from "./Pager";
@@ -53,6 +53,7 @@ export function SalesPanel({ partners, isAdmin, reads }: { partners: PartnerOpti
   const { api } = useAuth();
   const { t, pluralize, formatDate } = useI18n();
   const { showToast } = useToast();
+  const ask = useAsk();
   const money = useMoney();
   const [params] = useSearchParams();
   const [status, setStatus] = useState(() => {
@@ -130,13 +131,13 @@ export function SalesPanel({ partners, isAdmin, reads }: { partners: PartnerOpti
       (answer) => reportDecision(answer, "rejected", "aff_rejected_toast"),
     );
 
-  function approveOne(order: Order) {
+  async function approveOne(order: Order) {
     // A renewal behind its first payment goes as it is: the server answers
     // that the first payment has to be decided first.
     const held = order.is_renewal && order.flags_inherited.length > 0;
     if (held || order.flags.length === 0) return void approve([order.id]);
     const question = t("aff_flag_confirm", { order: order.order_id, reasons: reasons(order.flags).join("; ") });
-    if (window.confirm(question)) void approve([order.id], true);
+    if (await ask({ text: question, action: t("aff_approve") })) void approve([order.id], true);
   }
 
   const assign = (order: Order, partnerId: number) =>
@@ -148,8 +149,8 @@ export function SalesPanel({ partners, isAdmin, reads }: { partners: PartnerOpti
           : showToast("success", t("aff_assigned_toast"), ""),
     );
 
-  function reverse(order: Order) {
-    if (!window.confirm(t("aff_reverse_q", { order: order.order_id }))) return;
+  async function reverse(order: Order) {
+    if (!(await ask({ text: t("aff_reverse_q", { order: order.order_id }), action: t("aff_reverse"), danger: true }))) return;
     void act(
       () => api.post(`${LIST}/${order.id}/reverse`, {}),
       () => showToast("success", t("aff_reversed_toast"), ""),
@@ -171,7 +172,7 @@ export function SalesPanel({ partners, isAdmin, reads }: { partners: PartnerOpti
       if (order.commission_paid) return <Note>{t("aff_paid_info")}</Note>;
       if (Number(order.refunded_amount) < Number(order.amount)) return <Note>{t("aff_partial_info")}</Note>;
       return isAdmin ? (
-        <Button variant="danger" size="sm" disabled={busy} onClick={() => reverse(order)}>
+        <Button variant="danger" size="sm" disabled={busy} onClick={() => void reverse(order)}>
           {t("aff_reverse")}
         </Button>
       ) : null;
@@ -185,7 +186,7 @@ export function SalesPanel({ partners, isAdmin, reads }: { partners: PartnerOpti
           <AssignControl partners={partners} busy={busy} onAssign={(id) => void assign(order, id)} />
         ) : null}
         {order.status === "pending" && !blocked ? (
-          <Button size="sm" disabled={busy} onClick={() => approveOne(order)}>
+          <Button size="sm" disabled={busy} onClick={() => void approveOne(order)}>
             {t("aff_approve")}
           </Button>
         ) : null}
@@ -225,12 +226,12 @@ export function SalesPanel({ partners, isAdmin, reads }: { partners: PartnerOpti
           {t(state === "loading" ? "loading" : state === "failed" ? "aff_load_failed" : "aff_empty")}
         </p>
       ) : (
-        <div className="table-scroll">
-          <table className="data-table" id="aff-table">
+        <div className="table-scroll table-cards">
+          <table className="data-table card-table" id="aff-table">
             <thead>
               <tr>
-                <th />
-                <th>{t("aff_col_order")}</th>
+                <th className="cell-check" />
+                <th className="cell-client">{t("aff_col_order")}</th>
                 <th>{t("aff_col_date")}</th>
                 <th>{t("aff_col_partner")}</th>
                 <th>{t("aff_col_amount")}</th>
@@ -244,7 +245,7 @@ export function SalesPanel({ partners, isAdmin, reads }: { partners: PartnerOpti
                 const held = order.status === "pending" && order.is_renewal ? reasons(order.flags_inherited) : [];
                 return (
                   <tr key={order.id}>
-                    <td>
+                    <td className="cell-check">
                       {canSelect(order) ? (
                         <input
                           type="checkbox"
@@ -258,23 +259,23 @@ export function SalesPanel({ partners, isAdmin, reads }: { partners: PartnerOpti
                         />
                       ) : null}
                     </td>
-                    <td>
+                    <td className="cell-client">
                       <div className="action-row">
-                        <span>{order.order_id}</span>
+                        <span className="cell-primary">{order.order_id}</span>
                         <OrderBadges order={order} />
                       </div>
                       <SourceLines order={order} />
                     </td>
-                    <td className="nowrap">{formatDate(order.occurred_at, DAY)}</td>
-                    <td>{order.partner_name || t("aff_no_partner")}</td>
-                    <td>
-                      {money(order.amount, order.currency)}
+                    <td className="nowrap" data-label={t("aff_col_date")}>{formatDate(order.occurred_at)}</td>
+                    <td data-label={t("aff_col_partner")}>{order.partner_name || t("aff_no_partner")}</td>
+                    <td data-label={t("aff_col_amount")}>
+                      <span className="nowrap">{money(order.amount, order.currency)}</span>
                       {order.refunded_amount ? (
                         <Note>{t("aff_refunded_amount", { amount: money(order.refunded_amount, order.currency) })}</Note>
                       ) : null}
                     </td>
-                    <td>{money(order.commission, order.currency)}</td>
-                    <td>
+                    <td className="nowrap" data-label={t("aff_col_commission")}>{money(order.commission, order.currency)}</td>
+                    <td data-label={t("aff_col_status")}>
                       <div className="chip-list">
                         <OrderStatus status={order.status} />
                         {[...reasons(order.flags), ...held].map((label) => (
@@ -285,7 +286,7 @@ export function SalesPanel({ partners, isAdmin, reads }: { partners: PartnerOpti
                       </div>
                       {held.length > 0 ? <Note>{t("aff_flag_inherited")}</Note> : null}
                     </td>
-                    <td>
+                    <td className="cell-actions">
                       <div className="action-row">{actions(order)}</div>
                     </td>
                   </tr>

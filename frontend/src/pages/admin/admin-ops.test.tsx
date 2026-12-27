@@ -5,11 +5,13 @@ import { describe, expect, it, vi } from "vitest";
 import operations from "../../../../api/tests/contracts/operations_screens.json";
 import { createApiClient } from "../../api/client";
 import { AuthProvider } from "../../auth/AuthContext";
+import { AskProvider } from "../../components/Ask";
 import { ToastProvider } from "../../components/Toast";
 import { I18nProvider } from "../../i18n";
 import { ThemeProvider } from "../../theme/ThemeContext";
 import { AdminProfilePage } from "./AdminProfilePage";
 import { AdminUsersPage } from "./AdminUsersPage";
+import { answer } from "../../test/answer";
 
 const ADMIN = { id: 1, email: "admin@test.pl", name: "Admin", role: "admin" as const };
 
@@ -31,9 +33,9 @@ function wrap(api: ReturnType<typeof createApiClient>, node: React.ReactNode) {
     <MemoryRouter>
       <I18nProvider initialLang="en">
         <ThemeProvider initialTheme="light">
-          <ToastProvider>
+          <ToastProvider><AskProvider>
             <AuthProvider apiClientOverride={api}>{node}</AuthProvider>
-          </ToastProvider>
+          </AskProvider></ToastProvider>
         </ThemeProvider>
       </I18nProvider>
     </MemoryRouter>
@@ -43,8 +45,6 @@ function wrap(api: ReturnType<typeof createApiClient>, node: React.ReactNode) {
 describe("Admin operations screens (settings, users, profile)", () => {
   it("handles team users CRUD and profile", async () => {
     const user = userEvent.setup();
-    const origConfirm = window.confirm;
-    window.confirm = vi.fn().mockReturnValue(true);
 
     let roleChanged = false;
     let mfaReset = false;
@@ -73,27 +73,28 @@ describe("Admin operations screens (settings, users, profile)", () => {
       "GET /api/integrations/me": () => operations.integrations_me,
     });
 
-    try {
-      const u = render(wrap(api, <AdminUsersPage />));
-      await screen.findByText("Marek");
-      await user.selectOptions(screen.getByLabelText("Role: Marek"), "observer");
-      await waitFor(() => expect(roleChanged).toBe(true));
-      await user.click(screen.getByRole("button", { name: "Reset login code" }));
-      await waitFor(() => expect(mfaReset).toBe(true));
-      await user.click(screen.getByRole("button", { name: "Delete" }));
-      await waitFor(() => expect(memberDeleted).toBe(true));
-      await user.click(document.getElementById("invite-team-btn") as HTMLElement);
-      await user.type(document.getElementById("invite-name") as HTMLElement, "Ewa");
-      await user.type(document.getElementById("invite-email") as HTMLElement, "ewa@test.pl");
-      await user.click(document.getElementById("invite-submit-btn") as HTMLElement);
-      await waitFor(() => expect(document.getElementById("invite-link")).toHaveValue("https://app.test/set-password?token=abc"));
-      u.unmount();
+    const u = render(wrap(api, <AdminUsersPage />));
+    await screen.findByText("Marek");
+    await user.selectOptions(screen.getByLabelText("Role: Marek"), "observer");
+    expect(await answer(user)).toContain("Marek");
+    await waitFor(() => expect(roleChanged).toBe(true));
+    await user.click(screen.getByRole("button", { name: "More" }));
+    await user.click(screen.getByRole("button", { name: "Reset login code" }));
+    await answer(user);
+    await waitFor(() => expect(mfaReset).toBe(true));
+    await user.click(screen.getByRole("button", { name: "More" }));
+    await user.click(screen.getByRole("button", { name: "Delete account" }));
+    await answer(user);
+    await waitFor(() => expect(memberDeleted).toBe(true));
+    await user.click(document.getElementById("invite-team-btn") as HTMLElement);
+    await user.type(document.getElementById("invite-name") as HTMLElement, "Ewa");
+    await user.type(document.getElementById("invite-email") as HTMLElement, "ewa@test.pl");
+    await user.click(document.getElementById("invite-submit-btn") as HTMLElement);
+    await waitFor(() => expect(document.getElementById("invite-link")).toHaveValue("https://app.test/set-password?token=abc"));
+    u.unmount();
 
-      const pr = render(wrap(api, <AdminProfilePage />));
-      await screen.findByDisplayValue("Admin");
-      pr.unmount();
-    } finally {
-      window.confirm = origConfirm;
-    }
+    const pr = render(wrap(api, <AdminProfilePage />));
+    await screen.findByDisplayValue("Admin");
+    pr.unmount();
   });
 });

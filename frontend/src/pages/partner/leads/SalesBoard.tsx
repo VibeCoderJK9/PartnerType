@@ -192,12 +192,14 @@ function BoardCard({ lead, stage, stages, busy, onOpen, onMove, onDrag }: {
                 <option key={item.key} value={item.key} disabled={item.key === lead.status}>{labels.stage(item)}</option>
               ))}
             </SelectInput>
-            <Button size="sm" variant="secondary" disabled={busy} onClick={() => {
-              if (target) onMove(target);
-              setTarget(null);
-            }}>
-              {t(busy ? "pt_saving" : "pt_change_stage")}
-            </Button>
+            {target || busy ? (
+              <Button size="sm" disabled={busy} onClick={() => {
+                if (target) onMove(target);
+                setTarget(null);
+              }}>
+                {t(busy ? "pt_saving" : "pt_change_stage")}
+              </Button>
+            ) : null}
           </>
         ) : (
           <p className="kanban-card-readonly-note">{t(stage ? "pt_lead_closed" : "pt_stage_unavailable")}</p>

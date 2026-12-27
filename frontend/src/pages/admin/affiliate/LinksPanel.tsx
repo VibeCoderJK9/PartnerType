@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import type { AffiliateLink } from "../../../api/types";
 import { useAuth } from "../../../auth/AuthContext";
+import { useAsk } from "../../../components/Ask";
 import { Button, Card, FormField, SelectInput, TextInput } from "../../../components/FormControls";
 import { useToast } from "../../../components/Toast";
 import { useI18n } from "../../../i18n";
@@ -17,6 +18,7 @@ export function LinksPanel({ partners, isAdmin }: { partners: PartnerOption[]; i
   const { api } = useAuth();
   const { t } = useI18n();
   const { showToast } = useToast();
+  const ask = useAsk();
   const labelOf = useLinkLabel();
   const [filters, setFilters] = useState({ partner_id: "", status: "" });
   const { data, state, page, pages, setPage, reload } = usePagedList<Paged<AffiliateLink> & { currency?: string }>(
@@ -66,8 +68,8 @@ export function LinksPanel({ partners, isAdmin }: { partners: PartnerOption[]; i
     );
   }
 
-  function revoke(link: AffiliateLink) {
-    if (!window.confirm(t("aff_link_revoke_q", { name: labelOf(link) }))) return;
+  async function revoke(link: AffiliateLink) {
+    if (!(await ask({ text: t("aff_link_revoke_q", { name: labelOf(link) }), action: t("aff_link_revoke"), danger: true }))) return;
     void run(() => api.post(`${LINKS}/${link.id}/revoke`, {}), "aff_link_revoked");
   }
 
@@ -153,11 +155,11 @@ export function LinksPanel({ partners, isAdmin }: { partners: PartnerOption[]; i
           )}
         </p>
       ) : (
-        <div className="table-scroll">
-          <table className="data-table aff-links-table" id="aff-links-table">
+        <div className="table-scroll table-cards">
+          <table className="data-table card-table aff-links-table" id="aff-links-table">
             <thead>
               <tr>
-                <th>{t("aff_link_col_partner")}</th>
+                <th className="cell-client">{t("aff_link_col_partner")}</th>
                 <th>{t("aff_link_col_name")}</th>
                 <th>{t("aff_link_col_url")}</th>
                 <th>{t("aff_link_col_page")}</th>
@@ -167,31 +169,31 @@ export function LinksPanel({ partners, isAdmin }: { partners: PartnerOption[]; i
                 <th>{t("aff_pending_commission")}</th>
                 <th>{t("aff_approved_commission")}</th>
                 <th>{t("aff_link_col_status")}</th>
-                <th />
+                <th className="cell-actions" />
               </tr>
             </thead>
             <tbody>
               {data.items.map((link) => (
                 <tr key={link.id}>
-                  <td>
+                  <td className="cell-client">
                     {link.partner_name || t("aff_no_partner")}
                     {link.status === "live" && link.partner_active === false ? (
                       <div className="text-xs text-tertiary">{t("aff_link_partner_inactive")}</div>
                     ) : null}
                   </td>
-                  <td>{labelOf(link)}</td>
-                  <td className="aff-link-cell-wrap">{link.url || "—"}</td>
-                  <td className="aff-link-cell-wrap">{link.landing_path || "—"}</td>
-                  <td>{link.clicks}</td>
-                  <td>{link.purchases}</td>
-                  <td>{link.renewals}</td>
-                  <td>{money(link.pending_commission, link.currency)}</td>
-                  <td>{money(link.approved_commission, link.currency)}</td>
-                  <td>
+                  <td data-label={t("aff_link_col_name")}>{labelOf(link)}</td>
+                  <td data-label={t("aff_link_col_url")} className="aff-link-cell-wrap">{link.url || "—"}</td>
+                  <td data-label={t("aff_link_col_page")} className="aff-link-cell-wrap">{link.landing_path || "—"}</td>
+                  <td data-label={t("aff_clicks")}>{link.clicks}</td>
+                  <td data-label={t("aff_purchases")}>{link.purchases}</td>
+                  <td data-label={t("aff_renewals")}>{link.renewals}</td>
+                  <td data-label={t("aff_pending_commission")}>{money(link.pending_commission, link.currency)}</td>
+                  <td data-label={t("aff_approved_commission")}>{money(link.approved_commission, link.currency)}</td>
+                  <td data-label={t("aff_link_col_status")}>
                     <LinkStatus link={link} />
                   </td>
-                  <td>
-                    <LinkActions link={link} onRevoke={isAdmin ? () => revoke(link) : undefined} />
+                  <td className="cell-actions">
+                    <LinkActions link={link} onRevoke={isAdmin ? () => void revoke(link) : undefined} />
                   </td>
                 </tr>
               ))}

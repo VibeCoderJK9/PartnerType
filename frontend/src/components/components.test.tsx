@@ -12,6 +12,7 @@ import { AssistantDock } from "./AssistantDock";
 import { DataTable, type Column } from "./DataTable";
 import { Button, Card, EmptyState, FormField, Pagination, StatusBadge, TextInput } from "./FormControls";
 import { Modal } from "./Modal";
+import { AskProvider } from "./Ask";
 import { ToastProvider, useToast } from "./Toast";
 
 function makeMockApi(handlers: Record<string, (method: string, body?: unknown) => unknown>) {
@@ -47,9 +48,9 @@ describe("Shared UI components", () => {
       return <Button onClick={() => showToast("success", "Saved", "All changes stored", 0)}>Notify</Button>;
     }
     renderEn(
-      <ToastProvider>
+      <ToastProvider><AskProvider>
         <Trigger />
-      </ToastProvider>,
+      </AskProvider></ToastProvider>,
     );
     await user.click(screen.getByRole("button", { name: "Notify" }));
     expect(document.getElementById("toast-container")).toHaveTextContent("Saved");

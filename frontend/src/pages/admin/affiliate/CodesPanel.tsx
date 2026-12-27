@@ -1,10 +1,10 @@
 import { useState, type FormEvent } from "react";
 import type { AffiliateCoupon } from "../../../api/types";
 import { useAuth } from "../../../auth/AuthContext";
+import { useAsk } from "../../../components/Ask";
 import { Button, Card, FormField, StatusBadge, TextInput } from "../../../components/FormControls";
 import { useToast } from "../../../components/Toast";
 import { useI18n } from "../../../i18n";
-import { DAY } from "../../../i18n/dateTime";
 import { errorText } from "../settings/shared";
 import { Pager } from "./Pager";
 import { PartnerSelect, type PartnerOption } from "./PartnerSelect";
@@ -17,6 +17,7 @@ export function CodesPanel({ partners, isAdmin }: { partners: PartnerOption[]; i
   const { api } = useAuth();
   const { t, formatDate } = useI18n();
   const { showToast } = useToast();
+  const ask = useAsk();
   const { data, state, page, pages, setPage, reload } = usePagedList<Paged<AffiliateCoupon>>(CODES, {});
   const [draft, setDraft] = useState(EMPTY);
   const [adding, setAdding] = useState(false);
@@ -56,8 +57,8 @@ export function CodesPanel({ partners, isAdmin }: { partners: PartnerOption[]; i
     );
   }
 
-  function revoke(coupon: AffiliateCoupon) {
-    if (!window.confirm(t("aff_code_revoke_q", { code: coupon.code }))) return;
+  async function revoke(coupon: AffiliateCoupon) {
+    if (!(await ask({ text: t("aff_code_revoke_q", { code: coupon.code }), action: t("aff_code_revoke"), danger: true }))) return;
     void run(() => api.post(`${CODES}/${coupon.id}/revoke`, {}), "aff_code_revoked");
   }
 
@@ -112,16 +113,16 @@ export function CodesPanel({ partners, isAdmin }: { partners: PartnerOption[]; i
           {t(state === "loading" ? "loading" : state === "failed" ? "aff_codes_load_failed" : "aff_codes_empty")}
         </p>
       ) : (
-        <div className="table-scroll">
-          <table className="data-table" id="aff-codes-table">
+        <div className="table-scroll table-cards">
+          <table className="data-table card-table" id="aff-codes-table">
             <thead>
               <tr>
-                <th>{t("aff_col_code")}</th>
+                <th className="cell-client">{t("aff_col_code")}</th>
                 <th>{t("aff_col_partner")}</th>
                 <th>{t("aff_col_stripe_id")}</th>
                 <th>{t("aff_col_created")}</th>
                 <th>{t("aff_col_status")}</th>
-                {isAdmin ? <th /> : null}
+                {isAdmin ? <th className="cell-actions" /> : null}
               </tr>
             </thead>
             <tbody>
@@ -129,24 +130,24 @@ export function CodesPanel({ partners, isAdmin }: { partners: PartnerOption[]; i
                 const live = coupon.status === "live";
                 return (
                   <tr key={coupon.id}>
-                    <td>{coupon.code}</td>
-                    <td>
+                    <td className="cell-client">{coupon.code}</td>
+                    <td data-label={t("aff_col_partner")}>
                       {coupon.partner_name || t("aff_no_partner")}
                       {live && coupon.partner_active === false ? (
                         <div className="text-xs text-tertiary">{t("aff_code_partner_inactive")}</div>
                       ) : null}
                     </td>
-                    <td>{coupon.stripe_promotion_code_id || "—"}</td>
-                    <td className="nowrap">{formatDate(coupon.created_at, DAY)}</td>
-                    <td>
+                    <td data-label={t("aff_col_stripe_id")}>{coupon.stripe_promotion_code_id || "—"}</td>
+                    <td data-label={t("aff_col_created")} className="nowrap">{formatDate(coupon.created_at)}</td>
+                    <td data-label={t("aff_col_status")}>
                       <StatusBadge tone={live ? "success" : "neutral"}>
                         {t(live ? "aff_code_status_live" : "aff_code_status_revoked")}
                       </StatusBadge>
                     </td>
                     {isAdmin ? (
-                      <td>
+                      <td className="cell-actions">
                         {live ? (
-                          <Button variant="danger" size="sm" disabled={busy} onClick={() => revoke(coupon)}>
+                          <Button variant="danger" size="sm" disabled={busy} onClick={() => void revoke(coupon)}>
                             {t("aff_code_revoke")}
                           </Button>
                         ) : null}

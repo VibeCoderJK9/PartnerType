@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import contract from "../../../../api/tests/contracts/panel_figures.json";
 import { createApiClient } from "../../api/client";
 import { AuthProvider } from "../../auth/AuthContext";
+import { AskProvider } from "../../components/Ask";
 import { ToastProvider } from "../../components/Toast";
 import { I18nProvider } from "../../i18n";
 import { ThemeProvider } from "../../theme/ThemeContext";
@@ -77,14 +78,14 @@ describe("Partner core screens (dashboard, leads, new lead, earnings)", () => {
       <MemoryRouter initialEntries={["/partner/new-lead"]}>
         <I18nProvider initialLang="en">
           <ThemeProvider initialTheme="light">
-            <ToastProvider>
+            <ToastProvider><AskProvider>
               <AuthProvider apiClientOverride={api}>
                 <Routes>
                   <Route path="/partner/new-lead" element={<PartnerNewLeadPage />} />
                   <Route path="/partner/leads" element={<PartnerLeadsPage />} />
                 </Routes>
               </AuthProvider>
-            </ToastProvider>
+            </AskProvider></ToastProvider>
           </ThemeProvider>
         </I18nProvider>
       </MemoryRouter>,
@@ -126,11 +127,11 @@ describe("Partner core screens (dashboard, leads, new lead, earnings)", () => {
       <MemoryRouter initialEntries={["/partner/dashboard"]}>
         <I18nProvider initialLang="en">
           <ThemeProvider initialTheme="light">
-            <ToastProvider>
+            <ToastProvider><AskProvider>
               <AuthProvider apiClientOverride={api}>
                 <PartnerDashboardPage />
               </AuthProvider>
-            </ToastProvider>
+            </AskProvider></ToastProvider>
           </ThemeProvider>
         </I18nProvider>
       </MemoryRouter>,
@@ -142,11 +143,11 @@ describe("Partner core screens (dashboard, leads, new lead, earnings)", () => {
       <MemoryRouter initialEntries={["/partner/earnings"]}>
         <I18nProvider initialLang="en">
           <ThemeProvider initialTheme="light">
-            <ToastProvider>
+            <ToastProvider><AskProvider>
               <AuthProvider apiClientOverride={api}>
                 <PartnerEarningsPage />
               </AuthProvider>
-            </ToastProvider>
+            </AskProvider></ToastProvider>
           </ThemeProvider>
         </I18nProvider>
       </MemoryRouter>,
@@ -175,11 +176,11 @@ describe("Partner core screens (dashboard, leads, new lead, earnings)", () => {
       <MemoryRouter initialEntries={["/partner/earnings"]}>
         <I18nProvider initialLang="en">
           <ThemeProvider initialTheme="light">
-            <ToastProvider>
+            <ToastProvider><AskProvider>
               <AuthProvider apiClientOverride={api}>
                 <PartnerEarningsPage />
               </AuthProvider>
-            </ToastProvider>
+            </AskProvider></ToastProvider>
           </ThemeProvider>
         </I18nProvider>
       </MemoryRouter>,
@@ -242,11 +243,11 @@ describe("Partner core screens (dashboard, leads, new lead, earnings)", () => {
       <MemoryRouter initialEntries={["/partner/leads"]}>
         <I18nProvider initialLang="en">
           <ThemeProvider initialTheme="light">
-            <ToastProvider>
+            <ToastProvider><AskProvider>
               <AuthProvider apiClientOverride={api}>
                 <PartnerLeadsPage />
               </AuthProvider>
-            </ToastProvider>
+            </AskProvider></ToastProvider>
           </ThemeProvider>
         </I18nProvider>
       </MemoryRouter>,

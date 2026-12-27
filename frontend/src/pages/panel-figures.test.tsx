@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import contract from "../../../api/tests/contracts/panel_figures.json";
 import { createApiClient } from "../api/client";
 import { AuthProvider } from "../auth/AuthContext";
+import { AskProvider } from "../components/Ask";
 import { ToastProvider } from "../components/Toast";
 import { I18nProvider } from "../i18n";
 import { ThemeProvider } from "../theme/ThemeContext";
@@ -14,6 +15,7 @@ import { AdminCommissionsPage } from "./admin/AdminCommissionsPage";
 import { AdminDashboardPage } from "./admin/AdminDashboardPage";
 import { PartnerDashboardPage } from "./partner/PartnerDashboardPage";
 import { PartnerEarningsPage } from "./partner/PartnerEarningsPage";
+import { answer } from "../test/answer";
 
 // Responses come from the file the backend suite checks against the real API.
 const ADMIN = { id: 1, email: "a@test.pl", name: "Admin", role: "admin" };
@@ -33,9 +35,9 @@ function show(page: ReactElement, user: object, routes: Record<string, unknown>)
     <MemoryRouter>
       <I18nProvider initialLang="en">
         <ThemeProvider initialTheme="light">
-          <ToastProvider>
+          <ToastProvider><AskProvider>
             <AuthProvider apiClientOverride={api}>{page}</AuthProvider>
-          </ToastProvider>
+          </AskProvider></ToastProvider>
         </ThemeProvider>
       </I18nProvider>
     </MemoryRouter>,
@@ -90,8 +92,6 @@ describe("panel figures match the API", () => {
 
   it("admin commissions: owed amount, evidence and undoing a payout", async () => {
     const user = userEvent.setup();
-    const confirm = vi.fn((_question?: string) => true);
-    vi.stubGlobal("confirm", confirm);
     const sent = show(<AdminCommissionsPage />, ADMIN, {
       "GET /api/payouts/outstanding": { partners: [contract.outstanding_partner] },
       "GET /api/payouts/evidence": contract.evidence,
@@ -105,7 +105,7 @@ describe("panel figures match the API", () => {
     await user.click(await within(evidence).findByRole("button", { name: /What for/ }));
     expect(within(evidence).getByText("PaidCorp")).toBeInTheDocument();
     await user.click(within(evidence).getByRole("button", { name: "Undo" }));
-    expect(confirm.mock.calls[0]?.[0]).toContain("November 2026");
+    expect(await answer(user)).toContain("November 2026");
     await waitFor(() => expect(sent).toContain("POST /api/payouts/31/reverse"));
   });
 

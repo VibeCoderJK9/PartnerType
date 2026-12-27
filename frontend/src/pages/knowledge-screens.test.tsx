@@ -45,7 +45,9 @@ describe("Knowledge base for the team", () => {
     expect(el("kb-modal")).toHaveTextContent("up to 10 MB");
     await user.click(el("kb-save-btn"));
     expect(el("kb-modal")).toHaveTextContent("Enter a title.");
+    expect(el("kb-modal")).toHaveTextContent("Choose file");
     await user.upload(el("kb-file"), pdf());
+    expect(el("kb-modal")).toHaveTextContent("Price list.pdf");
     expect(el("kb-title")).toHaveValue(writes.knowledge_new.title);
     await user.type(el("kb-description"), writes.knowledge_new.description);
     await user.click(el("kb-save-btn"));

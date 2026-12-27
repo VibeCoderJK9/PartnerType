@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { User } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
+import { useAsk } from "../../components/Ask";
 import { AppShell } from "../../components/AppShell";
 import { DataTable, type Column } from "../../components/DataTable";
 import { Button, Card, FormField, SelectInput, StatusBadge, TextInput, type BadgeTone } from "../../components/FormControls";
 import { InvitationResult } from "../../components/InvitationResult";
 import { Modal } from "../../components/Modal";
+import { PopMenu } from "../../components/PopMenu";
 import { useToast } from "../../components/Toast";
 import { useI18n } from "../../i18n";
 import { useLeadLabels } from "../../leads/labels";
@@ -22,6 +24,7 @@ export function AdminUsersPage() {
   const { t } = useI18n();
   const labels = useLeadLabels();
   const { showToast } = useToast();
+  const ask = useAsk();
   const [members, setMembers] = useState<User[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [inviting, setInviting] = useState(false);
@@ -41,8 +44,8 @@ export function AdminUsersPage() {
   }, [load]);
 
   /** Asks, sends the change and reads the list again. */
-  async function change(question: string, send: () => Promise<unknown>, done: string, refused: string, detail: string) {
-    if (!window.confirm(question)) return;
+  async function change(question: Parameters<typeof ask>[0], send: () => Promise<unknown>, done: string, refused: string, detail: string) {
+    if (!(await ask(question))) return;
     try {
       await send();
       showToast("success", done, detail);
@@ -55,18 +58,18 @@ export function AdminUsersPage() {
   const changeRole = (member: User, role: string) => {
     const label = t(`users_role_${role}`);
     return change(
-      t("users_change_role_q", { name: member.name, role: label }),
+      { text: t("users_change_role_q", { name: member.name, role: label }), action: t("users_change_role") },
       () => api.patch(`/api/users/${member.id}`, { role }),
       t("users_role_changed"), t("users_role_not_changed"), `${member.name} — ${label}`,
     );
   };
   const resetMfa = (member: User) => change(
-    t("users_reset_mfa_q", { name: member.name }),
+    { text: t("users_reset_mfa_q", { name: member.name }), action: t("users_reset_mfa"), danger: true },
     () => api.post(`/api/users/${member.id}/mfa/reset`, {}),
     t("users_reset_mfa_done"), t("err_generic_title"), member.name,
   );
   const remove = (member: User) => change(
-    t("users_delete_account_q", { name: member.name, email: member.email }),
+    { text: t("users_delete_account_q", { name: member.name, email: member.email }), action: t("users_delete_account"), danger: true },
     () => api.delete(`/api/users/${member.id}`),
     t("users_account_deleted"), t("users_account_not_deleted"), member.name,
   );
@@ -74,6 +77,7 @@ export function AdminUsersPage() {
   const columns: Column<User>[] = [
     {
       key: "name",
+      className: "cell-client",
       header: t("label_person"),
       render: (member) => (
         <>
@@ -108,14 +112,21 @@ export function AdminUsersPage() {
         <StatusBadge tone={STATE_TONES[state] ?? "neutral"}>{t(`users_status_${state}`)}</StatusBadge>
       ),
     },
-    { key: "joined", header: t("dolaczyl_a"), render: (member) => labels.date(member.created_at) },
+    { key: "joined", header: t("dolaczyl_a"), render: (member) => <span className="nowrap">{labels.date(member.created_at)}</span> },
     {
       key: "actions",
+      className: "cell-actions",
       header: "",
       render: (member) => member.id === me?.id ? null : (
-        <div className="action-row">
-          <Button variant="secondary" size="sm" onClick={() => void resetMfa(member)}>{t("users_reset_mfa")}</Button>
-          <Button variant="danger" size="sm" onClick={() => void remove(member)}>{t("users_delete")}</Button>
+        <div className="row-actions">
+          <PopMenu label={t("row_more")}>
+            {(close) => (
+              <>
+                <button type="button" className="pop-item" onClick={() => { close(); void resetMfa(member); }}>{t("users_reset_mfa")}</button>
+                <button type="button" className="pop-item" onClick={() => { close(); void remove(member); }}>{t("users_delete_account")}</button>
+              </>
+            )}
+          </PopMenu>
         </div>
       ),
     },
@@ -135,7 +146,7 @@ export function AdminUsersPage() {
             <Button variant="secondary" size="sm" onClick={() => void load()}>{t("sprobuj_ponownie")}</Button>
           </div>
         ) : members ? (
-          <DataTable columns={columns} rows={members} rowKey={(member) => member.id} emptyText={t("brak_osob_na_liscie")} />
+          <DataTable cards columns={columns} rows={members} rowKey={(member) => member.id} emptyText={t("brak_osob_na_liscie")} />
         ) : <p className="text-tertiary">{t("loading")}</p>}
       </Card>
       {inviting ? <InviteMember onClose={() => setInviting(false)} onInvited={() => void load()} /> : null}

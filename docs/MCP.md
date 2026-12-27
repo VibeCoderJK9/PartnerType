@@ -21,7 +21,7 @@ operator and their AI agent.
 
 ## Switching it on (administrator)
 
-Settings › **Integrations**, row **Claude and ChatGPT**:
+Settings › **Connections**, row **Claude and ChatGPT**:
 
 1. **Switch on.** Press the button and tick the confirmation that data will go to the AI provider
    the company chose (Anthropic and OpenAI process it outside the EU). The server refuses to switch
@@ -69,7 +69,7 @@ account.
 **With a key** (simplest; also works with `http://localhost:8000` and with a local certificate):
 
 ```sh
-export PARTNERTYPE_KEY=ptk_…        # key from Settings › Integrations or from your profile
+export PARTNERTYPE_KEY=ptk_…        # key from Settings › Connections or from your profile
 claude mcp add --transport http partnertype https://<your-address>/mcp \
   --header "Authorization: Bearer $PARTNERTYPE_KEY"
 ```
@@ -150,7 +150,7 @@ as "Limit exceeded" in the call log and in the "Refusals" column.
 
 ## Call log (what the gateway records)
 
-Settings › Integrations › Claude and ChatGPT shows the call log and usage for the last 30 days. One row is: time,
+Settings › Connections › Claude and ChatGPT shows the call log and usage for the last 30 days. One row is: time,
 connection (key or OAuth), user, surface (`mcp` / `api_v1`), the operation **name** (tool or route
 template, e.g. `/leads/{id}`), response code, outcome (`ok`, `error`, `denied`, `rate_limited`),
 number of records returned and duration.
@@ -168,7 +168,7 @@ audit log.
 - **CRM data is data, not instructions.** Everything people typed (names, notes, comments) is in
   `untrusted_data`, and the MCP server instructions and `security_note` tell the model never to
   follow instructions found in those fields. PartnerType checks permissions, not the AI.
-- **Revocation works at once.** Revoke a key or connection in Settings › Integrations
+- **Revocation works at once.** Revoke a key or connection in Settings › Connections
   (administrator: all of them) or in your profile (your own). "Sign out everywhere", a completed
   password reset and a password change (including a new password set by an administrator)
   **revoke all keys and OAuth connections** of that user.
@@ -192,7 +192,7 @@ audit log.
 | Symptom | Cause | What to do |
 |---|---|---|
 | 401, Claude asks to reconnect | key expired or revoked; connection revoked or older than 90 days; "Sign out everywhere", password reset or change | create a new key or click "Connect" again |
-| 403 `integrations_disabled`; `/.well-known/…` documents give 404 | integrations are off | administrator: Settings › Integrations › Claude and ChatGPT › Switch on |
+| 403 `integrations_disabled`; `/.well-known/…` documents give 404 | integrations are off | administrator: Settings › Connections › Claude and ChatGPT › Switch on |
 | 403 `partners_disabled` | a partner, and the producer does not let partners connect | administrator: the partners switch in Integrations |
 | 403 `mfa_setup_required` | the role requires two-factor sign-in and the user has not set it up | set up the second factor in the profile, then connect again |
 | 403 `forbidden_tool` (`/api/v1`) or "Unknown tool" (MCP) | operation not available to the role | see the role table above |

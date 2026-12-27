@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import operations from "../../../../api/tests/contracts/operations_screens.json";
 import { createApiClient } from "../../api/client";
 import { AuthProvider } from "../../auth/AuthContext";
+import { AskProvider } from "../../components/Ask";
 import { ToastProvider } from "../../components/Toast";
 import { I18nProvider } from "../../i18n";
 import { LoginPage } from "./LoginPage";
@@ -47,14 +48,14 @@ describe("Auth, registration, password reset, and OAuth consent pages", () => {
     render(
       <MemoryRouter initialEntries={["/"]}>
         <I18nProvider initialLang="en">
-          <ToastProvider>
+          <ToastProvider><AskProvider>
             <AuthProvider apiClientOverride={api}>
               <Routes>
                 <Route path="/" element={<LoginPage />} />
                 <Route path="/partner/dashboard" element={<div>Partner Home</div>} />
               </Routes>
             </AuthProvider>
-          </ToastProvider>
+          </AskProvider></ToastProvider>
         </I18nProvider>
       </MemoryRouter>,
     );
@@ -82,14 +83,14 @@ describe("Auth, registration, password reset, and OAuth consent pages", () => {
     render(
       <MemoryRouter initialEntries={["/"]}>
         <I18nProvider initialLang="en">
-          <ToastProvider>
+          <ToastProvider><AskProvider>
             <AuthProvider apiClientOverride={api}>
               <Routes>
                 <Route path="/" element={<LoginPage />} />
                 <Route path="/admin/dashboard" element={<div>Admin Home</div>} />
               </Routes>
             </AuthProvider>
-          </ToastProvider>
+          </AskProvider></ToastProvider>
         </I18nProvider>
       </MemoryRouter>,
     );
@@ -126,14 +127,14 @@ describe("Auth, registration, password reset, and OAuth consent pages", () => {
     render(
       <MemoryRouter initialEntries={["/register"]}>
         <I18nProvider initialLang="en">
-          <ToastProvider>
+          <ToastProvider><AskProvider>
             <AuthProvider apiClientOverride={api} skipInitialLoad>
               <Routes>
                 <Route path="/register" element={<RegisterPage />} />
                 <Route path="/" element={<div>Back to login</div>} />
               </Routes>
             </AuthProvider>
-          </ToastProvider>
+          </AskProvider></ToastProvider>
         </I18nProvider>
       </MemoryRouter>,
     );
@@ -169,14 +170,14 @@ describe("Auth, registration, password reset, and OAuth consent pages", () => {
     const { unmount } = render(
       <MemoryRouter initialEntries={["/set-password?token=tok1234567890123456"]}>
         <I18nProvider initialLang="en">
-          <ToastProvider>
+          <ToastProvider><AskProvider>
             <AuthProvider apiClientOverride={api} skipInitialLoad>
               <Routes>
                 <Route path="/set-password" element={<SetPasswordPage />} />
                 <Route path="/" element={<div>Done</div>} />
               </Routes>
             </AuthProvider>
-          </ToastProvider>
+          </AskProvider></ToastProvider>
         </I18nProvider>
       </MemoryRouter>,
     );
@@ -191,11 +192,11 @@ describe("Auth, registration, password reset, and OAuth consent pages", () => {
     render(
       <MemoryRouter initialEntries={[`/oauth/consent?req=${"x".repeat(40)}`]}>
         <I18nProvider initialLang="en">
-          <ToastProvider>
+          <ToastProvider><AskProvider>
             <AuthProvider apiClientOverride={api} skipInitialLoad>
               <OAuthConsentPage />
             </AuthProvider>
-          </ToastProvider>
+          </AskProvider></ToastProvider>
         </I18nProvider>
       </MemoryRouter>,
     );
@@ -222,11 +223,11 @@ describe("Auth, registration, password reset, and OAuth consent pages", () => {
     const a = render(
       <MemoryRouter initialEntries={["/"]}>
         <I18nProvider initialLang="en">
-          <ToastProvider>
+          <ToastProvider><AskProvider>
             <AuthProvider apiClientOverride={api} skipInitialLoad>
               <LoginPage />
             </AuthProvider>
-          </ToastProvider>
+          </AskProvider></ToastProvider>
         </I18nProvider>
       </MemoryRouter>,
     );
@@ -240,11 +241,11 @@ describe("Auth, registration, password reset, and OAuth consent pages", () => {
     const b = render(
       <MemoryRouter initialEntries={["/oauth/consent?req=bad"]}>
         <I18nProvider initialLang="en">
-          <ToastProvider>
+          <ToastProvider><AskProvider>
             <AuthProvider apiClientOverride={api} skipInitialLoad>
               <OAuthConsentPage />
             </AuthProvider>
-          </ToastProvider>
+          </AskProvider></ToastProvider>
         </I18nProvider>
       </MemoryRouter>,
     );
@@ -254,11 +255,11 @@ describe("Auth, registration, password reset, and OAuth consent pages", () => {
     render(
       <MemoryRouter initialEntries={[`/oauth/consent?req=${"y".repeat(40)}`]}>
         <I18nProvider initialLang="en">
-          <ToastProvider>
+          <ToastProvider><AskProvider>
             <AuthProvider apiClientOverride={api} skipInitialLoad>
               <OAuthConsentPage />
             </AuthProvider>
-          </ToastProvider>
+          </AskProvider></ToastProvider>
         </I18nProvider>
       </MemoryRouter>,
     );

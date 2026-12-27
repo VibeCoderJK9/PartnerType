@@ -1,4 +1,4 @@
-"""Settings › Integrations › Affiliate: who configures it, and the secret shown once."""
+"""Affiliate › Settings: who configures it, and the secret shown once."""
 import pytest
 
 from api.db import get_conn

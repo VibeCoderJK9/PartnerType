@@ -320,10 +320,6 @@
   font-size: 13px;
 }
 
-#partners-tbody .row-actions {
-  flex-wrap: wrap;
-}
-
 .partner-state {
   margin-bottom: 16px;
 }
@@ -880,17 +876,6 @@ a.partner-card {
   padding-inline: 0;
 }
 
-input[type="file"].form-input::file-selector-button {
-  margin-right: 12px;
-  padding: 4px 12px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm);
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  font: inherit;
-  cursor: pointer;
-}
-
 /* ─── Charts ─── */
 /* Honey 500 has only 2.4 : 1 on white and a chart mark needs 3 : 1, hence step 600 there. */
 :root {
@@ -1093,6 +1078,11 @@ td > .text-xs + .btn {
   min-height: 40px;
 }
 
+/* A browser draws its date field a little taller than the others. */
+.inline-form > .form-group > :is(.form-input, .form-select) {
+  height: 40px;
+}
+
 @media (max-width: 600px) {
   .donut-wrap {
     flex-direction: column;
@@ -1195,6 +1185,11 @@ td > .text-xs + .btn {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+.row-line > .btn,
+.copy-row > .btn {
+  flex: none;
 }
 
 .row-name {
@@ -1441,6 +1436,11 @@ td > .text-xs + .btn {
   width: 1%;
 }
 
+/* A sentence in place of the buttons needs room to be read. */
+.card-table .cell-actions .text-tertiary {
+  min-width: 200px;
+}
+
 .card-table .row-actions {
   justify-content: flex-end;
   opacity: 1;
@@ -1465,9 +1465,31 @@ td > .text-xs + .btn {
   text-decoration: underline;
 }
 
+.card-table .table-row-selected > * {
+  background: var(--brand-50);
+}
+
 /* Narrow: every row is a card with its columns as labelled lines. */
 .table-cards {
   container-type: inline-size;
+}
+
+/* A table of few columns stands in half a page, so only a phone needs cards. */
+@media (min-width: 900px) {
+  .table-cards-phone {
+    container-type: normal;
+  }
+
+  .table-cards-phone :is(th, td) {
+    padding-inline: 10px;
+  }
+}
+
+/* The open assistant takes the room of the second column. */
+@media (max-width: 1500px) {
+  :root[data-chat="open"] .content-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 @container (max-width: 760px) {
@@ -1500,6 +1522,11 @@ td > .text-xs + .btn {
   }
 
   /* The heading row keeps what can be pressed: select all and the sorting. */
+  .card-table thead .cell-check[data-label]::after {
+    content: attr(data-label);
+    margin-left: 8px;
+  }
+
   .card-table thead:not(:has(input, button)),
   .card-table thead th:not(:has(input, button)) {
     display: none;
@@ -1531,7 +1558,7 @@ td > .text-xs + .btn {
     min-width: 0;
   }
 
-  .card-table .nowrap {
+  .card-table :is(.nowrap, .audit-action-badge) {
     white-space: normal;
   }
 
@@ -1569,7 +1596,7 @@ td > .text-xs + .btn {
     padding-right: 32px;
   }
 
-  .card-table tbody .cell-actions:not(:has(button)) {
+  .card-table tbody :is(.cell-rank, .cell-actions:not(:has(button))) {
     display: none;
   }
 
@@ -2066,8 +2093,9 @@ body:has(.modal-overlay.show) {
   object-fit: contain;
 }
 
-.logo-pick {
+.file-pick {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
 }
@@ -2124,4 +2152,26 @@ body:has(.modal-overlay.show) {
   .modal-side :is(.modal-header, .modal-body, .modal-footer) {
     padding-inline: 18px;
   }
+}
+
+.ask-text {
+  margin: 0;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+/* Buttons in the header are one size, whatever a page asks for. */
+.header-actions .btn {
+  min-height: 32px;
+  padding: 6px 14px;
+  font-size: var(--font-small);
+}
+
+.forgot-link.btn {
+  padding-inline: 0;
+}
+
+#invite-form > p {
+  margin-bottom: 14px;
 }

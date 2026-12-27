@@ -4,11 +4,12 @@ import contract from "../../../../api/tests/contracts/operations_screens.json";
 import { el, Refusal, show } from "../../test/harness";
 import { AdminAuditPage } from "./AdminAuditPage";
 import { actionLook } from "./audit/actions";
+import { answer } from "../../test/answer";
 
 const first = "/api/audit?limit=50&offset=0";
 const entry = { ...contract.audit.logs[0]!, created_at: "2026-12-23T10:05:00", ip: "10.0.0.1" };
 const page = (logs: object[], total = logs.length) => ({ ...contract.audit, total, logs });
-const open = (routes: Record<string, unknown>, more = {}) => show(<AdminAuditPage />, { routes, ...more });
+const open = (routes: Record<string, unknown>, more = {}) => show(<AdminAuditPage />, { url: "/admin/audit", routes, ...more });
 const cells = () => [...el("audit-tbody").querySelectorAll("tr")].map((row) => [...row.children].map((c) => c.textContent));
 
 afterEach(() => {
@@ -20,13 +21,12 @@ describe("Change history", () => {
   it("lists who did what, when, on which record and from where", async () => {
     open({ [`GET ${first}`]: page([entry]) });
     await screen.findByText("Lead accepted");
-    const [when, who, change, object, id, detail, ip] = cells()[0]!;
+    const [when, who, change, object, detail] = cells()[0]!;
     expect(when).toMatch(/23.*2026/);
     expect(who).toContain("Test Admin");
     expect(who).toContain("Administrator");
-    expect([change, object, id, detail, ip]).toEqual([
-      "Lead accepted", "Lead", "LD-001", entry.detail, "10.0.0.1",
-    ]);
+    expect(when).toContain("10.0.0.1");
+    expect([change, object, detail]).toEqual(["Lead accepted", "Lead LD-001", entry.detail]);
     expect(el("audit-total")).toHaveTextContent("1 entry");
   });
 
@@ -43,12 +43,29 @@ describe("Change history", () => {
 
   it("names the kind of record in the reader's language and shows an unknown one as it is", async () => {
     open({ [`GET ${first}`]: page(["lead_stage", "bonus_def", "new_kind"].map((entity, id) => ({ ...entry, id, entity }))) }, { lang: "pl" });
-    await waitFor(() => expect(cells().map((row) => row[3])).toEqual(["Etap leada", "Bonus", "new_kind"]));
+    await waitFor(() => expect(cells().map((row) => row[3]?.split(" LD")[0])).toEqual(["Etap leada", "Bonus", "new_kind"]));
   });
 
   it("names the moves of a lead through the funnel and the plugins", () => {
     expect(["lead.stage_move", "lead.won", "lead.lost", "block.update", "block.run"].map((action) => actionLook(action).label))
       .toEqual(["wh_event_lead_stage_changed", "wh_event_lead_won", "wh_event_lead_lost", "audit_action_block_update", "audit_action_block_run"]);
+  });
+
+  it("names a request for more information and a rejection taken back", () => {
+    expect(["lead.request_info", "lead.undo_reject"].map((action) => actionLook(action).label))
+      .toEqual(["reg_status_needs_info", "audit_action_undo_reject"]);
+  });
+
+  it("puts what the server noted for itself into words", async () => {
+    const notes = [
+      "invitation: role=manager", "account_status: pending → active", "confirmed=2",
+      "partner=11 month=2026-12 amount=3937.5", "base_price: 1200.0 → base_price: 1350.0", "invitation from user 6", "Jan / Acme / 15,000 PLN", "any other note",
+    ];
+    open({ [`GET ${first}`]: page(notes.map((detail, id) => ({ ...entry, id, detail, detail_key: "" }))) });
+    await waitFor(() => expect(cells().map((row) => row[4]?.replace(/\s/g, " "))).toEqual([
+      "Role: Moderator", "Account state: Pending → Active", "2 wins", "December 2026: PLN 3,937.50",
+      "Price: PLN 1,200.00 → PLN 1,350.00", "—", "Jan / Acme / PLN 15,000.00", "any other note",
+    ]));
   });
 
   it("names an action it does not know the way the server does", async () => {
@@ -98,6 +115,7 @@ describe("Change history", () => {
 });
 
 describe("Personal data requests", () => {
+  const TAB = { url: "/admin/audit#requests" };
   const { person, erase } = contract.writes;
   const routes = {
     [`GET ${first}`]: page([entry]),
@@ -110,7 +128,7 @@ describe("Personal data requests", () => {
     const saved: Blob[] = [];
     vi.spyOn(URL, "createObjectURL").mockImplementation((file) => { saved.push(file as Blob); return "blob:x"; });
     vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
-    const { user, written } = open(routes);
+    const { user, written } = open(routes, TAB);
     await user.type(await screen.findByLabelText("E-mail address"), person.email);
     await user.click(screen.getByRole("button", { name: "Download data" }));
     await waitFor(() => expect(saved).toHaveLength(1));
@@ -119,9 +137,7 @@ describe("Personal data requests", () => {
   });
 
   it("erases only after showing what goes, what stays, and a confirmation", async () => {
-    const ask = vi.fn(() => false);
-    vi.stubGlobal("confirm", ask);
-    const { user, written } = open(routes);
+    const { user, written } = open(routes, TAB);
     await user.type(await screen.findByLabelText("E-mail address"), person.email);
     expect(screen.queryByRole("button", { name: "Erase data" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Check what will be erased" }));
@@ -129,16 +145,16 @@ describe("Personal data requests", () => {
     expect(within(box).getByText("Leads to delete: 1")).toBeInTheDocument();
     expect(within(box).getByText(contract.erasure_preview.keeps)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Erase data" }));
-    expect(ask).toHaveBeenCalledWith(expect.stringContaining(person.email));
+    expect(await answer(user, false)).toContain(person.email);
     expect(written().map((w) => w.url)).not.toContain("/api/data-requests/erase");
-    ask.mockReturnValue(true);
     await user.click(screen.getByRole("button", { name: "Erase data" }));
+    await answer(user);
     await waitFor(() => expect(written().at(-1)).toEqual({ method: "POST", url: "/api/data-requests/erase", body: erase }));
     await waitFor(() => expect(document.getElementById("data-request-preview")).toBeNull());
   });
 
   it("forgets the preview when the address changes", async () => {
-    const { user } = open(routes);
+    const { user } = open(routes, TAB);
     await user.type(await screen.findByLabelText("E-mail address"), person.email);
     await user.click(screen.getByRole("button", { name: "Check what will be erased" }));
     await waitFor(() => expect(el("data-request-preview")).not.toBeNull());
@@ -150,7 +166,7 @@ describe("Personal data requests", () => {
     const { user } = open({
       ...routes,
       "POST /api/data-requests/erasure-preview": { ...contract.erasure_preview, leads_to_delete: [], drafts_to_delete: 2 },
-    });
+    }, TAB);
     await user.type(await screen.findByLabelText("E-mail address"), person.email);
     await user.click(screen.getByRole("button", { name: "Check what will be erased" }));
     expect(await screen.findByText("Drafts from e-mails to delete: 2")).toBeInTheDocument();
@@ -158,7 +174,7 @@ describe("Personal data requests", () => {
   });
 
   it("shows the server's refusal and says when nothing is held", async () => {
-    const { user, answers } = open({ ...routes, "POST /api/data-requests/erasure-preview": new Refusal(400, "Wrong address") });
+    const { user, answers } = open({ ...routes, "POST /api/data-requests/erasure-preview": new Refusal(400, "Wrong address") }, TAB);
     await user.type(await screen.findByLabelText("E-mail address"), "x");
     await user.click(screen.getByRole("button", { name: "Check what will be erased" }));
     expect(await screen.findByText("Wrong address")).toBeInTheDocument();

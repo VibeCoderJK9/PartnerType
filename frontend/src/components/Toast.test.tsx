@@ -1,6 +1,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../i18n";
+import { AskProvider } from "./Ask";
 import { ToastProvider, useToast, type ToastContextValue } from "./Toast";
 
 let toast: ToastContextValue;
@@ -13,9 +14,9 @@ function Probe() {
 function show() {
   return render(
     <I18nProvider>
-      <ToastProvider>
+      <ToastProvider><AskProvider>
         <Probe />
-      </ToastProvider>
+      </AskProvider></ToastProvider>
     </I18nProvider>,
   );
 }

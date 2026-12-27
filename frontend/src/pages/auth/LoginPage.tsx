@@ -3,11 +3,12 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AlertCircle, ArrowRight, Eye, EyeOff, Lock, LogIn, Mail, Shield, Users } from "lucide-react";
 import type { BrandingInfo, LoginDoor } from "../../api/types";
 import { safePostLoginTarget, useAuth } from "../../auth/AuthContext";
+import { LanguageSwitch } from "../../components/LanguageSwitch";
 import { useI18n } from "../../i18n";
 
 export function LoginPage() {
   const { user, loading, api, login, completeMfaLogin } = useAuth();
-  const { lang, languages, setLang, t } = useI18n();
+  const { t } = useI18n();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const oauthParam = searchParams.get("oauth");
@@ -134,30 +135,15 @@ export function LoginPage() {
 
         <div className="auth-brand-content">
           <h1 className="auth-brand-tagline">
-            <span>{t("auth_hero_manage")}</span>
-            <br />
-            <span>{t("auth_hero_with_partners")}</span>
-            <br />
-            <span>{t("skuteczniej_niz_kiedykolwiek")}</span>
+            {t("auth_hero")}
           </h1>
-          <p className="auth-brand-desc">{t("kompleksowa_platforma_saas_do_zarzadzania_progra")}</p>
+          <p className="auth-brand-desc">{t("auth_hero_body")}</p>
         </div>
-        <div className="auth-tree-bg" />
       </div>
 
       <div className="auth-form-panel">
         <div className="auth-lang-switcher">
-          {languages.map((code) => (
-            <button
-              key={code}
-              type="button"
-              className={`lang-btn lang-switcher-btn ${lang === code ? "active" : ""}`.trim()}
-              data-lang={code}
-              onClick={() => setLang(code)}
-            >
-              {code.toUpperCase()}
-            </button>
-          ))}
+          <LanguageSwitch />
         </div>
 
         <div className="auth-form-container">

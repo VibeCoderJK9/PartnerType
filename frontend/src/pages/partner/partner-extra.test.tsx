@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import operations from "../../../../api/tests/contracts/operations_screens.json";
 import { createApiClient } from "../../api/client";
 import { AuthProvider } from "../../auth/AuthContext";
+import { AskProvider } from "../../components/Ask";
 import { ToastProvider } from "../../components/Toast";
 import { I18nProvider } from "../../i18n";
 import { ThemeProvider } from "../../theme/ThemeContext";
@@ -30,9 +31,9 @@ function wrap(api: ReturnType<typeof createApiClient>, node: React.ReactNode) {
     <MemoryRouter>
       <I18nProvider initialLang="en">
         <ThemeProvider initialTheme="light">
-          <ToastProvider>
+          <ToastProvider><AskProvider>
             <AuthProvider apiClientOverride={api}>{node}</AuthProvider>
-          </ToastProvider>
+          </AskProvider></ToastProvider>
         </ThemeProvider>
       </I18nProvider>
     </MemoryRouter>

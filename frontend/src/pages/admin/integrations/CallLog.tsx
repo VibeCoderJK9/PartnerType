@@ -67,14 +67,14 @@ export function CallLog({
           >
             {calls.map((call) => (
               <tr key={call.id}>
-                <td>
+                <td className="cell-client">
                   <When at={call.created_at} />
                 </td>
-                <td>{call.user_name}</td>
-                <td>{nameOf(call)}</td>
-                <td>{call.operation}</td>
-                <td>{OUTCOMES.includes(call.outcome) ? t(`int_outcome_${call.outcome}`) : call.outcome}</td>
-                <td>{call.records}</td>
+                <td data-label={t("int_col_person")}>{call.user_name}</td>
+                <td data-label={t("int_col_connection")}>{nameOf(call)}</td>
+                <td data-label={t("int_col_operation")}>{call.operation}</td>
+                <td data-label={t("int_col_result")}>{OUTCOMES.includes(call.outcome) ? t(`int_outcome_${call.outcome}`) : call.outcome}</td>
+                <td data-label={t("int_col_records")}>{call.records}</td>
               </tr>
             ))}
           </PlainTable>
@@ -96,11 +96,11 @@ export function CallLog({
           >
             {usage.map((row) => (
               <tr key={`${row.day}-${row.connection_kind}-${row.connection_id}`}>
-                <td className="nowrap">{formatDate(`${row.day}T00:00:00Z`, { ...DAY, timeZone: "UTC" })}</td>
-                <td>{row.label || nameOf(row)}</td>
-                <td>{row.calls}</td>
-                <td>{row.denied}</td>
-                <td>{row.records}</td>
+                <td className="cell-client nowrap">{formatDate(`${row.day}T00:00:00Z`, { ...DAY, timeZone: "UTC" })}</td>
+                <td data-label={t("int_col_connection")}>{row.label || nameOf(row)}</td>
+                <td data-label={t("int_col_calls")}>{row.calls}</td>
+                <td data-label={t("int_col_denied")}>{row.denied}</td>
+                <td data-label={t("int_col_records")}>{row.records}</td>
               </tr>
             ))}
           </PlainTable>

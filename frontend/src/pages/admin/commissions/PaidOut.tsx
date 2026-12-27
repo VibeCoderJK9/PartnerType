@@ -1,5 +1,6 @@
 import { Fragment, useState } from "react";
 import { useAuth } from "../../../auth/AuthContext";
+import { useAsk } from "../../../components/Ask";
 import { Button, Card } from "../../../components/FormControls";
 import { Fold } from "../../../components/RowList";
 import { useToast } from "../../../components/Toast";
@@ -74,13 +75,14 @@ export function PaidOut({ evidence, showAccrued, onChanged }: {
   const { lang, t, formatCurrency, formatDate } = useI18n();
   const period = usePeriod();
   const { showToast } = useToast();
+  const ask = useAsk();
   const [openKey, setOpenKey] = useState("");
   const [busy, setBusy] = useState(false);
   const rows = receiptsWithEntries(evidence);
 
   async function undo(receipt: Receipt) {
     const question = t("cm_reverse_q", { amount: formatCurrency(receipt.amount), period: period(receipt.period_key) });
-    if (!window.confirm(question + t("cm_reverse_hint"))) return;
+    if (!(await ask({ text: question + t("cm_reverse_hint"), action: t("cm_undo_payout"), danger: true }))) return;
     setBusy(true);
     try {
       await api.post(`/api/payouts/${receipt.id}/reverse`, {});

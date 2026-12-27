@@ -3,7 +3,7 @@ import type { BrandingInfo } from "../../../api/types";
 import { isAdminRole, useAuth } from "../../../auth/AuthContext";
 import { announceBrand } from "../../../components/AppShell";
 import { useCopy } from "../../../components/CopyField";
-import { FormField, SelectInput, TextInput, UnitInput } from "../../../components/FormControls";
+import { FileInput, FormField, SelectInput, TextInput, UnitInput } from "../../../components/FormControls";
 import { Switch } from "../../../components/SwitchRow";
 import { useI18n } from "../../../i18n";
 import { EditPanel } from "./EditPanel";
@@ -137,24 +137,16 @@ function LogoRow() {
               <div className="logo-frame">
                 {draft.data || stored ? <img src={draft.data || stored} alt="" /> : <span className="set-about">{t("st_logo_none")}</span>}
               </div>
-              <div className="logo-pick">
-                <label className="btn btn-secondary file-btn">
-                  {t("st_logo_choose")}
-                  <input
-                    id="st-logo-file"
-                    type="file"
-                    accept="image/png,image/jpeg"
-                    onChange={async (e) => {
-                      const file = e.target.files?.[0];
-                      if (!file) return;
-                      const refusal = !["image/png", "image/jpeg"].includes(file.type) ? "st_logo_wrong_type"
-                        : file.size > 200 * 1024 ? "st_logo_too_big" : "";
-                      set({ file: file.name, refusal: refusal && t(refusal), data: refusal ? "" : await readFile(file) });
-                    }}
-                  />
-                </label>
-                <span className="set-about">{draft.file || t("st_logo_hint")}</span>
-              </div>
+              <FileInput
+                id="st-logo-file"
+                accept="image/png,image/jpeg"
+                name={draft.file || t("st_logo_hint")}
+                onPick={async (file) => {
+                  const refusal = !["image/png", "image/jpeg"].includes(file.type) ? "st_logo_wrong_type"
+                    : file.size > 200 * 1024 ? "st_logo_too_big" : "";
+                  set({ file: file.name, refusal: refusal && t(refusal), data: refusal ? "" : await readFile(file) });
+                }}
+              />
               {draft.refusal ? <div className="error-box" role="alert">{draft.refusal}</div> : null}
             </>
           )}
