@@ -464,22 +464,19 @@
 }
 
 /* ─── NOTIFICATION / TOAST ────────────────────────────────── */
+/* Messages sit in the middle of the header: the buttons of lists, panels and
+   bulk bars are at the right and at the bottom, so nothing gets covered. */
 .toast-container {
   position: fixed;
-  bottom: 24px;
-  right: 24px;
+  top: 12px;
+  left: 50%;
   z-index: 2000;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  max-width: calc(100vw - 24px);
+  transform: translateX(-50%);
   pointer-events: none;
-}
-
-/* The bar with actions for the ticked rows sits at the end of its list, which
-   can be anywhere on the screen, so messages move under the header. */
-body:has(.partner-bulk-bar.visible, .bulk-bar.visible) .toast-container {
-  top: 72px;
-  bottom: auto;
 }
 
 /* ─── CUSTOM SEARCHABLE DROPDOWN ────────────────────────── */

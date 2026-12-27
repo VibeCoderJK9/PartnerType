@@ -27,7 +27,7 @@ export function OrderBadges({ order }: { order: { is_renewal: boolean; attributi
 }
 
 /** Money as the server sends it, with a dash for "nothing yet". */
-export function useMoney(fallback = "PLN") {
+export function useMoney(fallback?: string) {
   const { formatCurrency } = useI18n();
   return (amount: string | number | null | undefined, currency = fallback) =>
     amount === null || amount === undefined || amount === "" ? "—" : formatCurrency(Number(amount), currency);

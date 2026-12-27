@@ -43,7 +43,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const showToast = useCallback(
     (kind: ToastKind, title: string, message?: string, durationMs = 4500) => {
       const id = nextId.current++;
-      setToasts((prev) => [...prev, { id, kind, title, message }]);
+      // Two at a time: a longer pile would cover the screen it talks about.
+      setToasts((prev) => [...prev.slice(-1), { id, kind, title, message }]);
       if (durationMs > 0) {
         timers.current.set(id, window.setTimeout(() => dismissToast(id), durationMs));
       }

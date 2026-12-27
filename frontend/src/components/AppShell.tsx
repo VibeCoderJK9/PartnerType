@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { LogOut, Menu, Moon, Sun } from "lucide-react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import type { BrandingInfo } from "../api/types";
 import { canAccessAdminSection, useAuth } from "../auth/AuthContext";
 import { readStoredPreference, useI18n, writeStoredPreference } from "../i18n";
@@ -17,6 +17,11 @@ const ROLE_LABEL_KEYS: Record<string, string> = {
   observer: "users_role_observer",
   partner: "tab_partner",
 };
+
+const BRAND_CHANGED = "partnertype:brand";
+
+/** Call after the name, the logo or the currency is saved, so the whole panel shows it at once. */
+export const announceBrand = () => window.dispatchEvent(new Event(BRAND_CHANGED));
 
 // Up to this width the menu is a rail or absent (css/main.css), so opening it
 // lays it over the page instead of narrowing the page.
@@ -48,8 +53,8 @@ export function AppShell({
   children,
   onLoggedOut,
 }: AppShellProps) {
-  const { user, api, logout } = useAuth();
-  const { t } = useI18n();
+  const { user, api, logout, mfaSetupRequired } = useAuth();
+  const { t, setCurrency } = useI18n();
   const { theme, toggleTheme } = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
@@ -76,16 +81,22 @@ export function AppShell({
 
   useEffect(() => {
     let active = true;
-    api
-      .get<BrandingInfo>("/api/branding")
-      .then((info) => {
-        if (active) setBranding(info);
-      })
-      .catch(() => undefined);
+    const read = () =>
+      void api
+        .get<BrandingInfo>("/api/branding")
+        .then((info) => {
+          if (!active) return;
+          setBranding(info);
+          if (info.currency) setCurrency(info.currency);
+        })
+        .catch(() => undefined);
+    read();
+    window.addEventListener(BRAND_CHANGED, read);
     return () => {
       active = false;
+      window.removeEventListener(BRAND_CHANGED, read);
     };
-  }, [api]);
+  }, [api, setCurrency]);
 
   function toggleMenu() {
     if (narrow) {
@@ -101,6 +112,9 @@ export function AppShell({
     if (onLoggedOut) onLoggedOut();
     else navigate("/");
   }
+
+  // The server hands out no data until the code is set up, so go where that is done.
+  if (mfaSetupRequired && !location.pathname.endsWith("/profile")) return <Navigate to={`/${area}/profile`} replace />;
 
   const onPage = (slug: string) =>
     location.pathname === `/${area}/${slug}` || location.pathname.endsWith(`/${slug}.html`);

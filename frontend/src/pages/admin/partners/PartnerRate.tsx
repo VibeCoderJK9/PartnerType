@@ -1,11 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type InputHTMLAttributes } from "react";
 import type { BonusDef, CommissionTier, PartnerCard } from "../../../api/types";
 import { useAuth } from "../../../auth/AuthContext";
-import { Button, FormField } from "../../../components/FormControls";
+import { Button, FormField, TextInput } from "../../../components/FormControls";
 import { useI18n } from "../../../i18n";
 import { useLeadLabels } from "../../../leads/labels";
 import { messageOf } from "../../../leads/model";
-import { AutosaveInput, ErrorBox } from "../settings/shared";
+import { ErrorBox } from "../settings/shared";
 import { TierSelect } from "./TierSelect";
 
 /**
@@ -143,5 +143,26 @@ export function PartnerRate({ partnerId, tiers, bonuses, onChanged }: {
         </>
       ) : error ? null : <span className="spinner" aria-label={t("loading")} />}
     </div>
+  );
+}
+
+/** Saves when the field is left. A refused value gives way to the stored one. */
+function AutosaveInput({ value, onSave, ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | "onBlur"> & {
+  value: string;
+  onSave: (next: string) => Promise<boolean>;
+}) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  return (
+    <TextInput
+      {...props}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={async () => {
+        const next = draft.trim();
+        if (next === value) setDraft(value);
+        else if (!(await onSave(next))) setDraft(value);
+      }}
+    />
   );
 }

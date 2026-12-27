@@ -9,16 +9,15 @@ export async function ensureProduct(page) {
   const { products = [] } = await response.json();
   if (products.some((product) => product.active && product.offered)) return;
 
-  await page.goto('/pages/admin/settings.html', { waitUntil: 'domcontentloaded' });
-  await page.locator('[data-tab="tab-products"]').click();
-  await page.locator('#add-product-btn').click();
-  await expect(page.locator('#product-modal')).toBeVisible();
+  await page.goto('/admin/settings#products', { waitUntil: 'domcontentloaded' });
+  await page.locator('#products .set-head button').click();
   await page.locator('#p-name').fill('Wdrożenie ERP');
-  await page.locator('#p-name-en').fill('ERP rollout');
   await page.locator('#p-code').fill('ERP-E2E');
   await page.locator('#p-price').fill('10000');
-  await page.locator('#product-save-btn').click();
-  await expect(page.locator('#products-tbody')).toContainText(/Wdrożenie ERP|ERP rollout/);
+  await page.locator('#edit-panel summary').click();
+  await page.locator('#p-name-en').fill('ERP rollout');
+  await page.locator('#panel-save').click();
+  await expect(page.locator('#products-list')).toContainText(/Wdrożenie ERP|ERP rollout/);
 }
 
 /** Fill and send the new-lead form; returns the company name. Needs a signed-in partner. */

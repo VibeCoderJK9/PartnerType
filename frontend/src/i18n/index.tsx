@@ -131,6 +131,9 @@ export interface I18nContextValue {
   pluralize: (count: number, key: string) => string;
   languageName: (code: string) => string;
   formatNumber: (value: number, options?: Intl.NumberFormatOptions) => string;
+  /** The currency of the instance, chosen in the settings; `{currency}` in a text stands for it. */
+  currency: string;
+  setCurrency: (code: string) => void;
   formatCurrency: (value: number, currency?: string) => string;
   formatDate: (value: string | Date | null | undefined, options?: Intl.DateTimeFormatOptions) => string;
 }
@@ -149,9 +152,17 @@ export function I18nProvider({
     return initialLanguage();
   });
 
+  // Remembered, so the first paint of the next page already has the right one.
+  const [currency, setCurrencyState] = useState(() => readStoredPreference("ph_currency", "PLN"));
+
   useEffect(() => {
     document.documentElement.lang = lang;
   }, [lang]);
+
+  const setCurrency = useCallback((code: string) => {
+    setCurrencyState(code);
+    writeStoredPreference("ph_currency", code);
+  }, []);
 
   const setLang = useCallback((next: string) => {
     const resolved = CATALOGS[next] ? next : "en";
@@ -168,20 +179,22 @@ export function I18nProvider({
       locale,
       languages,
       setLang,
-      t: (key, params) => translate(lang, key, params),
+      t: (key, params) => translate(lang, key, { currency, ...params }),
       plural: (count, key) => pluralForm(lang, count, key),
       pluralize: (count, key) => pluralize(lang, count, key),
       languageName,
       formatNumber: (n, options) => new Intl.NumberFormat(locale, options).format(Number(n) || 0),
-      formatCurrency: (n, currency = "PLN") => {
+      currency,
+      setCurrency,
+      formatCurrency: (n, code = currency) => {
         try {
           return new Intl.NumberFormat(locale, {
             style: "currency",
-            currency,
+            currency: code,
             maximumFractionDigits: 2,
           }).format(Number(n) || 0);
         } catch {
-          return `${new Intl.NumberFormat(locale).format(Number(n) || 0)} ${currency}`;
+          return `${new Intl.NumberFormat(locale).format(Number(n) || 0)} ${code}`;
         }
       },
       formatDate: (input, options) => {
@@ -191,7 +204,7 @@ export function I18nProvider({
         return new Intl.DateTimeFormat(locale, options ?? { dateStyle: "medium" }).format(date);
       },
     };
-  }, [lang, setLang]);
+  }, [lang, setLang, currency, setCurrency]);
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }

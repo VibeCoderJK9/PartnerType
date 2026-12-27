@@ -15,11 +15,12 @@ async function ensureBonus(page, lang, kind, name, value) {
   const { bonuses } = await (await page.request.get('/api/bonus-defs')).json();
   if (bonuses.some((bonus) => bonus.name === name && bonus.active)) return;
   await visit(page, '/admin/settings#bonuses');
-  await page.getByRole('button', { name: t(lang, `st_add_${kind}_bonus`) }).click();
-  await page.locator('#new-bonus-name').fill(name);
-  await page.locator('#new-bonus-value').fill(String(value));
-  await page.getByRole('button', { name: t(lang, `st_create_${kind}_bonus`) }).click();
-  await expect(page.locator('#bonus-modal')).toHaveCount(0);
+  await page.getByRole('button', { name: t(lang, 'st_add_bonus') }).click();
+  await page.getByRole('radio', { name: t(lang, `st_kind_${kind}`) }).check();
+  await page.locator('#bonus-name').fill(name);
+  await page.locator('#bonus-value').fill(String(value));
+  await page.locator('#panel-save').click();
+  await expect(page.locator('#edit-panel')).toHaveCount(0);
 }
 
 // Stories played by hand before release 0.3.1. Every amount is worked out beforehand.

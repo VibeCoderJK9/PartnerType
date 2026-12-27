@@ -107,8 +107,7 @@ test.describe('Screens a producer and a partner use every day', () => {
     await page.locator('#aff-link-create').click();
     await expect(page.locator('#aff-links-table tbody tr', { hasText: token })).toContainText('/r/');
 
-    await open(page, '/pages/admin/settings.html', t(lang, 'st_system_settings'));
-    await page.locator('#integrations-tile').click();
+    await open(page, '/admin/settings#integrations', t(lang, 'nav_settings'));
     // Keys work only while integrations are on; switching them on needs the owner's consent.
     const keyAdd = page.locator('#int-key-add');
     const enable = page.locator('#int-enabled');
@@ -134,24 +133,29 @@ test.describe('Screens a producer and a partner use every day', () => {
   test('admin adds, reprices and withdraws a product', async ({ page }, testInfo) => {
     const lang = projectLang(testInfo);
     const name = `Produkt ${uniqueToken(lang)}`;
-    page.on('dialog', (dialog) => dialog.accept());
     await login(page, { ...DEMO_USERS.admin, lang });
-    await open(page, '/pages/admin/settings.html', t(lang, 'st_system_settings'));
-    await page.locator('[data-tab="tab-products"]').click();
-    await page.locator('#add-product-btn').click();
+    // An address from before the panel had its own paths still leads here.
+    await open(page, '/pages/admin/settings.html', t(lang, 'nav_settings'));
+    await page.getByRole('navigation', { name: t(lang, 'st_topics') }).getByText(t(lang, 'st_nav_products'), { exact: true }).click();
+    await page.getByRole('button', { name: t(lang, 'products_new') }).click();
     await page.locator('#p-name').fill(name);
-    await page.locator('#p-name-en').fill(name);
     await page.locator('#p-price').fill('1200');
-    await page.locator('#product-save-btn').click();
+    await page.locator('#panel-save').click();
 
-    const row = page.locator('#products-tbody tr', { hasText: name });
+    const row = page.locator('#products .set-row', { hasText: name });
     await expect(row).toContainText(/1[\s,.\u00a0\u202f]?200/);
-    await row.getByRole('button', { name: t(lang, 'products_edit') }).click();
+    await row.getByRole('button').click();
     await page.locator('#p-price').fill('1350');
-    await page.locator('#product-save-btn').click();
+    await page.locator('#panel-save').click();
     await expect(row).toContainText(/1[\s,.\u00a0\u202f]?350/);
-    await row.getByRole('button', { name: t(lang, 'products_withdraw') }).click();
-    await expect(row).toContainText(t(lang, 'products_archived'));
+    await row.getByRole('button').click();
+    // The first press asks, the second one withdraws.
+    await page.getByRole('button', { name: t(lang, 'products_withdraw') }).click();
+    await expect(page.locator('#edit-panel')).toContainText(name);
+    await page.getByRole('button', { name: t(lang, 'products_withdraw') }).click();
+    await expect(page.locator('#edit-panel')).toHaveCount(0);
+    await page.locator('#products summary').click();
+    await expect(row.getByRole('button')).toHaveText(t(lang, 'products_restore'));
   });
 
   test('a document added by the producer downloads for both sides', async ({ page }, testInfo) => {

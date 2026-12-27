@@ -97,6 +97,12 @@ describe("Menu and theme", () => {
     expect(within(nav).getByRole("link", { name: "Plugins" })).toHaveAttribute("href", "/admin/settings#plugins");
   });
 
+  it("takes a person who owes a sign-in code to the place where it is set up", async () => {
+    const me = { user: { id: 1, email: "a@test.pl", name: "Ada", role: "admin", mfa_required: true, mfa_enabled: false } };
+    show(shell(), { routes: { "GET /api/auth/me": me } });
+    await waitFor(() => expect(address()).toBe("/admin/profile"));
+  });
+
   it("lists the partner's sections in groups", async () => {
     show(shell("partner"), { role: "partner", url: "/partner/leads" });
     await screen.findByText("Ada");
@@ -106,11 +112,11 @@ describe("Menu and theme", () => {
     ]);
   });
 
-  it("opens the plugins tab from its address and marks that entry", async () => {
+  it("opens the plugins from their address and marks that entry", async () => {
     show(<AdminSettingsPage />, { url: "/admin/settings#plugins" });
-    await waitFor(() => expect(el("tab-blocks")).not.toHaveAttribute("hidden"));
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Plugins");
     const menu = within(document.getElementById("sidebar") as HTMLElement);
-    expect(menu.getByRole("link", { name: "Plugins" })).toHaveClass("active");
+    expect(await menu.findByRole("link", { name: "Plugins" })).toHaveClass("active");
     expect(menu.getByRole("link", { name: "Settings" })).not.toHaveClass("active");
   });
 

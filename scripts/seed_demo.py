@@ -631,14 +631,15 @@ def _create_accounts():
     return producer, partners
 
 
-def _ensure_bonus(producer, name, btype, value, description, name_en):
+def _ensure_bonus(producer, name, btype, value, description, name_en, description_en):
     """Return the id of the named bonus, creating it if the database has none."""
     for bonus in bonus_defs.get_all():
         if bonus["name"] == name:
             return bonus["id"]
     created = bonus_defs.create_bonus(
         {"name": name, "name_en": name_en, "type": btype,
-         "default_value": value, "description": description},
+         "default_value": value, "description": description,
+         "description_en": description_en},
         producer,
     )
     return created["id"]
@@ -655,10 +656,12 @@ def _assign_bonuses(producer, partners):
     percent_bonus_id = _ensure_bonus(
         producer, PERCENT_BONUS_NAME, "percent", 2.0,
         "Prowadzenie lub udział w webinarze", "Webinar bonus",
+        "Running or joining a webinar",
     )
     cash_bonus_id = _ensure_bonus(
         producer, CASH_BONUS_NAME, "cash", 500.0,
         "Gotówkowa nagroda za wyniki kwartalne", "Quarterly award",
+        "Cash for the results of a quarter",
     )
 
     partner_bonuses.assign_bonus(

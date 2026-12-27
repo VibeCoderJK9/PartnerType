@@ -1,111 +1,98 @@
-import { useEffect, useState } from "react";
-import { useAuth } from "../../../auth/AuthContext";
-import { Button, Card, FormField, SelectInput, UnitInput } from "../../../components/FormControls";
-import { useToast } from "../../../components/Toast";
+import { useState } from "react";
+import { FormField, SelectInput, UnitInput } from "../../../components/FormControls";
 import { useI18n } from "../../../i18n";
-import { ErrorBox, errorText, type SettingsProps, type StoredSettings } from "./shared";
+import { EditPanel } from "./EditPanel";
+import { SettingRow, SettingsCard, Ways } from "./parts";
+import { useNumberCheck, useSettingsWriter, type SettingsProps } from "./shared";
 
-const MAX_DEPTH = 5;
+const POLICIES = ["queue", "reject", "allow"] as const;
+type Policy = (typeof POLICIES)[number];
+const DEPTHS = [2, 3, 4, 5];
 
-/** Mirrors api/settings_api.py, so a mistake is named before anything is sent. */
-function problem(shares: string[]): string | null {
-  if (shares.some((share) => share.trim() === "")) return "st_queue_shares_count";
-  const numbers = shares.map(Number);
-  if (numbers.some((n) => !Number.isFinite(n) || n < 0 || n > 100)) return "st_queue_share_range";
-  if (numbers.some((n, i) => i > 0 && n > (numbers[i - 1] ?? 0))) return "st_queue_shares_monotonic";
-  if (numbers[numbers.length - 1] !== 0) return "st_queue_last_zero";
-  return null;
-}
+/** The last place in the queue always gets nothing, as api/settings_api.py requires. */
+const resize = (shares: string[], depth: number) =>
+  Array.from({ length: depth }, (_, i) => (i === depth - 1 ? "0" : (shares[i] ?? "0")));
 
 export function QueueSettings({ settings, onSaved }: SettingsProps) {
-  const { api } = useAuth();
-  const { t } = useI18n();
-  const { showToast } = useToast();
-  const [policy, setPolicy] = useState("queue");
-  const [shares, setShares] = useState<string[]>([]);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { t, formatNumber } = useI18n();
+  const write = useSettingsWriter(onSaved);
+  const check = useNumberCheck();
+  const [open, setOpen] = useState(false);
+  const name = t("st_same_client");
+  const stored = String(settings?.lead_queue_shares ?? "").split(",").map((one) => one.trim()).filter(Boolean);
+  const current = (settings?.lead_duplicate_policy || "queue") as Policy;
 
-  // Saving another tab replaces the settings too; only a change to these fields may refill the form.
-  const storedPolicy = settings?.lead_duplicate_policy || "queue";
-  const storedShares = String(settings?.lead_queue_shares ?? "");
-  useEffect(() => setPolicy(storedPolicy), [storedPolicy]);
-  useEffect(
-    () => setShares(storedShares.split(",").map((v) => v.trim()).filter(Boolean)),
-    [storedShares],
-  );
-
-  function resize(depth: number) {
-    setShares((prev) =>
-      Array.from({ length: depth }, (_, i) => (i === depth - 1 ? "0" : (prev[i] ?? "0"))),
-    );
-  }
-
-  async function save() {
-    const found = problem(shares);
-    setError(found ? t(found) : "");
-    if (found) return;
-    setBusy(true);
-    try {
-      const data = await api.patch<{ settings: StoredSettings }>("/api/settings", {
-        lead_duplicate_policy: policy,
-        lead_queue_shares: shares.map((v) => String(Number(v))).join(","),
-        lead_queue_max: String(shares.length),
-      });
-      onSaved(data.settings);
-      showToast("success", t("st_saved"), t("st_topic_duplicates"));
-    } catch (err) {
-      setError(errorText(err, t("st_save_failed")));
-    } finally {
-      setBusy(false);
-    }
+  function problem({ policy, shares }: { policy: Policy; shares: string[] }) {
+    if (policy !== "queue") return "";
+    const wrong = shares.map((share) => check(share, 0, 100)).find(Boolean);
+    if (wrong) return wrong;
+    return shares.some((share, i) => i > 0 && Number(share) > Number(shares[i - 1])) ? t("st_queue_shares_monotonic") : "";
   }
 
   return (
-    <Card title={t("st_topic_duplicates")}>
-      <div className="stack-sm">
-        <FormField label={t("polityka_duplikatow")} htmlFor="st-dup-policy" hint={t("co_zrobic_z_kolejnym_zgloszeniem_tego_samego_kli")}>
-          <SelectInput id="st-dup-policy" value={policy} onChange={(e) => setPolicy(e.target.value)}>
-            <option value="queue">{t("st_queue_option_queue")}</option>
-            <option value="reject">{t("st_queue_option_reject")}</option>
-            <option value="allow">{t("st_queue_option_allow")}</option>
-          </SelectInput>
-        </FormField>
-        <FormField label={t("maksymalna_liczba_zgloszen_w_kolejce")} htmlFor="st-queue-max">
-          <SelectInput id="st-queue-max" value={String(shares.length)} onChange={(e) => resize(Number(e.target.value))}>
-            {Array.from({ length: MAX_DEPTH }, (_, i) => (
-              <option key={i} value={i + 1}>
-                {i + 1}
-              </option>
-            ))}
-          </SelectInput>
-        </FormField>
-        <div>
-          <strong className="text-sm">{t("modyfikator_stawki_wg_kolejnosci_zgloszenia")}</strong>
-          <p className="text-xs text-muted">{t("st_queue_rate_hint")}</p>
-        </div>
-        <div className="action-row">
-          {shares.map((share, i) => (
-            <FormField key={i} label={t("st_nth_submission", { n: i + 1 })} htmlFor={`st-queue-share-${i + 1}`}>
-              <UnitInput
-                id={`st-queue-share-${i + 1}`}
-                unit="%"
-                min="0"
-                max="100"
-                step="0.1"
-                value={share}
-                onChange={(e) => setShares((prev) => prev.map((v, j) => (j === i ? e.target.value : v)))}
+    <SettingsCard id="duplicates" title={t("st_topic_duplicates")} about={t("co_zrobic_z_kolejnym_zgloszeniem_tego_samego_kli")}>
+      <ul className="set-rows">
+        <SettingRow
+          name={name}
+          about={settings && current === "queue"
+            ? t("st_queue_shares", { shares: stored.map((share) => `${formatNumber(Number(share))}%`).join(", ") })
+            : settings ? t(`st_policy_${current}_about`) : ""}
+          value={settings ? t(`st_policy_${current}`) : ""}
+          onOpen={settings ? () => setOpen(true) : undefined}
+        />
+      </ul>
+      {open ? (
+        <EditPanel
+          title={name}
+          start={{ policy: current, shares: stored.length < 2 ? resize(["100"], 2) : stored }}
+          problem={problem}
+          onSave={({ policy, shares }) => write(policy === "queue"
+            ? { lead_duplicate_policy: policy, lead_queue_shares: shares.map((one) => String(Number(one))).join(","), lead_queue_max: String(shares.length) }
+            : { lead_duplicate_policy: policy })}
+          onClose={() => setOpen(false)}
+        >
+          {({ policy, shares }, set) => (
+            <>
+              <Ways
+                name="policy"
+                legend={t("st_what_happens")}
+                value={policy}
+                options={POLICIES.map((one) => ({ value: one, label: t(`st_policy_${one}`), about: t(`st_policy_${one}_about`) }))}
+                onChange={(next) => set({ policy: next })}
               />
-            </FormField>
-          ))}
-        </div>
-        <ErrorBox>{error}</ErrorBox>
-        <div>
-          <Button onClick={() => void save()} disabled={busy || !settings}>
-            {t("st_save")}
-          </Button>
-        </div>
-      </div>
-    </Card>
+              {policy === "queue" ? (
+                <>
+                  <FormField label={t("maksymalna_liczba_zgloszen_w_kolejce")} htmlFor="st-queue-max">
+                    <SelectInput id="st-queue-max" value={String(shares.length)} onChange={(e) => set({ shares: resize(shares, Number(e.target.value)) })}>
+                      {DEPTHS.map((depth) => <option key={depth} value={depth}>{depth}</option>)}
+                    </SelectInput>
+                  </FormField>
+                  <fieldset className="set-choice">
+                    <legend className="form-label">{t("st_share_of_rate")}</legend>
+                    <div className="set-shares">
+                      {shares.map((share, i) => (
+                        <FormField key={i} label={t("st_nth_submission", { n: i + 1 })} htmlFor={`st-queue-share-${i + 1}`}>
+                          <UnitInput
+                            id={`st-queue-share-${i + 1}`}
+                            unit="%"
+                            min="0"
+                            max="100"
+                            step="any"
+                            readOnly={i === shares.length - 1}
+                            value={share}
+                            onChange={(e) => set({ shares: shares.map((one, j) => (j === i ? e.target.value : one)) })}
+                          />
+                        </FormField>
+                      ))}
+                    </div>
+                    <div className="form-hint">{t("st_queue_rate_hint")}</div>
+                  </fieldset>
+                </>
+              ) : null}
+            </>
+          )}
+        </EditPanel>
+      ) : null}
+    </SettingsCard>
   );
 }

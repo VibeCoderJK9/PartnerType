@@ -1,9 +1,12 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useAuth } from "../../../auth/AuthContext";
-import { Button, Card, FormField, UnitInput } from "../../../components/FormControls";
+import { Button, FormField, UnitInput } from "../../../components/FormControls";
+import { Switch } from "../../../components/SwitchRow";
 import { useToast } from "../../../components/Toast";
 import { useI18n } from "../../../i18n";
-import { Check, ErrorBox, errorText, useList } from "./shared";
+import { EditPanel } from "./EditPanel";
+import { SettingRow } from "./parts";
+import { ErrorBox, errorText, useAtOnce, useList, useNumberCheck } from "./shared";
 
 interface BlockRow {
   id: string;
@@ -15,44 +18,34 @@ interface BlockRow {
   scheduled: boolean;
 }
 
+/** Every plugin on a card of its own: what it does, its switch and its numbers. */
 export function BlocksSettings() {
   const { t } = useI18n();
-  const { items, error, reload } = useList<BlockRow>("/api/blocks", "blocks");
+  const { items, error, change } = useList<BlockRow>("/api/blocks", "blocks");
   return (
-    <div className="stack-md">
-      <p className="text-sm text-muted">{t("st_blocks_intro")}</p>
+    <div className="set-page stack-md">
+      <p className="set-lead">{t("st_blocks_intro")}</p>
       <ErrorBox>{error}</ErrorBox>
       {items.map((block) => (
-        <BlockCard key={block.id} block={block} onSaved={reload} />
+        <BlockCard key={block.id} block={block} change={change} />
       ))}
     </div>
   );
 }
 
-function BlockCard({ block, onSaved }: { block: BlockRow; onSaved: () => Promise<boolean> }) {
+function BlockCard({ block, change }: { block: BlockRow; change: (write: () => Promise<unknown>) => Promise<void> }) {
   const { api } = useAuth();
-  const { t, plural } = useI18n();
+  const { t, plural, pluralize } = useI18n();
   const { showToast } = useToast();
-  const [enabled, setEnabled] = useState(block.enabled);
-  const [config, setConfig] = useState<Record<string, string>>({});
+  const atOnce = useAtOnce();
+  const check = useNumberCheck();
+  const [open, setOpen] = useState(false);
   const [outcome, setOutcome] = useState("");
   const path = `/api/blocks/${encodeURIComponent(block.id)}`;
-
-  useEffect(() => {
-    setEnabled(block.enabled);
-    setConfig(Object.fromEntries(block.config_fields.map((f) => [f.name, String(block.config[f.name] ?? f.default)])));
-  }, [block]);
-
-  async function save() {
-    try {
-      const numbers = Object.fromEntries(Object.entries(config).map(([name, value]) => [name, Number(value)]));
-      await api.patch(path, { enabled, config: numbers });
-      await onSaved();
-      showToast("success", t("st_block_saved"), t(block.name_key));
-    } catch (err) {
-      showToast("error", t("st_block_save_failed"), errorText(err, ""));
-    }
-  }
+  const name = t(block.name_key);
+  const numbers = Object.fromEntries(block.config_fields.map((field) => [field.name, String(block.config[field.name] ?? field.default)]));
+  const save = (enabled: boolean, config: Record<string, string>) =>
+    change(() => api.patch(path, { enabled, config: Object.fromEntries(Object.entries(config).map(([key, value]) => [key, Number(value)])) }));
 
   async function run() {
     try {
@@ -64,39 +57,52 @@ function BlockCard({ block, onSaved }: { block: BlockRow; onSaved: () => Promise
   }
 
   return (
-    <Card title={t(block.name_key)}>
-      <div className="stack-sm">
-        <p className="text-sm text-secondary">{t(block.description_key)}</p>
-        <Check label={t("st_block_enabled")} checked={enabled} onChange={setEnabled} />
-        {block.config_fields.map((field) => (
-          <FormField key={field.name} label={t(field.label_key)} htmlFor={`block-${block.id}-${field.name}`}>
-            <UnitInput
-              id={`block-${block.id}-${field.name}`}
-              unit={plural(Number(config[field.name]), "unit_day")}
-              min={field.min}
-              max={field.max}
-              value={config[field.name] ?? ""}
-              onChange={(e) => setConfig({ ...config, [field.name]: e.target.value })}
-            />
-          </FormField>
-        ))}
-        <div className="action-row">
-          <Button onClick={() => void save()}>{t("st_block_save")}</Button>
-          {block.scheduled ? (
-            <Button
-              variant="secondary"
-              disabled={!block.enabled}
-              title={block.enabled ? undefined : t("st_block_off_hint")}
-              onClick={() => void run()}
-            >
-              {t("st_block_run_now")}
-            </Button>
-          ) : null}
-        </div>
-        <div className="form-hint" aria-live="polite">
-          {outcome}
-        </div>
+    <section className="card set-card">
+      <div className="set-head">
+        <h2 className="set-heading">{name}</h2>
+        <Switch label={name} checked={block.enabled} onChange={(on) => void atOnce(name, () => save(on, numbers))} />
       </div>
-    </Card>
+      <p className="set-lead">{t(block.description_key)}</p>
+      <ul className="set-rows">
+        {block.config_fields.map((field) => (
+          <SettingRow
+            key={field.name}
+            name={t(field.label_key)}
+            value={pluralize(Number(numbers[field.name]), "unit_day")}
+            onOpen={() => setOpen(true)}
+          />
+        ))}
+      </ul>
+      {block.scheduled ? (
+        <div className="set-foot">
+          <Button variant="secondary" size="sm" disabled={!block.enabled} onClick={() => void run()}>
+            {t("st_block_run_now")}
+          </Button>
+          <span className="set-about" aria-live="polite">{block.enabled ? outcome : t("st_block_off_hint")}</span>
+        </div>
+      ) : null}
+      {open ? (
+        <EditPanel
+          title={name}
+          start={numbers}
+          problem={(draft) => block.config_fields.map((field) => check(draft[field.name] ?? "", field.min, field.max)).find(Boolean)}
+          onSave={(draft) => save(block.enabled, draft)}
+          onClose={() => setOpen(false)}
+        >
+          {(draft, set) => block.config_fields.map((field) => (
+            <FormField key={field.name} label={t(field.label_key)} htmlFor={`block-${block.id}-${field.name}`}>
+              <UnitInput
+                id={`block-${block.id}-${field.name}`}
+                unit={plural(Number(draft[field.name]), "unit_day")}
+                min={field.min}
+                max={field.max}
+                value={draft[field.name] ?? ""}
+                onChange={(e) => set({ [field.name]: e.target.value })}
+              />
+            </FormField>
+          ))}
+        </EditPanel>
+      ) : null}
+    </section>
   );
 }
