@@ -5,10 +5,24 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- A partner's lead list and sales board show the forecast commission as an amount.
+- The producer's name on the sign-up and password pages opens the website from Settings › Company.
+
 ### Fixed
 
+- Submitting, deciding on and closing a lead no longer wait for the mail server: the mail about it
+  goes out in the background.
+- A message about the previous change showed on top of the bar for the ticked rows and blocked its
+  buttons for a few seconds. It now shows under the page header.
 - Deleting an instance's data (`destroy-data`) also deletes the settings and the password of its lead
   inbox.
+
+### Development
+
+- The use cases played by hand before 0.3.1 are browser tests (`e2e/use-cases.spec.mjs`), and the whole
+  browser suite runs on every pull request in Polish and English.
 
 ## [0.3.1] - 2026-12-27
 

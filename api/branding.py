@@ -52,11 +52,14 @@ def public_info():
     """What the login page may know: the name the producer chose, and whether there is a logo."""
     settings = get_all()
     name = " ".join(str(settings.get("company_name") or "").split())
+    url = str(settings.get("company_url") or "").strip()
     version = _read((VERSION_KEY,)).get(VERSION_KEY) if logo() else None
     return {
         # The old default name is nobody's brand: the page keeps PartnerType.
         "company_name": name if name and name != DEFAULTS["company_name"] else None,
         "logo_version": version or None,
+        # Their name opens this address; many people type it without https.
+        "company_url": (url if "://" in url else f"https://{url}") if url else None,
         # The partner sign-up form links the programme's terms here (js/branding.js).
         "partner_terms_url": settings.get("partner_terms_url") or None,
     }

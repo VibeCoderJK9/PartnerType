@@ -52,7 +52,10 @@ trap cleanup EXIT INT TERM
 if [ "$#" -gt 0 ]; then
   docker compose -p "$E2E_PROJECT" -f compose.e2e.yaml build db app e2e
   docker compose -p "$E2E_PROJECT" -f compose.e2e.yaml up -d db app
-  docker compose -p "$E2E_PROJECT" -f compose.e2e.yaml run --rm e2e "$@"
+  # Screenshots and traces of a failed test stay in .artifacts/e2e.
+  mkdir -p .artifacts/e2e
+  docker compose -p "$E2E_PROJECT" -f compose.e2e.yaml run --rm \
+    -v "$PWD/.artifacts/e2e:/e2e/test-results" e2e "$@"
 else
   docker compose -p "$E2E_PROJECT" -f compose.e2e.yaml up --build --abort-on-container-exit --exit-code-from e2e
 fi

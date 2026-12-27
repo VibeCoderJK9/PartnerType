@@ -37,6 +37,15 @@ export async function sendSignedOrderPaid(request, {
   if (buyerEmail) {
     payload.buyer_email_sha256 = sha256Hex(buyerEmail.trim().toLowerCase());
   }
+  return send(request, secret, payload);
+}
+
+/** Send a signed `order.refunded` webhook; `amount` is what went back to the buyer. */
+export function sendSignedRefund(request, { secret, orderId, amount, currency = 'PLN' }) {
+  return send(request, secret, { event: 'order.refunded', order_id: orderId, amount: String(amount), currency });
+}
+
+async function send(request, secret, payload) {
   const rawBody = JSON.stringify(payload);
   const signature = signShopWebhook(secret, rawBody);
   const response = await request.post('/api/affiliate/webhook', {

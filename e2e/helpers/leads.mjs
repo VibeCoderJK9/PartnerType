@@ -22,8 +22,7 @@ export async function ensureProduct(page) {
 }
 
 /** Fill and send the new-lead form; returns the company name. Needs a signed-in partner. */
-export async function submitLead(page, token, { value = 10000, notes = 'E2E' } = {}) {
-  const company = `E2E ${token}`;
+export async function submitLead(page, token, { value = 10000, notes = 'E2E', nip = makeValidNip(Date.now()), company = `E2E ${token}` } = {}) {
   await page.goto('/pages/partner/new-lead.html', { waitUntil: 'domcontentloaded' });
   const product = page.locator('#lead-product');
   await expect(product).toBeEnabled();
@@ -32,7 +31,7 @@ export async function submitLead(page, token, { value = 10000, notes = 'E2E' } =
   await page.locator('#lead-client-name').fill(`Jan ${token}`);
   await page.locator('#lead-company').fill(company);
   await page.locator('#lead-email').fill(`${token}@client.example.test`);
-  await page.locator('#lead-nip').fill(makeValidNip(Date.now()));
+  await page.locator('#lead-nip').fill(nip);
   await product.selectOption({ index: 1 });
   await page.locator('#lead-value').fill(String(value));
   // The rest of the form waits under its details.

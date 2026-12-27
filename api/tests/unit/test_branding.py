@@ -154,3 +154,15 @@ class TestPartnerTerms:
         set_many({"partner_terms_url": "https://acme.pl/regulamin"}, admin_user)
         set_many({"partner_terms_url": ""}, admin_user)
         assert branding.public_info()["partner_terms_url"] is None
+
+
+class TestCompanyWebsite:
+    """The producer's own website, opened from their name on the sign-up form."""
+
+    def test_the_saved_address_is_shown_on_the_public_page(self, admin_user):
+        from api.settings_api import set_many
+        assert branding.public_info()["company_url"] is None
+        set_many({"company_url": " https://acme.pl "}, admin_user)
+        assert branding.public_info()["company_url"] == "https://acme.pl"
+        set_many({"company_url": "acme.pl"}, admin_user)
+        assert branding.public_info()["company_url"] == "https://acme.pl"
