@@ -107,13 +107,8 @@ describe("Admin core screens (leads, commissions)", () => {
       }),
       "POST /api/payouts/confirm-wins": () => ({ confirmed: 1 }),
       "GET /api/payouts/outstanding": () => ({
-        partners: [{ ...contract.outstanding_partner, amount: 600 }],
+        partners: [contract.outstanding_partner],
       }),
-      "GET /api/payouts/partner/2": () => ({
-        months: [{ period_type: "month", period_key: "2026-12", amount: 600 }],
-        quarters: [],
-      }),
-      "GET /api/payouts/partner/2/history": () => ({ payouts: [] }),
       "GET /api/payouts/evidence": () => contract.evidence,
       "POST /api/payouts": (body) => {
         payoutSent = body;
@@ -148,13 +143,11 @@ describe("Admin core screens (leads, commissions)", () => {
       await waitFor(() => {
         expect(document.getElementById("settlement-tbody")?.textContent).toContain("Katarzyna Lis");
       });
-      await user.click(document.querySelector("#settlement-tbody button") as HTMLElement);
-      const payBtn = await waitFor(() => {
-        const el = document.querySelector("#payout-months button");
-        expect(el).not.toBeNull();
-        return el as HTMLElement;
-      });
-      await user.click(payBtn);
+      // One owed month is one row with one button, without a quarter that says the same.
+      const payable = document.getElementById("settlement-tbody") as HTMLElement;
+      expect(payable.querySelectorAll("tr")).toHaveLength(1);
+      expect(payable).toHaveTextContent("December 2026");
+      await user.click(payable.querySelector("button") as HTMLElement);
       await waitFor(() => expect(payoutSent).toMatchObject({ partner_id: 2, period_key: "2026-12" }));
     } finally {
       window.confirm = origConfirm;

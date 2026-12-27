@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import leadInbox from "../../../api/tests/contracts/lead_inbox.json";
 import contract from "../../../api/tests/contracts/operations_screens.json";
-import { el, Refusal, show } from "../test/harness";
+import { el, found, Refusal, show } from "../test/harness";
 import { AdminSettingsPage } from "./admin/AdminSettingsPage";
 import { OAuthConsentPage } from "./auth/OAuthConsentPage";
 import { PartnerProfilePage } from "./partner/PartnerProfilePage";
@@ -39,54 +39,75 @@ describe("Settings › Integrations", () => {
         ...routes,
       },
     });
-    await view.user.click(await waitFor(() => {
-      if (!el("integrations-tile")) throw new Error("no tab yet");
-      return el("integrations-tile");
-    }));
+    await view.user.click(await found("integrations-tile"));
     return view;
   };
+
+  /** What stands behind "Change" once assistants are on. */
+  const change = async (routes: Record<string, unknown> = {}) => {
+    const view = await open(routes);
+    await view.user.click(await found("int-details"));
+    return view;
+  };
+
+  it("is four rows while everything is off", async () => {
+    await open({
+      [`GET ${SETTINGS}`]: { ...integrations, enabled: false },
+      "GET /api/integrations/admin/connections": { connections: [], keys: [] },
+      "GET /api/lead-inbox": { ...leadInbox.status, configured: false, enabled: false },
+      "GET /api/webhooks": { ...contract.webhooks, endpoints: [] },
+    });
+    await waitFor(() => expect(document.querySelectorAll("#tab-integrations .row-panel")).toHaveLength(4));
+    expect([...document.querySelectorAll("#tab-integrations h3")].map((h) => h.textContent)).toEqual(
+      ["Claude and ChatGPT", "Leads from e-mails", "API keys", "Webhooks"]);
+    expect(document.querySelectorAll("#tab-integrations :is(input, select, table)")).toHaveLength(0);
+  });
 
   it("turns on only after the notice about data leaving the EU is accepted", async () => {
     const { user, written } = await open({
       [`GET ${SETTINGS}`]: { ...integrations, enabled: false },
       [`PATCH ${SETTINGS}`]: integrations,
+      "GET /api/integrations/admin/connections": { connections: [], keys: [] },
     });
-    await waitFor(() => expect(el("int-enabled")).toBeDisabled());
-    expect(el("int-switches")).toHaveTextContent("Integrations are off.");
-    await user.click(el("int-eu-ack"));
+    await waitFor(() => expect(el("int-switches")).toHaveTextContent("Off"));
+    expect(el("int-eu-ack")).toBeNull();
     await user.click(el("int-enabled"));
+    expect(el("int-enable-confirm")).toBeDisabled();
+    expect(written()).toEqual([]);
+    await user.click(el("int-eu-ack"));
+    await user.click(el("int-enable-confirm"));
     await waitFor(() => expect(written()[0]).toEqual({ method: "PATCH", url: SETTINGS, body: writes.integrations_on }));
-    await waitFor(() => expect(el("int-switches")).toHaveTextContent("Integrations are on."));
+    // Switched on, the row goes straight to how to connect.
+    await waitFor(() => expect(el("int-connect")).toBeVisible());
   });
 
   it("asks before turning off", async () => {
-    const { user, written } = await open({ [`PATCH ${SETTINGS}`]: { ...integrations, enabled: false } });
-    await waitFor(() => expect(el("int-enabled")).toBeChecked());
-    await user.click(el("int-enabled"));
-    expect(el("int-enabled")).toBeChecked();
+    const { user, written } = await change({ [`PATCH ${SETTINGS}`]: { ...integrations, enabled: false } });
+    await user.click(el("int-disable"));
     expect(written()).toEqual([]);
     await user.click(el("int-disable-cancel"));
-    await user.click(el("int-enabled"));
+    await user.click(el("int-disable"));
     await user.click(el("int-disable-confirm"));
     await waitFor(() => expect(written()[0]?.body).toEqual(writes.integrations_off));
-    await waitFor(() => expect(el("int-enabled")).not.toBeChecked());
+    await waitFor(() => expect(el("int-switches")).toHaveTextContent("Off"));
+    expect(el("int-connect")).toBeNull();
   });
 
   it("lets partners connect or not", async () => {
-    const { user, written } = await open({ [`PATCH ${SETTINGS}`]: integrations });
-    await waitFor(() => expect(el("int-partners")).toBeChecked());
+    const { user, written } = await change({ [`PATCH ${SETTINGS}`]: integrations });
+    expect(el("int-partners")).toBeChecked();
     await user.click(el("int-partners"));
     await waitFor(() => expect(written()[0]?.body).toEqual({ partners_enabled: false }));
   });
 
   it("gives the address and the terminal command", async () => {
-    await open();
-    await waitFor(() => expect(el("int-mcp-url")).toHaveValue(integrations.mcp_url));
+    await change();
+    expect(el("int-mcp-url")).toHaveValue(integrations.mcp_url);
     expect(el("int-connect")).toHaveTextContent(`claude mcp add --transport http partnertype ${integrations.mcp_url}`);
   });
 
   it("lists live connections and keys, and revokes on the second press", async () => {
-    const { user, written } = await open({
+    const { user, written } = await change({
       "GET /api/integrations/admin/connections": {
         connections: [connection, { ...connection, id: 9, client_name: "Old app", revoked_at: "2026-12-01T10:00:00Z" }],
         keys: [key],
@@ -96,9 +117,9 @@ describe("Settings › Integrations", () => {
     expect(app).toHaveTextContent("claude.ai");
     expect(app).toHaveTextContent("Test Gold Partner");
     expect(el("int-connections")).not.toHaveTextContent("Old app");
-    await user.click(within(app).getByRole("button", { name: "Revoke" }));
+    await user.click(within(app).getByRole("button", { name: "Revoke", hidden: true }));
     expect(written()).toEqual([]);
-    await user.click(within(app).getByRole("button", { name: "Really revoke?" }));
+    await user.click(within(app).getByRole("button", { name: "Really revoke?", hidden: true }));
     await waitFor(() => expect(written()[0]).toMatchObject({ method: "DELETE", url: "/api/integrations/connections/1" }));
     const kept = await row("int-keys", "BI");
     expect(kept).toHaveTextContent("ptk_exampl…");
@@ -109,7 +130,8 @@ describe("Settings › Integrations", () => {
 
   it("creates a key with a name and an expiry and shows it once", async () => {
     const { user, written } = await open({ [`POST ${KEYS}`]: contract.api_key });
-    await waitFor(() => expect(el("int-key-expiry")).toHaveValue("90"));
+    await user.click(await found("int-key-add"));
+    expect(el("int-key-expiry")).toHaveValue("90");
     await user.click(el("int-key-create"));
     expect(await screen.findByText("Enter a key name.")).toBeInTheDocument();
     await user.type(el("int-key-name"), writes.api_key.name);
@@ -121,7 +143,7 @@ describe("Settings › Integrations", () => {
   });
 
   it("chooses the data an assistant may read", async () => {
-    const { user, written } = await open({ [`PATCH ${SETTINGS}`]: integrations });
+    const { user, written } = await change({ [`PATCH ${SETTINGS}`]: integrations });
     await waitFor(() => expect(el("int-group-contact")).toBeChecked());
     expect(el("int-group-commissions")).not.toBeChecked();
     expect(el("int-group-base")).toBeNull();
@@ -131,15 +153,15 @@ describe("Settings › Integrations", () => {
   });
 
   it("keeps limits within what the operator allows", async () => {
-    const { user, written } = await open({ [`PATCH ${SETTINGS}`]: integrations });
+    const { user, written } = await change({ [`PATCH ${SETTINGS}`]: integrations });
     await waitFor(() => expect(el("int-limit-minute")).toHaveValue(20));
     await user.clear(el("int-limit-minute"));
     await user.type(el("int-limit-minute"), "61");
     await user.click(el("int-limits-save"));
-    expect(el("int-fields")).toHaveTextContent("This value is above the operator limit (60).");
+    expect(el("int-limits")).toHaveTextContent("This value is above the operator limit (60).");
     await user.clear(el("int-limit-minute"));
     await user.click(el("int-limits-save"));
-    expect(el("int-fields")).toHaveTextContent("Enter a whole number, at least 1.");
+    expect(el("int-limits")).toHaveTextContent("Enter a whole number, at least 1.");
     expect(written()).toEqual([]);
     await user.type(el("int-limit-minute"), "20");
     await user.click(el("int-limits-save"));
@@ -147,23 +169,22 @@ describe("Settings › Integrations", () => {
   });
 
   it("shows the calls and the usage, or says which list failed", async () => {
-    const view = await open();
+    const view = await change();
     const call = await row("int-log", "/leads");
     expect(call).toHaveTextContent("BI");
     expect(call).toHaveTextContent("OK");
     expect(await row("int-usage", "BI (ptk_D2t27WAm)".slice(0, 2))).toHaveTextContent("1");
     view.unmount();
-    await open({ "GET /api/integrations/admin/log?limit=50": new Refusal(500) });
+    await change({ "GET /api/integrations/admin/log?limit=50": new Refusal(500) });
     await waitFor(() => expect(el("int-log")).toHaveTextContent("Could not load this section."));
     await row("int-usage", "BI");
   });
 
-  it("stays away when the server keeps integrations from this person", async () => {
-    show(<AdminSettingsPage />, {
-      routes: { "GET /api/settings": { settings: {} }, "GET /api/products": { products: [] }, [`GET ${SETTINGS}`]: new Refusal(403) },
-    });
-    await waitFor(() => expect(document.querySelector("[data-tab='tab-general']")).not.toBeNull());
-    await waitFor(() => expect(el("integrations-tile")).toBeNull());
+  it("leaves assistants and keys out when the server keeps them from this person", async () => {
+    await open({ [`GET ${SETTINGS}`]: new Refusal(403) });
+    await waitFor(() => expect(el("int-webhooks")).not.toBeNull());
+    expect(el("int-switches")).toBeNull();
+    expect(el("int-keys")).toBeNull();
   });
 });
 

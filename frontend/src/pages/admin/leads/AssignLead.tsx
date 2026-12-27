@@ -7,17 +7,18 @@ import { useToast } from "../../../components/Toast";
 import { useI18n } from "../../../i18n";
 import { useOperationId } from "../../../leads/detail";
 import { useLeadLabels } from "../../../leads/labels";
-import { focusFirstInvalid, LeadFormFields, useLeadForm } from "../../../leads/LeadForm";
+import { focusFirstInvalid, LeadFormFields, useLeadForm, type Places } from "../../../leads/LeadForm";
 import { codeOf, messageOf, statusOf } from "../../../leads/model";
 
 interface Options {
   partners: User[];
   products: Product[];
   fields: LeadField[];
+  places: Places;
   version: string | null;
 }
 
-const NO_OPTIONS: Options = { partners: [], products: [], fields: [], version: null };
+const NO_OPTIONS: Options = { partners: [], products: [], fields: [], places: {}, version: null };
 
 /** The producer enters a lead for a partner and accepts it in one step. */
 export function AssignLead({ open, stages, onClose, onAssigned }: {
@@ -45,12 +46,13 @@ export function AssignLead({ open, stages, onClose, onAssigned }: {
       const [partners, products, fields] = await Promise.all([
         api.get<{ partners?: User[] }>("/api/partners"),
         api.get<{ products?: Product[] }>("/api/products"),
-        api.get<{ fields?: LeadField[]; version?: string }>("/api/lead-fields"),
+        api.get<{ fields?: LeadField[]; version?: string; standard?: Places }>("/api/lead-fields"),
       ]);
       setOptions({
         partners: (partners.partners ?? []).filter((partner) => partner.active === undefined || Boolean(partner.active)),
         products: (products.products ?? []).filter((product) => product.active && product.offered),
         fields: (fields.fields ?? []).filter((field) => field.active),
+        places: fields.standard ?? {},
         version: fields.version ?? null,
       });
       setProblem("");
@@ -102,7 +104,7 @@ export function AssignLead({ open, stages, onClose, onAssigned }: {
   }
 
   async function submit() {
-    const form = state.read(options.fields);
+    const form = state.read(options.fields, options.places);
     setPartnerMissing(!partner);
     if (!form || !partner) {
       showToast("error", t("al_fill_required"), t("al_fill_starred"));
@@ -157,7 +159,7 @@ export function AssignLead({ open, stages, onClose, onAssigned }: {
             ))}
           </SelectInput>
         </FormField>
-        <LeadFormFields state={state} prefix="assign" products={options.products} fields={options.fields} />
+        <LeadFormFields state={state} prefix="assign" products={options.products} fields={options.fields} places={options.places} />
       </form>
       <DetailSummary rows={[
         [t("assign_summary_company"), state.form.company.trim()],

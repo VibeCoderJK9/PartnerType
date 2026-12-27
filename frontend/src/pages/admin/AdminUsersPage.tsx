@@ -129,7 +129,6 @@ export function AdminUsersPage() {
     >
       <p className="page-subheading">{t("osoby_z_twojej_firmy_ktore_obsluguja_kanal_partn")}</p>
       <Card title={t("zespol")}>
-        <p className="text-sm text-secondary">{t("administratorzy_moderatorzy_i_obserwatorzy_twoje")}</p>
         {failed ? (
           <div role="alert">
             <p>{t("nie_udalo_sie_zaladowac_zespolu_sprobuj_ponownie")}</p>

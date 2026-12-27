@@ -138,6 +138,8 @@ function DetailBody({ lead, stages, path, contact, answers, kept, setContact, se
   const readOnlyRows = useAnswerRows(lead, writable.map((field) => field.id));
   const values = { ...toDraft(lead.field_values), ...answers };
   const contactValue = (name: (typeof CONTACT)[number]["name"]) => contact[name] ?? lead[name] ?? "";
+  // A field the producer hid is asked for no more; what is already there stays.
+  const asked = CONTACT.filter((field) => lead.field_places?.[field.name] !== "hidden" || lead[field.name]);
   const stage = stages.find((item) => item.key === lead.status);
   const share = lead.queue_share;
   const position = Number(lead.queue_position ?? 1);
@@ -150,8 +152,8 @@ function DetailBody({ lead, stages, path, contact, answers, kept, setContact, se
 
   async function save() {
     const custom = readDraft(writable, values);
-    const empty = CONTACT.filter((field) => field.required && !contactValue(field.name).trim()).map((field) => field.name);
-    const long = CONTACT.filter((field) => lengthOf(contactValue(field.name).trim()) > field.limit).map((field) => field.name);
+    const empty = asked.filter((field) => field.required && !contactValue(field.name).trim()).map((field) => field.name);
+    const long = asked.filter((field) => lengthOf(contactValue(field.name).trim()) > field.limit).map((field) => field.name);
     const wrong = [...empty, ...long, ...custom.missing];
     setMissing(wrong);
     if (wrong.length) {
@@ -159,7 +161,7 @@ function DetailBody({ lead, stages, path, contact, answers, kept, setContact, se
       return;
     }
     const body = {
-      ...Object.fromEntries(CONTACT.map((field) => [field.name, contactValue(field.name).trim()])),
+      ...Object.fromEntries(asked.map((field) => [field.name, contactValue(field.name).trim()])),
       // An emptied field is sent as null, which clears the stored answer.
       lead_field_values: { ...Object.fromEntries(writable.map((field) => [String(field.id), null])), ...custom.values },
       schema_revision: lead.schema_revision,
@@ -183,7 +185,7 @@ function DetailBody({ lead, stages, path, contact, answers, kept, setContact, se
       // Somebody else changed the lead, or the answer was lost. The form shows
       // the server's data again and what was typed stays readable below it.
       setKept([
-        ...CONTACT.filter((field) => field.name in contact).map((field) => `${t(field.label)}: ${contact[field.name]}`),
+        ...asked.filter((field) => field.name in contact).map((field) => `${t(field.label)}: ${contact[field.name]}`),
         ...writable.filter((field) => String(field.id) in answers).map((field) => {
           const typed = answers[String(field.id)];
           return `${labels.own(field.label, field.label_en)}: ${
@@ -236,7 +238,7 @@ function DetailBody({ lead, stages, path, contact, answers, kept, setContact, se
         if (!busy) void save();
       }}>
         <DetailSection title={t("pd_section_contact")}>
-          {editable ? CONTACT.map((field) => {
+          {editable ? asked.map((field) => {
             const Input = field.name === "notes" ? TextareaInput : TextInput;
             return (
               <FormField key={field.name} label={t(field.label)} htmlFor={`detail-${field.name}`} required={field.required}>
@@ -245,7 +247,7 @@ function DetailBody({ lead, stages, path, contact, answers, kept, setContact, se
                   onChange={(e: { target: { value: string } }) => setContact({ ...contact, [field.name]: e.target.value })} />
               </FormField>
             );
-          }) : <DetailGrid rows={CONTACT.map((field) => ({ label: t(field.label), value: lead[field.name] }))} />}
+          }) : <DetailGrid rows={asked.map((field) => ({ label: t(field.label), value: lead[field.name] }))} />}
         </DetailSection>
         {writable.length || readOnlyRows.length ? (
           <DetailSection title={t("pd_section_custom")}>

@@ -56,7 +56,7 @@ export function StagesSettings({ english }: { english: EnglishNames }) {
 
   return (
     <Card
-      title={t("etapy_leada")}
+      title={t("st_topic_stages")}
       actions={
         <Button size="sm" disabled={full} onClick={() => setAdding(true)}>
           {t("st_add_stage")}

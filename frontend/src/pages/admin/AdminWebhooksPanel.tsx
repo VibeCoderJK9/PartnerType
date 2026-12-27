@@ -3,15 +3,16 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ApiError } from "../../api/client";
 import type { WebhookDelivery, WebhookEndpoint } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
-import { Button, Card, StatusBadge } from "../../components/FormControls";
+import { Button, StatusBadge } from "../../components/FormControls";
 import { OneTimeSecret } from "../../components/OneTimeSecret";
+import { RowPanel } from "../../components/RowList";
 import { useI18n } from "../../i18n";
 import { DATE_TIME, DAY } from "../../i18n/dateTime";
 import { DeliveryHistory } from "./webhooks/DeliveryHistory";
 import { EndpointForm, type EndpointDraft } from "./webhooks/EndpointForm";
 import { eventLabel, reasonText, refusalText } from "./webhooks/labels";
 
-interface WebhookList {
+export interface WebhookList {
   endpoints: WebhookEndpoint[];
   events: string[];
   max_endpoints: number;
@@ -127,55 +128,58 @@ export function AdminWebhooksPanel() {
   }
 
   return (
-    <Card
+    <RowPanel
       id="int-webhooks"
-      title={t("wh_title")}
-      actions={
-        <Button id="wh-add-btn" size="sm" disabled={endpoints.length >= limit} onClick={() => setForm("new")}>
+      name={t("wh_title")}
+      about={t("wh_intro")}
+      action={
+        <Button id="wh-add-btn" variant="secondary" size="sm" disabled={endpoints.length >= limit} onClick={() => setForm("new")}>
           <Plus size={14} aria-hidden="true" />
           {t("wh_add")}
         </Button>
       }
     >
-      <p className="form-hint">{t("wh_intro")}</p>
-      {secret ? (
-        <OneTimeSecret
-          id="wh-secret-box"
-          ids={{ value: "wh-secret-value", copy: "wh-secret-copy", close: "wh-secret-done" }}
-          title={t("wh_secret_title")}
-          note={t("wh_secret_hint")}
-          value={secret}
-          closeLabel={t("wh_done")}
-          onClose={() => setSecret("")}
-        />
+      {secret || form !== null || endpoints.length ? (
+        <>
+          {secret ? (
+            <OneTimeSecret
+              id="wh-secret-box"
+              ids={{ value: "wh-secret-value", copy: "wh-secret-copy", close: "wh-secret-done" }}
+              title={t("wh_secret_title")}
+              note={t("wh_secret_hint")}
+              value={secret}
+              closeLabel={t("wh_done")}
+              onClose={() => setSecret("")}
+            />
+          ) : null}
+          {form !== null ? (
+            <EndpointForm
+              key={form}
+              endpoint={endpoints.find((one) => one.id === form) ?? null}
+              events={events}
+              onSave={save}
+              onCancel={() => setForm(null)}
+            />
+          ) : null}
+          <div id="wh-list" className="stack-md">
+            {endpoints.map((one) => (
+              <EndpointCard
+                key={one.id}
+                endpoint={one}
+                notice={notices[one.id]}
+                actions={actions}
+                onEdit={() => setForm(one.id)}
+                onHistory={() => setHistory((now) => (now === one.id ? null : one.id))}
+              >
+                {history === one.id ? (
+                  <DeliveryHistory endpoint={one} version={version} onResend={(row) => resend(one, row)} />
+                ) : null}
+              </EndpointCard>
+            ))}
+          </div>
+        </>
       ) : null}
-      {form !== null ? (
-        <EndpointForm
-          key={form}
-          endpoint={endpoints.find((one) => one.id === form) ?? null}
-          events={events}
-          onSave={save}
-          onCancel={() => setForm(null)}
-        />
-      ) : null}
-      {endpoints.length === 0 ? <p className="form-hint">{t("wh_empty")}</p> : null}
-      <div id="wh-list" className="stack-md">
-        {endpoints.map((one) => (
-          <EndpointCard
-            key={one.id}
-            endpoint={one}
-            notice={notices[one.id]}
-            actions={actions}
-            onEdit={() => setForm(one.id)}
-            onHistory={() => setHistory((now) => (now === one.id ? null : one.id))}
-          >
-            {history === one.id ? (
-              <DeliveryHistory endpoint={one} version={version} onResend={(row) => resend(one, row)} />
-            ) : null}
-          </EndpointCard>
-        ))}
-      </div>
-    </Card>
+    </RowPanel>
   );
 }
 

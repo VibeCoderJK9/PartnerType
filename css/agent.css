@@ -79,7 +79,7 @@
   background: var(--primary);
   color: white;
   font-weight: 600;
-  font-size: 0.9rem;
+  font-size: var(--font-small);
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -171,7 +171,7 @@
 .agent-msg-content {
   padding: 10px 14px;
   border-radius: var(--radius-lg);
-  font-size: 0.85rem;
+  font-size: var(--font-small);
   line-height: 1.55;
   word-break: break-word;
 }
@@ -245,7 +245,7 @@
 
 .agent-action-eyebrow {
   color: var(--text-tertiary);
-  font-size: 0.68rem;
+  font-size: var(--font-small);
   font-weight: 700;
   letter-spacing: 0;
   text-transform: none; /* normal letter case */
@@ -254,7 +254,7 @@
 .agent-action-title {
   margin-top: 4px;
   color: var(--text-primary);
-  font-size: 0.9rem;
+  font-size: var(--font-small);
   font-weight: 700;
 }
 
@@ -263,7 +263,7 @@
   grid-template-columns: minmax(90px, 0.8fr) minmax(0, 1.2fr);
   gap: 6px 10px;
   margin: 12px 0;
-  font-size: 0.78rem;
+  font-size: var(--font-small);
 }
 
 .agent-action-summary dt {
@@ -279,7 +279,7 @@
 
 .agent-action-state {
   color: var(--text-secondary);
-  font-size: 0.75rem;
+  font-size: var(--font-small);
 }
 
 /* The per-name breakdown under a partial save: what saved, what did not,
@@ -291,7 +291,7 @@
   margin-top: 10px;
   padding-top: 10px;
   border-top: 1px solid var(--border-subtle);
-  font-size: 0.78rem;
+  font-size: var(--font-small);
 }
 
 .agent-action-outcome-row {
@@ -313,7 +313,7 @@
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   cursor: pointer;
-  font-size: 0.76rem;
+  font-size: var(--font-small);
   font-weight: 700;
 }
 
@@ -329,7 +329,7 @@
   padding: 7px 12px;
   border-radius: var(--radius-md);
   cursor: pointer;
-  font-size: 0.76rem;
+  font-size: var(--font-small);
   font-weight: 700;
 }
 
@@ -368,7 +368,7 @@
   padding: 2px 5px;
   border-radius: var(--radius-xs);
   font-family: 'SFMono-Regular', Consolas, monospace;
-  font-size: 0.8rem;
+  font-size: var(--font-small);
 }
 .agent-msg.ai .agent-msg-content code {
   background: var(--bg-body);
@@ -380,7 +380,7 @@
   margin: 8px 0 4px;
 }
 .agent-msg-content h4 {
-  font-size: 0.88rem;
+  font-size: var(--font-small);
   font-weight: 600;
   margin: 6px 0 4px;
 }
@@ -445,7 +445,7 @@
   color: var(--text-secondary);
   padding: 5px 10px;
   border-radius: var(--radius-full);
-  font-size: 0.75rem;
+  font-size: var(--font-small);
   cursor: pointer;
   white-space: nowrap;
   transition: all 0.15s;
@@ -463,7 +463,7 @@
 .agent-ai-notice {
   margin: 0;
   padding: 6px 12px;
-  font-size: 0.72rem;
+  font-size: var(--font-small);
   line-height: 1.4;
   color: var(--text-tertiary);
   background: var(--bg-surface);
@@ -488,7 +488,7 @@
   background: var(--bg-body);
   color: var(--text-primary);
   outline: none;
-  font-size: 0.85rem;
+  font-size: var(--font-small);
   transition: border-color 0.2s;
 }
 .agent-chat-input input:focus {

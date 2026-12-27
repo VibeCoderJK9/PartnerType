@@ -58,13 +58,13 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  font-size: 0.875rem;
+  font-size: var(--font-small);
   font-weight: 600;
   color: var(--text-primary);
 }
 .settings-tile-label svg { flex: none; }
 .settings-tile-sub {
-  font-size: 0.75rem;
+  font-size: var(--font-small);
   line-height: 1.35;
   color: var(--text-tertiary);
 }
@@ -78,7 +78,7 @@
   gap: 6px;
   padding: 8px 20px;
   border-radius: var(--radius-md);
-  font-size: 0.875rem;
+  font-size: var(--font-small);
   font-weight: 500;
   color: var(--text-secondary);
   cursor: pointer;
@@ -187,7 +187,7 @@
 }
 
 .tier-partner-count {
-  font-size: 0.75rem;
+  font-size: var(--font-small);
   color: var(--text-tertiary);
   margin-top: 4px;
 }
@@ -215,7 +215,7 @@ input[type="color"] { width: 100%; height: 100%; padding: 0; border: none; curso
 .tier-save-btn {
   flex: 1;
   padding: 6px 12px;
-  font-size: 0.78rem;
+  font-size: var(--font-small);
   font-weight: 600;
   background: var(--brand-500);
   color: var(--on-brand);
@@ -228,7 +228,7 @@ input[type="color"] { width: 100%; height: 100%; padding: 0; border: none; curso
 
 .tier-delete-btn {
   padding: 6px 10px;
-  font-size: 0.78rem;
+  font-size: var(--font-small);
   color: var(--error-400);
   background: transparent;
   border: 1px solid rgba(239,68,68,0.2);
@@ -250,7 +250,7 @@ input[type="color"] { width: 100%; height: 100%; padding: 0; border: none; curso
   gap: 8px;
   cursor: pointer;
   color: var(--text-tertiary);
-  font-size: 0.85rem;
+  font-size: var(--font-small);
   font-weight: 500;
   transition: all 0.18s;
   min-height: 140px;
@@ -265,7 +265,7 @@ input[type="color"] { width: 100%; height: 100%; padding: 0; border: none; curso
 /* ─── Bonus Definition Cards ─────────────────────────────── */
 
 .bonus-section-title {
-  font-size: 0.7rem;
+  font-size: var(--font-small);
   font-weight: 700;
   text-transform: none; /* normal letter case */
   letter-spacing: 0;
@@ -296,7 +296,7 @@ input[type="color"] { width: 100%; height: 100%; padding: 0; border: none; curso
   position: absolute;
   top: 12px;
   right: 12px;
-  font-size: 0.65rem;
+  font-size: var(--font-small);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -307,7 +307,7 @@ input[type="color"] { width: 100%; height: 100%; padding: 0; border: none; curso
 .bonus-type-pill.cash    { background: rgba(16,185,129,.15); color: var(--success-400); }
 
 .bonus-def-name-input {
-  font-size: 0.9rem;
+  font-size: var(--font-small);
   font-weight: 600;
   color: var(--text-primary);
   background: transparent;
@@ -338,10 +338,10 @@ input[type="color"] { width: 100%; height: 100%; padding: 0; border: none; curso
 }
 .bonus-value-input:focus { outline: none; border-bottom-color: var(--brand-400); }
 
-.bonus-value-unit { font-size: 0.9rem; color: var(--text-secondary); font-weight: 600; }
+.bonus-value-unit { font-size: var(--font-small); color: var(--text-secondary); font-weight: 600; }
 
 .bonus-desc-input {
-  font-size: 0.75rem;
+  font-size: var(--font-small);
   color: var(--text-tertiary);
   background: transparent;
   border: none;
@@ -370,7 +370,7 @@ input[type="color"] { width: 100%; height: 100%; padding: 0; border: none; curso
   gap: 8px;
   cursor: pointer;
   color: var(--text-tertiary);
-  font-size: 0.82rem;
+  font-size: var(--font-small);
   font-weight: 500;
   transition: all 0.18s;
   min-height: 80px;
@@ -390,7 +390,7 @@ input[type="color"] { width: 100%; height: 100%; padding: 0; border: none; curso
   gap: 5px;
   padding: 3px 10px;
   border-radius: var(--radius-sm);
-  font-size: 0.72rem;
+  font-size: var(--font-small);
   font-weight: 700;
   cursor: pointer;
   transition: opacity 0.15s;
@@ -409,7 +409,7 @@ input[type="color"] { width: 100%; height: 100%; padding: 0; border: none; curso
   gap: 3px;
   padding: 2px 7px;
   border-radius: var(--radius-sm);
-  font-size: 0.68rem;
+  font-size: var(--font-small);
   font-weight: 600;
   background: var(--brand-100);
   color: var(--brand-700);
@@ -427,7 +427,7 @@ input[type="color"] { width: 100%; height: 100%; padding: 0; border: none; curso
   color: var(--text-primary);
 }
 .total-rate-sub {
-  font-size: 0.68rem;
+  font-size: var(--font-small);
   color: var(--text-tertiary);
   font-weight: 400;
 }
@@ -471,7 +471,7 @@ input[type="color"] { width: 100%; height: 100%; padding: 0; border: none; curso
 }
 
 .slide-panel-title { font-size: 1rem; font-weight: 700; color: var(--text-primary); }
-.slide-panel-sub   { font-size: 0.8rem; color: var(--text-tertiary); margin-top: 2px; }
+.slide-panel-sub   { font-size: var(--font-small); color: var(--text-tertiary); margin-top: 2px; }
 
 .slide-panel-close {
   width: 32px; height: 32px;
@@ -524,8 +524,8 @@ input[type="color"] { width: 100%; height: 100%; padding: 0; border: none; curso
 }
 
 .bonus-toggle-info { flex: 1 }
-.bonus-toggle-name { font-size: 0.875rem; font-weight: 600; color: var(--text-primary); }
-.bonus-toggle-desc { font-size: 0.72rem; color: var(--text-tertiary); margin-top: 2px; }
+.bonus-toggle-name { font-size: var(--font-small); font-weight: 600; color: var(--text-primary); }
+.bonus-toggle-desc { font-size: var(--font-small); color: var(--text-tertiary); margin-top: 2px; }
 
 .bonus-toggle-value {
   display: flex;
@@ -536,7 +536,7 @@ input[type="color"] { width: 100%; height: 100%; padding: 0; border: none; curso
 .bonus-custom-input {
   width: 64px;
   padding: 4px 8px;
-  font-size: 0.82rem;
+  font-size: var(--font-small);
   font-weight: 600;
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
@@ -549,7 +549,7 @@ input[type="color"] { width: 100%; height: 100%; padding: 0; border: none; curso
 .bonus-custom-input:disabled { opacity: 0.4; }
 
 .bonus-unit-label {
-  font-size: 0.75rem;
+  font-size: var(--font-small);
   color: var(--text-tertiary);
   font-weight: 600;
   min-width: 24px;
@@ -568,7 +568,7 @@ input[type="color"] { width: 100%; height: 100%; padding: 0; border: none; curso
 }
 
 .commission-summary-title {
-  font-size: 0.7rem;
+  font-size: var(--font-small);
   font-weight: 700;
   text-transform: none; /* normal letter case */
   letter-spacing: 0;
@@ -581,7 +581,7 @@ input[type="color"] { width: 100%; height: 100%; padding: 0; border: none; curso
   justify-content: space-between;
   align-items: center;
   padding: 4px 0;
-  font-size: 0.82rem;
+  font-size: var(--font-small);
 }
 .commission-summary-row.total {
   border-top: 1px solid var(--brand-200);
@@ -613,7 +613,7 @@ input[type="color"] { width: 100%; height: 100%; padding: 0; border: none; curso
 .partner-bulk-bar.visible { transform: translateY(0); }
 
 .pbulk-count {
-  font-size: 0.875rem;
+  font-size: var(--font-small);
   font-weight: 600;
   color: white;
   flex: 1;
@@ -628,7 +628,7 @@ input[type="color"] { width: 100%; height: 100%; padding: 0; border: none; curso
 .pbulk-select {
   padding: 7px 12px;
   border-radius: var(--radius-md);
-  font-size: 0.8rem;
+  font-size: var(--font-small);
   background: rgba(255,255,255,0.08);
   border: 1px solid rgba(255,255,255,.15);
   color: white;
@@ -639,7 +639,7 @@ input[type="color"] { width: 100%; height: 100%; padding: 0; border: none; curso
 .pbulk-btn {
   padding: 8px 14px;
   border-radius: var(--radius-md);
-  font-size: 0.8rem;
+  font-size: var(--font-small);
   font-weight: 600;
   cursor: pointer;
   border: 1px solid rgba(255,255,255,.2);
@@ -670,7 +670,7 @@ input[type="color"] { width: 100%; height: 100%; padding: 0; border: none; curso
 .payout-line:last-child { border-bottom: 0; }
 .payout-line > :first-child { flex: 1; min-width: 0; }
 .payout-line-title {
-  font-size: 0.875rem;
+  font-size: var(--font-small);
   font-weight: 600;
   color: var(--text-primary);
 }
@@ -721,7 +721,7 @@ input[type="color"] { width: 100%; height: 100%; padding: 0; border: none; curso
 }
 
 .earn-kpi-label {
-  font-size: 0.7rem;
+  font-size: var(--font-small);
   font-weight: 600;
   letter-spacing: 0;
   text-transform: none; /* normal letter case */

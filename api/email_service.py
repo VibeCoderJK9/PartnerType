@@ -257,6 +257,7 @@ _DRAFT_FIELDS = {
     "client_name": N_("Client full name"), "company": N_("Client company"),
     "client_email": N_("Client e-mail"), "nip": N_("NIP"), "website": N_("Website"),
     "product_id": N_("Product"), "quantity": N_("Quantity"), "value": N_("Value"),
+    "client_phone": N_("Client phone"), "sector": N_("Sector"), "notes": N_("Notes"),
 }
 
 

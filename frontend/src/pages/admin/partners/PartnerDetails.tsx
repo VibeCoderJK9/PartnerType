@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import type { CommissionTier, Lead, LeadStage, PartnerCard, PartnerRow } from "../../../api/types";
+import { useState } from "react";
+import type { BonusDef, CommissionTier, Lead, LeadStage, PartnerRow } from "../../../api/types";
 import { useAuth } from "../../../auth/AuthContext";
 import { Button, FormField, TextareaInput, TextInput } from "../../../components/FormControls";
 import { Modal } from "../../../components/Modal";
@@ -8,8 +8,8 @@ import { useI18n } from "../../../i18n";
 import { useLeadLabels } from "../../../leads/labels";
 import { isAwaiting, messageOf } from "../../../leads/model";
 import { ErrorBox } from "../settings/shared";
+import { PartnerRate } from "./PartnerRate";
 import { PartnerState } from "./PartnersTable";
-import { TierSelect } from "./TierSelect";
 
 function Figures({ leads, stages }: { leads: Lead[]; stages: LeadStage[] }) {
   const { t, formatCurrency } = useI18n();
@@ -67,49 +67,14 @@ function Funnel({ leads, stages }: { leads: Lead[]; stages: LeadStage[] }) {
   );
 }
 
-function Bonuses({ partner }: { partner: PartnerRow }) {
-  const { api } = useAuth();
-  const { t, formatCurrency } = useI18n();
-  const labels = useLeadLabels();
-  const [card, setCard] = useState<PartnerCard | "failed" | null>(null);
-
-  // The total changes with the tier, so a change made in this window reads the card again.
-  useEffect(() => {
-    let current = true;
-    api.get<{ partner: PartnerCard }>(`/api/partner-bonuses/${partner.id}`)
-      .then((data) => current && setCard(data.partner))
-      .catch(() => current && setCard("failed"));
-    return () => {
-      current = false;
-    };
-  }, [api, partner.id, partner.tier_id]);
-
-  if (!card) return <p className="text-xs text-tertiary">{t("ap_loading_bonuses")}</p>;
-  if (card === "failed") return <p className="text-xs text-tertiary">{t("ap_bonuses_failed")}</p>;
-  const tier = labels.own(card.tier_name, card.tier_name_en ?? "");
-  const line = (key: string, name: string, value: string) => (
-    <div key={key} className="hub-bonus-row"><span>{name}</span><span>{value}</span></div>
-  );
-  return (
-    <div id="pd-bonuses" className="hub-bonus-list">
-      {line("base", `${t("leads_tier_rate")}${tier ? ` (${tier})` : ""}`, `${Number(card.base_rate ?? 0)}%`)}
-      {card.bonus_percent.map((bonus) => line(`p${bonus.id}`, labels.own(bonus.name, bonus.name_en), `+${bonus.effective_value}%`))}
-      {card.bonus_cash.map((bonus) => line(`c${bonus.id}`, labels.own(bonus.name, bonus.name_en), formatCurrency(bonus.effective_value)))}
-      {line("total", t("ap_total_rate"), `${Number(card.total_percent)}%`)}
-      {card.bonus_percent.length || card.bonus_cash.length ? null : (
-        <p className="text-xs text-tertiary">{t("ap_no_extra_bonuses")}</p>
-      )}
-    </div>
-  );
-}
-
-export function PartnerDetails({ partner, leads, stages, tiers, busy, onTier, onClose, onSaved }: {
+export function PartnerDetails({ partner, leads, stages, tiers, bonuses, onRate, onClose, onSaved }: {
   partner: PartnerRow;
   leads: Lead[];
   stages: LeadStage[];
   tiers: CommissionTier[];
-  busy: boolean;
-  onTier: (partner: PartnerRow, tierId: number) => void;
+  bonuses: BonusDef[];
+  /** Runs after the tier or a bonus changed. */
+  onRate: () => void;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -160,7 +125,25 @@ export function PartnerDetails({ partner, leads, stages, tiers, busy, onTier, on
         </>
       }
     >
-      <p className="partner-state"><PartnerState partner={partner} /> <span className="text-xs text-tertiary">{t("dolaczyl_a")}: {labels.date(partner.created_at)}</span></p>
+      <div className="partner-state action-row">
+        <PartnerState partner={partner} />
+        <span className="text-xs text-tertiary">{t("dolaczyl_a")}: {labels.date(partner.created_at)}</span>
+        <a className="btn btn-secondary btn-sm" href={`mailto:${encodeURIComponent(partner.email)}`}>{t("pd_write_email")}</a>
+        {partner.phone ? (
+          <a className="btn btn-secondary btn-sm" href={`tel:${partner.phone.replace(/[^+0-9]/g, "")}`}>{t("zadzwon")}</a>
+        ) : null}
+      </div>
+
+      <div className="hub-section-title">{t("pd_section_progress")}</div>
+      <Figures leads={leads} stages={stages} />
+
+      <div className="hub-section-title">{t("pd_section_tier_bonuses")}</div>
+      <PartnerRate partnerId={partner.id} tiers={tiers} bonuses={bonuses} onChanged={onRate} />
+
+      <div className="hub-section-title">{t("gdzie_stoja_jego_leady")}</div>
+      <Funnel leads={leads} stages={stages} />
+
+      <div className="hub-section-title">{t("pd_section_contact")}</div>
       <div className="lead-form-grid">
         <FormField label={t("imie_i_nazwisko_2")} htmlFor="pd-name" required><TextInput {...bind("name")} /></FormField>
         <FormField label={t("firma")} htmlFor="pd-company" required><TextInput {...bind("company")} /></FormField>
@@ -169,26 +152,6 @@ export function PartnerDetails({ partner, leads, stages, tiers, busy, onTier, on
       </div>
       <FormField label={t("pd_note")} htmlFor="pd-bio"><TextareaInput rows={2} {...bind("bio")} /></FormField>
       <ErrorBox>{error}</ErrorBox>
-
-      <div className="hub-section-title">{t("pd_section_progress")}</div>
-      <Figures leads={leads} stages={stages} />
-      <div className="hub-section-title">{t("gdzie_stoja_jego_leady")}</div>
-      <Funnel leads={leads} stages={stages} />
-
-      <div className="hub-section-title">{t("pd_section_tier_bonuses")}</div>
-      <FormField label={t("poziom_partnera")} htmlFor="pd-tier-select">
-        <TierSelect id="pd-tier-select" tiers={tiers} value={partner.tier_id} disabled={busy} onChange={(tier) => tier && onTier(partner, tier.id)} />
-      </FormField>
-      <Bonuses partner={partner} />
-
-      <div className="hub-section-title">{t("pd_section_contact")}</div>
-      <div className="action-row">
-        <a className="btn btn-secondary btn-sm" href={`mailto:${encodeURIComponent(partner.email)}`}>{t("pd_write_email")}</a>
-        {partner.phone ? (
-          <a className="btn btn-secondary btn-sm" href={`tel:${partner.phone.replace(/[^+0-9]/g, "")}`}>{t("zadzwon")}</a>
-        ) : null}
-        <a className="btn btn-ghost btn-sm" href="/admin/commissions">{t("prowizje_i_wyplaty")}</a>
-      </div>
     </Modal>
   );
 }

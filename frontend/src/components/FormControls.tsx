@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type {
   ButtonHTMLAttributes,
   InputHTMLAttributes,
@@ -41,17 +42,22 @@ export interface FormFieldProps {
   htmlFor?: string;
   required?: boolean;
   hint?: string;
+  /** A longer explanation, shown on request. */
+  help?: string;
   error?: string;
   children: ReactNode;
 }
 
-export function FormField({ label, htmlFor, required, hint, error, children }: FormFieldProps) {
+export function FormField({ label, htmlFor, required, hint, help, error, children }: FormFieldProps) {
   return (
     <div className="form-group">
-      <label className="form-label" htmlFor={htmlFor}>
-        {label}
-        {required ? " *" : ""}
-      </label>
+      <div className="form-label-row">
+        <label className="form-label" htmlFor={htmlFor}>
+          {label}
+          {required ? " *" : ""}
+        </label>
+        {help ? <Help about={label}>{help}</Help> : null}
+      </div>
       {children}
       {hint && !error ? <div className="form-hint text-xs text-tertiary">{hint}</div> : null}
       {error ? (
@@ -60,6 +66,35 @@ export function FormField({ label, htmlFor, required, hint, error, children }: F
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** A question mark that opens the explanation of the thing it stands by. */
+export function Help({ about, children }: { about: string; children: ReactNode }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        className="help-btn"
+        aria-expanded={open}
+        aria-label={t("help_about", { name: about })}
+        onClick={() => setOpen(!open)}
+      >
+        ?
+      </button>
+      {open ? <span role="note" className="help-text">{children}</span> : null}
+    </>
+  );
+}
+
+/** A number with its unit written inside the field. */
+export function UnitInput({ unit, className = "", ...props }: InputHTMLAttributes<HTMLInputElement> & { unit: string }) {
+  return (
+    <span className="unit-field" data-unit={unit}>
+      <TextInput type="number" aria-description={unit} className={`unit-input ${className}`.trim()} {...props} />
+    </span>
   );
 }
 

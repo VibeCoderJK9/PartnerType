@@ -2,26 +2,24 @@ import { useEffect, useState } from "react";
 import type { BonusDef, CommissionTier, PartnerCard } from "../../../api/types";
 import { useAuth } from "../../../auth/AuthContext";
 import { Button, FormField } from "../../../components/FormControls";
-import { Modal } from "../../../components/Modal";
 import { useI18n } from "../../../i18n";
 import { useLeadLabels } from "../../../leads/labels";
 import { messageOf } from "../../../leads/model";
-import { TierSelect } from "../partners/TierSelect";
 import { AutosaveInput, ErrorBox } from "../settings/shared";
+import { TierSelect } from "./TierSelect";
 
 /**
  * One partner's rate: the tier plus percentage bonuses. Each change is saved
  * at once and the figures shown are the ones the server returned.
  */
-export function PartnerBonusPanel({ partnerId, tiers, bonuses, onChanged, onClose }: {
+export function PartnerRate({ partnerId, tiers, bonuses, onChanged }: {
   partnerId: number;
   tiers: CommissionTier[];
   bonuses: BonusDef[];
   onChanged: () => void;
-  onClose: () => void;
 }) {
   const { api, user } = useAuth();
-  const { t, formatCurrency, formatDate } = useI18n();
+  const { t, formatCurrency, formatDate, formatNumber } = useI18n();
   const labels = useLeadLabels();
   const [card, setCard] = useState<PartnerCard | null>(null);
   const [error, setError] = useState("");
@@ -67,26 +65,26 @@ export function PartnerBonusPanel({ partnerId, tiers, bonuses, onChanged, onClos
     return api.get(base);
   });
 
+  const percentage = (value: number | null | undefined) => `${formatNumber(Number(value ?? 0))}%`;
   const percent = bonuses.filter((bonus) => bonus.active && bonus.type === "percent");
   const row = (key: string, name: string, value: string, className = "") => (
     <div key={key} className={`commission-summary-row ${className}`.trim()}><span>{name}</span><span className="val">{value}</span></div>
   );
 
   return (
-    <Modal id="partner-bonus-modal" open title={card?.name ?? t("cm_edit_commissions")} onClose={onClose}>
+    <div id="pd-rate">
       <ErrorBox>{error}</ErrorBox>
       {card ? (
         <>
           <div id="commission-summary-box" className="commission-summary">
-            <div className="commission-summary-title">{t("kpi_commissions")}</div>
-            {row("base", t("cm_base_rate", { tier: labels.own(card.tier_name, card.tier_name_en ?? "") || "—" }), `${Number(card.base_rate ?? 0)}%`)}
+            {row("base", t("cm_base_rate", { tier: labels.own(card.tier_name, card.tier_name_en ?? "") || "—" }), percentage(card.base_rate))}
             {card.bonus_percent.map((bonus) =>
-              row(String(bonus.id), `+ ${labels.own(bonus.name, bonus.name_en)}`, `+${Number(bonus.effective_value).toFixed(2)}%`))}
-            {row("total", t("cm_total"), `${Number(card.total_percent).toFixed(2)}%`, "total")}
+              row(String(bonus.id), `+ ${labels.own(bonus.name, bonus.name_en)}`, `+${percentage(bonus.effective_value)}`))}
+            {row("total", t("cm_total"), percentage(card.total_percent), "total")}
           </div>
 
-          <FormField label={t("poziom_partnera")} htmlFor="panel-tier-select">
-            <TierSelect id="panel-tier-select" tiers={tiers} value={card.tier_id} disabled={busy} onChange={(tier) => tier && changeTier(tier)} />
+          <FormField label={t("poziom_partnera")} htmlFor="pd-tier-select">
+            <TierSelect id="pd-tier-select" tiers={tiers} value={card.tier_id} disabled={busy} onChange={(tier) => tier && changeTier(tier)} />
           </FormField>
 
           {percent.length ? <div className="bonus-section-title">{t("cm_percentage_bonuses")}</div> : null}
@@ -144,6 +142,6 @@ export function PartnerBonusPanel({ partnerId, tiers, bonuses, onChanged, onClos
           ) : null}
         </>
       ) : error ? null : <span className="spinner" aria-label={t("loading")} />}
-    </Modal>
+    </div>
   );
 }

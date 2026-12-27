@@ -189,8 +189,7 @@ TOOL_REGISTRY = {
             "product_id": {"type": "integer", "minimum": 1},
             "quantity": {"type": "integer", "minimum": 1},
         }, (
-            "client_name", "client_email", "company", "value", "nip",
-            "website", "product_id", "quantity",
+            "client_name", "client_email", "company", "value", "nip", "product_id",
         )),
     },
     "prepare_update_lead_status": {

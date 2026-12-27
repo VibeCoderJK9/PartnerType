@@ -32,13 +32,15 @@ export async function submitLead(page, token, { value = 10000, notes = 'E2E' } =
   await page.locator('#lead-client-name').fill(`Jan ${token}`);
   await page.locator('#lead-company').fill(company);
   await page.locator('#lead-email').fill(`${token}@client.example.test`);
+  await page.locator('#lead-nip').fill(makeValidNip(Date.now()));
+  await product.selectOption({ index: 1 });
+  await page.locator('#lead-value').fill(String(value));
+  // The rest of the form waits under its details.
+  await page.locator('#lead-details > summary').click();
   await page.locator('#lead-phone').fill('+48 600 111 222');
   await page.locator('#lead-sector').selectOption('IT');
-  await page.locator('#lead-nip').fill(makeValidNip(Date.now()));
   await page.locator('#lead-website').fill(`${token}.example.com`);
-  await product.selectOption({ index: 1 });
   await page.locator('#lead-quantity').fill('1');
-  await page.locator('#lead-value').fill(String(value));
   await page.locator('#lead-notes').fill(notes);
   await page.locator('#submit-lead-btn').click();
   await page.waitForURL(/\/pages\/partner\/leads\.html|\/partner\/leads/, { timeout: 15_000 });

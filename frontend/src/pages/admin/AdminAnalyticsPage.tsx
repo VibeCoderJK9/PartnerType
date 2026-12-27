@@ -6,7 +6,7 @@ import { AppShell } from "../../components/AppShell";
 import { BarList } from "../../components/charts/BarList";
 import { DonutChart } from "../../components/charts/DonutChart";
 import { LeadsByMonth, type Month } from "../../components/charts/LeadsByMonth";
-import { Button, Card } from "../../components/FormControls";
+import { Button, Card, Help } from "../../components/FormControls";
 import { KpiCard } from "../../components/KpiCard";
 import { TierBadge } from "../../components/TierBadge";
 import { useI18n } from "../../i18n";
@@ -109,7 +109,7 @@ export function AdminAnalyticsPage() {
 
   // A null from the API means "cannot be computed yet": a dash and the reason, never a zero.
   const channel = stats?.channel;
-  const metrics = channel
+  const metrics: { label: string; value: string | null; note: string; empty: string; help?: string }[] = channel
     ? [
         {
           label: t("an_activation"),
@@ -132,13 +132,13 @@ export function AdminAnalyticsPage() {
         {
           label: t("an_avg_deal"),
           value: money(channel.avg_deal_value),
-          note: t("an_avg_deal_note") + t("an_avg_deal_note2"),
+          note: t("an_avg_deal_note"),
           empty: t("an_avg_deal_empty"),
         },
         {
           label: t("an_rev_per_partner"),
           value: money(channel.revenue_per_active_partner),
-          note: t("an_rev_per_partner_note") + t("an_rev_per_partner_note2"),
+          note: t("an_rev_per_partner_note"),
           empty: t("an_rev_per_partner_empty"),
         },
         {
@@ -156,7 +156,8 @@ export function AdminAnalyticsPage() {
             channel.median_days_to_first_lead == null
               ? null
               : pluralize(channel.median_days_to_first_lead, "unit_day"),
-          note: t("an_time_to_first_note") + t("an_time_to_first_note2"),
+          note: t("an_time_to_first_note"),
+          help: t("an_time_to_first_help"),
           empty: t(channel.partners_activated ? "an_time_to_first_older" : "an_time_to_first_empty"),
         },
         {
@@ -218,13 +219,15 @@ export function AdminAnalyticsPage() {
           </div>
 
           <Card title={t("zdrowie_kanalu_partnerskiego")}>
-            <p className="form-hint">{t("standardowe_miary_programu_partnerskiego_liczone")}</p>
             {metrics.length === 0 ? <p className="channel-metric-note">{t("an_metrics_forbidden")}</p> : null}
             <div className="channel-metrics" id="channel-metrics">
               {metrics.map((metric) => (
                 <div key={metric.label}>
                   <div className={`channel-metric-value${metric.value == null ? " is-empty" : ""}`}>{metric.value ?? "—"}</div>
-                  <div className="channel-metric-name">{metric.label}</div>
+                  <div className="form-label-row">
+                    <span className="channel-metric-name">{metric.label}</span>
+                    {metric.help ? <Help about={metric.label}>{metric.help}</Help> : null}
+                  </div>
                   <div className="channel-metric-note">{metric.value == null ? metric.empty : metric.note}</div>
                 </div>
               ))}
@@ -236,7 +239,6 @@ export function AdminAnalyticsPage() {
               <LeadsByMonth months={stats.monthly} emptyText={t("brak_danych_o_leadach_w_wybranym_okresie")} height={220} />
             </Card>
             <Card title={t("rozklad_leadow")}>
-              <p className="form-hint">{t("caly_lejek_zgloszenia_przed_decyzja_etapy_sprzed")}</p>
               {slices.some((slice) => slice.value > 0) ? (
                 <DonutChart slices={slices} unit={t("chart_donut_unit")} legendId="an-donut-legend"
                   label={t("rozklad_leadow_zgloszenia_etapy_lejka_wygrane_i_")} />

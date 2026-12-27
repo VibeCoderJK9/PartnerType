@@ -116,7 +116,13 @@
     "bonus_amount": 0,
     "bonus_count": 0,
     "oldest_won_at": "2026-12-02T10:00:00",
-    "amount": 800
+    "amount": 800,
+    "months": [
+      {"period_type": "month", "period_key": "2026-12", "amount": 800, "lead_count": 1, "bonus_amount": 0, "bonus_count": 0}
+    ],
+    "quarters": [
+      {"period_type": "quarter", "period_key": "2026-Q4", "amount": 800, "lead_count": 1, "bonus_amount": 0, "bonus_count": 0}
+    ]
   },
   "evidence": {
     "years": [
@@ -138,6 +144,20 @@
         "partner_id": 2,
         "partner_name": "Katarzyna Lis",
         "partner_company": "Lis IT"
+      }
+    ],
+    "payouts": [
+      {
+        "id": 31,
+        "partner_id": 2,
+        "partner_name": "Katarzyna Lis",
+        "partner_company": "Lis IT",
+        "period_type": "month",
+        "period_key": "2026-11",
+        "amount": 700,
+        "lead_count": 1,
+        "paid_at": "2026-12-01T10:00:00",
+        "reversed_at": null
       }
     ],
     "months": [],

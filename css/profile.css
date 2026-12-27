@@ -65,7 +65,7 @@
 }
 
 .avatar-company {
-  font-size: 0.875rem;
+  font-size: var(--font-small);
   color: var(--text-secondary);
 }
 
@@ -80,7 +80,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 0.8125rem;
+  font-size: var(--font-small);
   color: var(--text-secondary);
   background: var(--bg-elevated);
   border-radius: var(--radius-md);
@@ -112,7 +112,7 @@
 .strength-bar.strong { background: var(--success-400); }
 
 .strength-label {
-  font-size: 0.75rem;
+  font-size: var(--font-small);
   margin-top: 4px;
   transition: color 0.3s;
 }
@@ -192,7 +192,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 0.8125rem;
+  font-size: var(--font-small);
   color: var(--text-tertiary);
 }
 
@@ -207,7 +207,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.75rem;
+  font-size: var(--font-small);
   font-weight: 700;
   flex-shrink: 0;
 }
@@ -268,7 +268,7 @@
   width: 88px; height: 88px; flex-shrink: 0;
   display: flex; align-items: center; justify-content: center;
   background: var(--bg-primary); border: 1px dashed var(--border-default);
-  color: var(--text-tertiary); font-size: 0.75rem; text-align: center; padding: 8px;
+  color: var(--text-tertiary); font-size: var(--font-small); text-align: center; padding: 8px;
 }
 .logo-setting-preview img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .logo-setting-body { display: flex; flex-direction: column; gap: 12px; }

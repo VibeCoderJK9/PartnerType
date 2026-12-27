@@ -64,10 +64,13 @@ def test_partner_earnings_keys(partner_user, admin_user):
 
 def test_settlement_keys(partner_user, admin_user):
     _pay_one_and_leave_one(partner_user, admin_user)
-    assert set(CONTRACT["outstanding_partner"]) == set(get_outstanding_summary()[0])
+    owed = get_outstanding_summary()[0]
+    assert set(CONTRACT["outstanding_partner"]) == set(owed)
+    assert set(CONTRACT["outstanding_partner"]["months"][0]) == set(owed["months"][0])
     evidence = get_evidence()
     assert set(CONTRACT["evidence"]) == set(evidence)
     assert set(CONTRACT["evidence"]["entries"][0]) == set(evidence["entries"][0])
+    assert set(CONTRACT["evidence"]["payouts"][0]) == set(evidence["payouts"][0])
     history = get_partner_history(partner_user["id"])
     assert set(CONTRACT["partner_history"]) == set(history)
     assert set(CONTRACT["partner_history"]["payouts"][0]) == set(history["payouts"][0])

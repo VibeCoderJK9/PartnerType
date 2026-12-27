@@ -73,6 +73,25 @@ describe("Shared UI components", () => {
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 
+  it("labels the cells of a table that turns into cards on a phone", () => {
+    renderEn(
+      <DataTable
+        cards
+        rows={[{ id: 1, amount: "500" }]}
+        rowKey={(r) => r.id}
+        columns={[
+          { key: "who", header: "Partner", className: "cell-client", render: () => "Ewa" },
+          { key: "amount", header: "Amount", render: (r) => r.amount },
+          { key: "pay", header: "", className: "cell-actions", render: () => <button type="button">Paid</button> },
+        ]}
+      />,
+    );
+    expect(screen.getByRole("table")).toHaveClass("card-table");
+    expect(screen.getByRole("cell", { name: "500" })).toHaveAttribute("data-label", "Amount");
+    expect(screen.getByRole("cell", { name: "Ewa" })).not.toHaveAttribute("data-label");
+    expect(screen.getByRole("cell", { name: "Paid" })).not.toHaveAttribute("data-label");
+  });
+
   it("sorts DataTable rows and handles empty and click callbacks", async () => {
     const user = userEvent.setup();
     const onRowClick = vi.fn();

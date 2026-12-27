@@ -203,9 +203,12 @@ def test_a_failing_model_falls_back_to_rules():
 # ─── what is still missing ───────────────────────────────────────────────────
 
 def test_missing_lists_the_required_fields_in_form_order():
-    assert reader.missing({"client_name": "Jan", "nip": NIP, "quantity": 5}) == [
-        "company", "client_email", "website", "product_id", "value"]
-    assert reader.missing({name: "x" for name in reader.FIELDS}) == []
+    known = {"client_name": "Jan", "nip": NIP, "quantity": 5}
+    assert reader.missing(known, {"client_phone", "website", "sector", "notes"}) == [
+        "company", "client_email", "product_id", "value"]
+    assert reader.missing(known, {"client_phone", "notes"}) == [
+        "company", "client_email", "website", "product_id", "value", "sector"]
+    assert reader.missing({name: "x" for name in reader.FIELDS}, {"sector"}) == []
 
 
 @pytest.mark.parametrize("piece", [

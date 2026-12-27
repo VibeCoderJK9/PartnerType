@@ -189,7 +189,6 @@ export function SalesPanel({ partners, isAdmin, reads }: { partners: PartnerOpti
 
   return (
     <Card title={t("aff_sales_title")} id="affiliate-sales">
-      <p className="form-hint">{t("aff_sales_intro")}</p>
       <div className="filter-bar">
         <SelectInput
           id="aff-status-filter"

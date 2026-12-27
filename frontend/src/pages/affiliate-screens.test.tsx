@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import contract from "../../../api/tests/contracts/operations_screens.json";
-import { el, Refusal, show } from "../test/harness";
+import { el, found, Refusal, show } from "../test/harness";
 import { AdminAffiliatePage } from "./admin/AdminAffiliatePage";
 import { PartnerAffiliatePage } from "./partner/PartnerAffiliatePage";
 
@@ -21,6 +21,8 @@ const REJECT = "/api/affiliate/conversions/reject";
 
 const open = (routes: Record<string, unknown> = {}, more: { role?: string; url?: string } = {}) =>
   show(<AdminAffiliatePage />, { routes: { ...adminRoutes, ...routes }, ...more });
+const SETTINGS_TAB = { url: "/admin/affiliate#settings" };
+const LINKS_TAB = { url: "/admin/affiliate#links" };
 const row = async (table: string, text: string) =>
   waitFor(() => {
     const found = [...el(table).querySelectorAll("tbody tr")].find((r) => r.textContent?.includes(text));
@@ -35,6 +37,29 @@ beforeEach(() => {
   vi.stubGlobal("confirm", confirmed);
 });
 afterEach(() => vi.unstubAllGlobals());
+
+describe("Affiliate tabs", () => {
+  it("shows orders first and asks for the rest only when it is opened", async () => {
+    const { user, asked } = open();
+    await row("aff-table", "A-2");
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Orders", "Links and codes", "Settings"]);
+    expect(asked("/affiliate/links")).toHaveLength(0);
+    await user.click(screen.getByRole("tab", { name: "Links and codes" }));
+    await row("aff-links-table", "/pricing");
+    expect(screen.getByTestId("address")).toHaveTextContent("#links");
+    // Forms wait behind Add.
+    expect(el("aff-code-partner")).toBeNull();
+    expect(el("aff-link-partner")).toBeNull();
+  });
+
+  it("starts the settings with the switch and four fields", async () => {
+    open({}, SETTINGS_TAB);
+    await found("aff-enabled");
+    expect(document.querySelectorAll("#tab-settings :is(input, select, textarea)")).toHaveLength(5);
+    expect(el("affiliate-settings")).toHaveTextContent("Every order waits for you");
+    expect(el("affiliate-settings")).toHaveTextContent("4 of 4 rules on");
+  });
+});
 
 describe("Affiliate sales", () => {
   it("opens on the orders that wait, with their source, amounts and commission", async () => {
@@ -180,13 +205,15 @@ describe("Affiliate sales", () => {
   });
 
   it("lets other staff read without deciding anything", async () => {
-    open({ "GET /api/affiliate/settings": new Refusal(403) }, { role: "manager" });
+    const { user } = open({ "GET /api/affiliate/settings": new Refusal(403) }, { role: "manager" });
     const order = await row("aff-table", "A-2");
     expect(within(order).queryByRole("button")).toBeNull();
     expect(within(order).queryByRole("checkbox")).toBeNull();
-    expect(el("aff-code-add")).toBeNull();
-    expect(el("aff-link-create")).toBeNull();
-    expect(el("aff-enabled")).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Settings" })).toBeNull();
+    await user.click(screen.getByRole("tab", { name: "Links and codes" }));
+    await row("aff-links-table", "/pricing");
+    expect(el("aff-code-open")).toBeNull();
+    expect(el("aff-link-open")).toBeNull();
   });
 
   it("says when there are no orders or they cannot be read", async () => {
@@ -200,24 +227,26 @@ describe("Affiliate sales", () => {
 
 describe("Affiliate codes and links", () => {
   it("assigns a discount code with its Stripe id and revokes one", async () => {
-    const { user, written } = open();
+    const { user, written } = open({}, LINKS_TAB);
     const code = await row("aff-codes-table", "SUMMER10");
     expect(code).toHaveTextContent("promo_1ContractTest");
+    await user.click(el("aff-code-open"));
     await user.selectOptions(el("aff-code-partner"), "2");
     await user.type(el("aff-code-text"), writes.coupon.code);
     await user.type(el("aff-code-promo"), writes.coupon.stripe_promotion_code_id);
     await user.click(el("aff-code-add"));
     await waitFor(() =>
       expect(written()[0]).toEqual({ method: "POST", url: "/api/affiliate/coupons", body: { partner_id: 2, ...writes.coupon } }));
-    await waitFor(() => expect(el("aff-code-text")).toHaveValue(""));
+    await waitFor(() => expect(el("aff-code-text")).toBeNull());
     await user.click(button(await row("aff-codes-table", "SUMMER10"), "Revoke"));
     await waitFor(() => expect(written()[1]?.url).toBe("/api/affiliate/coupons/1/revoke"));
     expect(confirmed).toHaveBeenCalledWith(expect.stringContaining("SUMMER10"));
   });
 
   it("keeps what was typed when the code is refused", async () => {
-    const { user } = open({ "POST /api/affiliate/coupons": new Refusal(409, "This code is taken") });
+    const { user } = open({ "POST /api/affiliate/coupons": new Refusal(409, "This code is taken") }, LINKS_TAB);
     await row("aff-codes-table", "SUMMER10");
+    await user.click(el("aff-code-open"));
     await user.selectOptions(el("aff-code-partner"), "2");
     await user.type(el("aff-code-text"), "TAKEN");
     await user.click(el("aff-code-add"));
@@ -226,13 +255,14 @@ describe("Affiliate codes and links", () => {
   });
 
   it("shows each partner link with its results, QR codes and a switch-off", async () => {
-    const { user, written, asked } = open();
+    const { user, written, asked } = open({}, LINKS_TAB);
     const link = await row("aff-links-table", "/pricing");
     expect(link).toHaveTextContent("PLN 140.00");
     expect(within(link).getByRole("link", { name: "QR code, SVG" })).toHaveAttribute(
       "href", `/api/affiliate/links/${contract.links.items[0]!.id}/qr?format=svg`);
     const main = await row("aff-links-table", "Main link");
     expect(within(main).queryByRole("button", { name: "Switch off" })).toBeNull();
+    await user.click(el("aff-link-open"));
     await user.selectOptions(el("aff-link-partner"), "2");
     await user.type(el("aff-link-name"), writes.admin_link.name);
     await user.type(el("aff-link-page"), writes.admin_link.landing_path);
@@ -248,18 +278,37 @@ describe("Affiliate codes and links", () => {
 });
 
 describe("Affiliate settings", () => {
-  it("saves every setting of the programme and re-reads the sales", async () => {
+  it("saves each group of settings on its own and re-reads the sales", async () => {
     const { user, written, asked } = open({ "PATCH /api/affiliate/settings": contract.affiliate_settings });
-    await waitFor(() => expect(el("aff-shop-url")).toHaveValue(writes.affiliate_settings.shop_url));
+    await row("aff-table", "A-2");
     const before = asked("/conversions").length;
+    await user.click(screen.getByRole("tab", { name: "Settings" }));
+    await waitFor(() => expect(el("aff-shop-url")).toHaveValue(writes.affiliate_settings.shop_url));
     await user.click(el("aff-save"));
+    await user.click(el("aff-approval-open"));
+    await user.click(el("aff-approval-save"));
+    await user.click(el("aff-rules-open"));
+    await user.click(el("aff-rules-save"));
+    await waitFor(() => expect(written()).toHaveLength(3));
     const { enabled: _switch, ...fields } = writes.affiliate_settings;
-    await waitFor(() => expect(written()[0]).toEqual({ method: "PATCH", url: "/api/affiliate/settings", body: fields }));
+    expect(Object.assign({}, ...written().map((one) => one.body as object))).toEqual(fields);
+    expect(written()[0]?.body).toEqual({
+      shop_url: fields.shop_url, cookie_days: fields.cookie_days,
+      recurring_months: fields.recurring_months, max_links: fields.max_links,
+    });
     await waitFor(() => expect(asked("/conversions").length).toBeGreaterThan(before));
   });
 
+  it("asks for the numbers of a rule only while the rule is on", async () => {
+    const { user } = open({}, SETTINGS_TAB);
+    await user.click(await found("aff-rules-open"));
+    expect(el("aff-fast-purchase-seconds")).not.toBeNull();
+    await user.click(el("aff-flag-fast-purchase"));
+    expect(el("aff-fast-purchase-seconds")).toBeNull();
+  });
+
   it("switches the programme at once, and shows the stored state after a refusal", async () => {
-    const { user, written } = open({ "PATCH /api/affiliate/settings": new Refusal(400, "Enter the shop address first") });
+    const { user, written } = open({ "PATCH /api/affiliate/settings": new Refusal(400, "Enter the shop address first") }, SETTINGS_TAB);
     await waitFor(() => expect(el("aff-enabled")).toBeChecked());
     await user.click(el("aff-enabled"));
     expect(written()[0]?.body).toEqual({ enabled: false });
@@ -268,8 +317,8 @@ describe("Affiliate settings", () => {
   });
 
   it("shows a new signing secret once and asks before replacing the current one", async () => {
-    const { user, answers } = open({ "POST /api/affiliate/secret": contract.affiliate_secret });
-    await waitFor(() => expect(el("aff-secret-create")).not.toBeNull());
+    const { user, answers } = open({ "POST /api/affiliate/secret": contract.affiliate_secret }, SETTINGS_TAB);
+    await user.click(await found("aff-shop-open"));
     answers["GET /api/affiliate/settings"] = {
       ...contract.affiliate_settings, secret: { fingerprint: "ptw_example", created_at: "2026-12-23T10:00:00Z" },
     };
@@ -288,15 +337,17 @@ describe("Affiliate settings", () => {
     const { user, written, answers } = open({
       "POST /api/affiliate/test-event": contract.affiliate_test_event,
       "PUT /api/affiliate/stripe-secret": contract.affiliate_settings,
-    });
+    }, SETTINGS_TAB);
+    await user.click(await found("aff-shop-open"));
     await waitFor(() => expect(el("aff-webhook-url")).toHaveValue(contract.affiliate_settings.webhook_url));
-    expect(el("aff-stripe-url")).toHaveValue(contract.affiliate_settings.stripe_webhook_url);
     expect(el("aff-snippet")).toHaveValue(contract.affiliate_settings.snippet);
     await user.click(el("aff-test"));
     expect(await screen.findByText("The test event arrived and its signature is valid.")).toBeInTheDocument();
     answers["POST /api/affiliate/test-event"] = { ok: false, status: 409, error: "The programme is off" };
     await user.click(el("aff-test"));
     expect(await screen.findByText("The programme is off")).toBeInTheDocument();
+    await user.click(el("aff-stripe-open"));
+    expect(el("aff-stripe-url")).toHaveValue(contract.affiliate_settings.stripe_webhook_url);
     await user.type(el("aff-stripe-secret"), writes.stripe_secret.secret);
     await user.click(el("aff-stripe-save"));
     await waitFor(() => expect(written().at(-1)).toEqual({

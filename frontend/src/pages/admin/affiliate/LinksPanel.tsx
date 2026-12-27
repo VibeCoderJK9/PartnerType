@@ -25,6 +25,7 @@ export function LinksPanel({ partners, isAdmin }: { partners: PartnerOption[]; i
   );
   const money = useMoney(data?.currency);
   const [draft, setDraft] = useState(EMPTY);
+  const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   const set = (part: Partial<typeof EMPTY>) => setDraft((now) => ({ ...now, ...part }));
   const filter = (part: Partial<typeof filters>) => {
@@ -59,6 +60,7 @@ export function LinksPanel({ partners, isAdmin }: { partners: PartnerOption[]; i
       "aff_link_created",
       () => {
         setDraft(EMPTY);
+        setAdding(false);
         setPage(1);
       },
     );
@@ -71,9 +73,18 @@ export function LinksPanel({ partners, isAdmin }: { partners: PartnerOption[]; i
 
   const filtered = Boolean(filters.partner_id || filters.status);
   return (
-    <Card title={t("aff_links_admin_title")} id="affiliate-links">
-      <p className="form-hint">{t("aff_links_admin_intro")}</p>
-      {isAdmin ? (
+    <Card
+      id="affiliate-links"
+      title={t("aff_links_admin_title")}
+      actions={
+        isAdmin ? (
+          <Button id="aff-link-open" size="sm" variant="secondary" aria-expanded={adding} onClick={() => setAdding(!adding)}>
+            {t("aff_link_create")}
+          </Button>
+        ) : undefined
+      }
+    >
+      {adding ? (
         <form className="panel-form" onSubmit={create}>
           <FormField label={t("aff_link_col_partner")} htmlFor="aff-link-partner">
             <PartnerSelect
@@ -107,26 +118,28 @@ export function LinksPanel({ partners, isAdmin }: { partners: PartnerOption[]; i
           </Button>
         </form>
       ) : null}
-      <div className="filter-bar">
-        <PartnerSelect
-          id="aff-links-filter-partner"
-          aria-label={t("aff_link_col_partner")}
-          partners={partners}
-          empty={t("all_partners")}
-          value={filters.partner_id}
-          onChange={(e) => filter({ partner_id: e.target.value })}
-        />
-        <SelectInput
-          id="aff-links-filter-status"
-          aria-label={t("aff_filter_status")}
-          value={filters.status}
-          onChange={(e) => filter({ status: e.target.value })}
-        >
-          <option value="">{t("aff_links_filter_all")}</option>
-          <option value="live">{t("aff_link_live")}</option>
-          <option value="revoked">{t("aff_link_off")}</option>
-        </SelectInput>
-      </div>
+      {data?.items.length || filtered ? (
+        <div className="filter-bar">
+          <PartnerSelect
+            id="aff-links-filter-partner"
+            aria-label={t("aff_link_col_partner")}
+            partners={partners}
+            empty={t("all_partners")}
+            value={filters.partner_id}
+            onChange={(e) => filter({ partner_id: e.target.value })}
+          />
+          <SelectInput
+            id="aff-links-filter-status"
+            aria-label={t("aff_filter_status")}
+            value={filters.status}
+            onChange={(e) => filter({ status: e.target.value })}
+          >
+            <option value="">{t("aff_links_filter_all")}</option>
+            <option value="live">{t("aff_link_live")}</option>
+            <option value="revoked">{t("aff_link_off")}</option>
+          </SelectInput>
+        </div>
+      ) : null}
       {!data || data.items.length === 0 ? (
         <p className="text-sm text-tertiary">
           {t(

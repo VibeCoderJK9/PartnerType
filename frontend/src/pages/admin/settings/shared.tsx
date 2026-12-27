@@ -6,6 +6,27 @@ import { useI18n } from "../../../i18n";
 export const errorText = (err: unknown, fallback: string) =>
   err instanceof Error && err.message ? err.message : fallback;
 
+export type StoredSettings = Record<string, string | null | undefined>;
+
+export interface SettingsProps {
+  settings: StoredSettings | null;
+  onSaved: (next: StoredSettings) => void;
+}
+
+/** The answer of one address; null until it arrives and when it is refused. */
+export function useAnswer<T>(path: string): T | null {
+  const { api } = useAuth();
+  const [answer, setAnswer] = useState<T | null>(null);
+  useEffect(() => {
+    let current = true;
+    api.get<T>(path).then((data) => current && setAnswer(data), () => undefined);
+    return () => {
+      current = false;
+    };
+  }, [api, path]);
+  return answer;
+}
+
 /** Reads one list and keeps the last good copy when a later read fails. */
 export function useList<T>(path: string, key: string) {
   const { api } = useAuth();

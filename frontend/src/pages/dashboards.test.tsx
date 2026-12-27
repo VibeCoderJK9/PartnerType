@@ -58,7 +58,7 @@ describe("Producer dashboard", () => {
     expect(card("Waiting on partner")).toHaveAttribute("href", "/admin/leads?registration_status=needs_info");
     expect(card("Waiting on partner")).not.toHaveTextContent("10%");
     expect(digits(card("Accrued commissions").querySelector(".kpi-value")?.textContent)).toBe("1300");
-    expect(card("Accrued commissions")).toHaveAttribute("href", "/admin/commissions?tab=rates");
+    expect(card("Accrued commissions")).toHaveAttribute("href", "/admin/commissions?accrued=1#evidence");
     expect(card("Accrued commissions")).not.toHaveTextContent("0%");
     expect(card("Partner-sourced revenue")).toHaveAttribute("href", "/admin/analytics");
   });
@@ -91,7 +91,8 @@ describe("Producer dashboard", () => {
     const { user, written } = admin({
       "POST /api/leads/LD-1/registration": { lead: { ...PENDING, registration_status: "rejected" } },
     });
-    await user.click(within(await leadRow("Jan Nowak")).getByRole("button", { name: "Reject — with a reason" }));
+    await user.click(within(await leadRow("Jan Nowak")).getByRole("button", { name: "More" }));
+    await user.click(screen.getByRole("button", { name: "Reject — with a reason" }));
     expect(written()).toEqual([]);
     await user.type(el("lead-reject-reason"), "Out of scope");
     await user.click(el("lead-reject-confirm-btn"));
@@ -145,7 +146,7 @@ describe("Analytics", () => {
   });
 
   it("says why the time to a first lead is missing when leads are older than the accounts", async () => {
-    const note = () => screen.getByText("Time to first lead").parentElement;
+    const note = () => screen.getByText("Time to first lead").closest("#channel-metrics > div");
     const channel = { ...figures.admin_stats.channel, median_days_to_first_lead: null };
     const view = open({ channel: { ...channel, partners_activated: 0 } });
     await waitFor(() => expect(note()).toHaveTextContent("No partner has submitted a lead yet."));

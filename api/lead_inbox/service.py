@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 
 from psycopg import errors
 
-from api import agent, agent_providers, audit, authz, email_service, leads
+from api import agent, agent_providers, audit, authz, email_service, lead_form, leads
 from api import notifications as notif
 from api.db import get_conn
 from api.i18n import t, use_language
@@ -97,6 +97,11 @@ def _store(uid, key, outcome, partner=None, message=None, reading=None):
     return draft_id
 
 
+def _missing(fields):
+    with get_conn() as conn:
+        return reader.missing(fields, lead_form.optional(conn))
+
+
 def _announce(draft_id, partner, message, reading):
     """The notification in the app and the receipt by mail; a failure loses neither the draft nor the other."""
     def in_app():
@@ -112,7 +117,7 @@ def _announce(draft_id, partner, message, reading):
         with use_language(message.language):
             email_service.send_lead_draft_receipt(
                 partner["email"], partner["name"], f"{base}/partner/new-lead?draft={draft_id}",
-                reading.fields, reader.missing(reading.fields))
+                reading.fields, _missing(reading.fields))
 
     for step in (in_app, by_mail):
         try:
@@ -326,12 +331,13 @@ def list_drafts(user):
             "SELECT id, subject, fields_json, received_at FROM lead_drafts "
             "WHERE partner_id = ? AND status = 'open' ORDER BY received_at DESC, id DESC LIMIT 100",
             (user["id"],)).fetchall()
+        optional = lead_form.optional(conn)
     drafts = []
     for row in found:
         fields = json.loads(row["fields_json"])
         drafts.append({"id": row["id"], "subject": row["subject"], "received_at": row["received_at"].isoformat(),
                        "client_name": fields.get("client_name", ""), "company": fields.get("company", ""),
-                       "missing": reader.missing(fields)})
+                       "missing": reader.missing(fields, optional)})
     return {"inbox": _advertised(), "drafts": drafts}
 
 
@@ -340,7 +346,7 @@ def get_draft(user, draft_id):
         row = _open_draft(conn, user, draft_id, "id, subject, body, fields_json, source, attachments, received_at")
     fields = json.loads(row["fields_json"])
     return {"draft": {"id": row["id"], "subject": row["subject"], "body": row["body"], "fields": fields,
-                      "missing": reader.missing(fields), "source": row["source"],
+                      "missing": _missing(fields), "source": row["source"],
                       "attachments": row["attachments"], "received_at": row["received_at"].isoformat()}}
 
 

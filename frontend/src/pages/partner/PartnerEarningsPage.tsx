@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import type { Lead, Payout } from "../../api/types";
+import type { Lead, LeadStage, Payout } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import { AppShell } from "../../components/AppShell";
 import { DataTable, type Column } from "../../components/DataTable";
 import { Button, Card, StatusBadge } from "../../components/FormControls";
 import { useI18n } from "../../i18n";
+import { usePeriod } from "../../i18n/period";
 
 interface EarningsTotals {
   paid: number;
@@ -20,8 +21,10 @@ interface EarningsPayload {
 export function PartnerEarningsPage() {
   const { user, api } = useAuth();
   const { t, formatCurrency, formatDate } = useI18n();
+  const period = usePeriod();
   const [earnings, setEarnings] = useState<EarningsPayload | null>(null);
   const [leads, setLeads] = useState<Lead[]>([]);
+  const [stages, setStages] = useState<LeadStage[]>([]);
   const [tierRate, setTierRate] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -31,15 +34,17 @@ export function PartnerEarningsPage() {
     setLoading(true);
     setError(null);
     try {
-      const [bonusRes, leadsRes, earnRes] = await Promise.all([
+      const [bonusRes, leadsRes, earnRes, stagesRes] = await Promise.all([
         api.get<{ partner?: { total_percent?: number } }>(`/api/partner-bonuses/${user.id}`).catch(() => ({})),
         api.get<{ leads?: Lead[] }>("/api/leads"),
         api.get<EarningsPayload>("/api/my-earnings").catch(() => null),
+        api.get<{ stages?: LeadStage[] }>("/api/lead-stages").catch(() => null),
       ]);
       const partnerInfo = (bonusRes as { partner?: { total_percent?: number } }).partner;
       setTierRate(partnerInfo?.total_percent ?? null);
       setLeads(Array.isArray(leadsRes.leads) ? leadsRes.leads : []);
       setEarnings(earnRes);
+      setStages(stagesRes?.stages ?? []);
     } catch (err) {
       setError(err instanceof Error ? err.message : t("earn_load_failed"));
     } finally {
@@ -52,10 +57,11 @@ export function PartnerEarningsPage() {
   }, [load]);
 
   const totals = earnings?.totals;
+  const stateOf = (lead: Lead) => payoutState(lead, stages.find((stage) => stage.key === lead.status)?.kind === "lose");
   const payouts = earnings?.payouts ?? [];
 
   const payoutCols: Column<Payout>[] = [
-    { key: "period", header: t("earn_col_period"), render: (r) => r.period_key },
+    { key: "period", className: "cell-client", header: t("earn_col_period"), render: (r) => period(r.period_key) },
     { key: "amount", header: t("aff_col_amount"), render: (r) => formatCurrency(r.amount) },
     { key: "leads", header: t("nav_leads"), render: (r) => String(r.lead_count) },
     { key: "paid", header: t("col_date"), render: (r) => formatDate(r.paid_at) },
@@ -64,6 +70,7 @@ export function PartnerEarningsPage() {
   const leadCols: Column<Lead>[] = [
     {
       key: "company",
+      className: "cell-client",
       header: t("klient_firma"),
       render: (r) => (
         <>
@@ -72,13 +79,16 @@ export function PartnerEarningsPage() {
         </>
       ),
     },
-    { key: "value", header: t("form_lead_value"), render: (r) => formatCurrency(r.value) },
+    { key: "value", header: t("wartosc"), render: (r) => formatCurrency(r.value) },
     {
       key: "commission",
-      header: t("nav_commissions"),
-      render: (r) => (r.commission == null ? "—" : formatCurrency(r.commission)),
+      header: t("earn_commission"),
+      render: (r) =>
+        r.commission == null && ["lost", "rejected"].includes(stateOf(r))
+          ? "—"
+          : formatCurrency(r.commission ?? r.commission_projected ?? 0),
     },
-    { key: "status", header: t("status"), render: (r) => <PayoutState lead={r} /> },
+    { key: "status", header: t("status"), render: (r) => <StatusBadge tone={PAYOUT_TONES[stateOf(r)]}>{t(`earn_state_${stateOf(r)}`)}</StatusBadge> },
   ];
 
   return (
@@ -121,11 +131,11 @@ export function PartnerEarningsPage() {
             </div>
 
             <Card title={t("nav_commissions")}>
-              <DataTable rows={leads} columns={leadCols} rowKey={(r) => r.id} emptyText={t("pt_no_leads")} />
+              <DataTable cards rows={leads} columns={leadCols} rowKey={(r) => r.id} emptyText={t("pt_no_leads")} />
             </Card>
 
             <Card title={t("earn_payouts_title")}>
-              <DataTable rows={payouts} columns={payoutCols} rowKey={(r) => `${r.period_key}-${r.paid_at}`} emptyText={t("earn_payouts_empty")} />
+              <DataTable cards rows={payouts} columns={payoutCols} rowKey={(r) => `${r.period_key}-${r.paid_at}`} emptyText={t("earn_payouts_empty")} />
             </Card>
           </div>
         )}
@@ -134,15 +144,15 @@ export function PartnerEarningsPage() {
   );
 }
 
-const PAYOUT_TONES = { paid: "success", due: "info", awaiting: "warning", pipeline: "neutral", rejected: "danger" } as const;
+const PAYOUT_TONES = {
+  paid: "success", due: "info", awaiting: "warning", pipeline: "neutral", lost: "neutral", rejected: "danger",
+} as const;
 
-/** Where the money for this lead is: paid out, due, waiting for the win to be confirmed, or still ahead. */
-function PayoutState({ lead }: { lead: Lead }) {
-  const { t } = useI18n();
-  let state: keyof typeof PAYOUT_TONES = "pipeline";
-  if (lead.commission_paid_at) state = "paid";
-  else if (lead.registration_status === "rejected") state = "rejected";
-  else if (lead.won_at && !lead.win_confirmed_at) state = "awaiting";
-  else if (lead.commission != null) state = "due";
-  return <StatusBadge tone={PAYOUT_TONES[state]}>{t(`earn_state_${state}`)}</StatusBadge>;
+/** Where the money for this lead is: paid out, due, waiting for the win to be confirmed, still ahead, or gone. */
+function payoutState(lead: Lead, lost: boolean): keyof typeof PAYOUT_TONES {
+  if (lead.commission_paid_at) return "paid";
+  if (lead.registration_status === "rejected") return "rejected";
+  if (lead.won_at && !lead.win_confirmed_at) return "awaiting";
+  if (lost) return "lost";
+  return lead.commission == null ? "pipeline" : "due";
 }

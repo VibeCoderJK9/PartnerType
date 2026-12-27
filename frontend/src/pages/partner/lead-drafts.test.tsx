@@ -53,6 +53,8 @@ describe("Drafts read from e-mails", () => {
     await waitFor(() => expect(value("lead-company")).toBe("Budex Sp. z o.o."));
     expect(value("lead-nip")).toBe("5260250995");
     expect(value("lead-quantity")).toBe("20");
+    // What the e-mail filled in is on the screen, not folded away.
+    expect(el("lead-details")).toHaveAttribute("open");
     expect(el("lead-email")).toHaveAttribute("aria-invalid", "true");
     expect(el("lead-company")).not.toHaveAttribute("aria-invalid");
     const mail = el("lead-draft-mail");

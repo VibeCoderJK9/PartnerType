@@ -109,8 +109,9 @@ describe("Menu and theme", () => {
   it("opens the plugins tab from its address and marks that entry", async () => {
     show(<AdminSettingsPage />, { url: "/admin/settings#plugins" });
     await waitFor(() => expect(el("tab-blocks")).not.toHaveAttribute("hidden"));
-    expect(screen.getByRole("link", { name: "Plugins" })).toHaveClass("active");
-    expect(screen.getByRole("link", { name: "Settings" })).not.toHaveClass("active");
+    const menu = within(document.getElementById("sidebar") as HTMLElement);
+    expect(menu.getByRole("link", { name: "Plugins" })).toHaveClass("active");
+    expect(menu.getByRole("link", { name: "Settings" })).not.toHaveClass("active");
   });
 
   it("collapses on a wide screen, keeps the icons and remembers it", async () => {

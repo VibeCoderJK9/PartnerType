@@ -129,6 +129,8 @@ export interface LeadDetail extends Lead {
   permissions?: { edit_details: boolean };
   field_values?: { field_id: number; label: string; value: LeadFieldValue }[];
   field_schema?: LeadField[];
+  /** Where the producer put each optional field of the form; "hidden" ones are not collected. */
+  field_places?: Record<string, string>;
   schema_revision?: string;
 }
 

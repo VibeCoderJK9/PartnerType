@@ -1,5 +1,4 @@
 import type { ApiKeyInfo, OAuthConnectionInfo } from "../../../api/types";
-import { Card } from "../../../components/FormControls";
 import { useI18n } from "../../../i18n";
 import { DAY } from "../../../i18n/dateTime";
 import { PlainTable, When } from "../../integrations/access";
@@ -51,7 +50,7 @@ export function CallLog({
   }
 
   return (
-    <Card title={t("int_log_title")}>
+    <>
       <div id="int-log">
         {!calls || calls.length === 0 ? (
           <p className="form-hint">{t(calls ? "int_log_empty" : "int_load_failed")}</p>
@@ -107,6 +106,6 @@ export function CallLog({
           </PlainTable>
         )}
       </div>
-    </Card>
+    </>
   );
 }

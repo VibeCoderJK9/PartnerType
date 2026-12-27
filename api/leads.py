@@ -28,6 +28,7 @@ from api import audit
 from api import email_service as mailer
 from api import lead_stages
 from api import lead_fields
+from api import lead_form
 from api import partner_bonuses
 from api import blocks
 from api import webhooks
@@ -144,17 +145,6 @@ REGISTRATION_LABELS = {
 }
 _MAX_MONEY = 1_000_000_000_000
 _LEAD_ID_RE = re.compile(r"^LD-[A-Z0-9-]+$")
-
-# Client-identity fields required on the partner submission boundary.
-# Enforced by the authenticated submit/preview boundary rather than
-# create_lead, since create_lead is also called by seed scripts and unit
-# fixtures that need not supply them.
-_LEAD_IDENTITY_REQUIRED_FIELDS = (
-    ("nip", N_("NIP")),
-    ("website", N_("Website")),
-    ("product_id", N_("Product")),
-    ("quantity", N_("Quantity")),
-)
 
 
 def _parse_lead_id(value):
@@ -428,23 +418,19 @@ def _parse_lead_sort(sort, direction):
     return ", ".join([*(f"{column} {order}" for column in columns), _LEAD_SORT_TIEBREAK])
 
 
-def _require_partner_submission(user, data):
-    """Enforce the authenticated lead-submission boundary for every adapter.
+def _partner_submission(user, data):
+    """The submission as the producer's form collects it, for every adapter.
 
-    HTTP and AI both call this helper so a new required submission field cannot
-    be accidentally enforced by one interface and skipped by the other.
+    HTTP and AI both call this helper, so a required field cannot be enforced
+    by one interface and skipped by the other. create_lead itself stays more
+    lenient, because seed scripts call it too.
     """
     if user["role"] != "partner":
         raise PermissionError(t("Only a partner can submit leads."))
     if not isinstance(data, dict):
         raise ValueError(t("Invalid lead data."))
-    for field, label in _LEAD_IDENTITY_REQUIRED_FIELDS:
-        value = data.get(field)
-        # 0 is a value, not a missing field: say what is wrong with it.
-        if field == "quantity" and value is not None and value != "" and str(value).strip() in ("0", "0.0"):
-            raise ValueError(t("Field 'Quantity' must be at least 1."))
-        if not value:
-            raise ValueError(t("Field '{field}' is required.", field=t(label)))
+    with get_conn() as conn:
+        return lead_form.checked(data, conn)
 
 
 def _resolve_product_and_queue(conn, data, partner_id=None):
@@ -816,8 +802,7 @@ def precheck_duplicate(user: dict, data: dict):
 
 def preview_lead_submission(user: dict, data: dict):
     """Validate a partner submission and return its current non-mutating preview."""
-    _require_partner_submission(user, data)
-    clean = _validate_lead_create(data)
+    clean = _validate_lead_create(_partner_submission(user, data))
     conn = get_conn()
     try:
         resolved, preview = _resolve_product_and_queue(conn, clean, partner_id=user["id"])
@@ -828,8 +813,7 @@ def preview_lead_submission(user: dict, data: dict):
 
 def submit_lead(user: dict, data: dict):
     """Canonical authenticated lead submission used by HTTP and AI."""
-    _require_partner_submission(user, data)
-    return create_lead(user, data)
+    return create_lead(user, _partner_submission(user, data))
 
 
 # ─── SHARED CREATION PRIMITIVE ──────────────────
@@ -1073,14 +1057,10 @@ def create_assigned_lead(user: dict, data: dict):
     if not operation_id.isascii():
         raise ValueError(t("Field 'operation_id' may contain ASCII characters only."))
 
-    # The producer fills in the partner's own form, so it is held to the same
-    # standard: the identity fields a partner cannot skip, they cannot either.
-    for field, label in _LEAD_IDENTITY_REQUIRED_FIELDS:
-        if not values.get(field):
-            raise ValueError(t("Field '{field}' is required.", field=t(label)))
-
     payload_hash = _assignment_payload_hash(partner_id, schema_revision, values)
-    clean = _validate_lead_create(values)
+    # The producer fills in the partner's own form and is held to the same rules.
+    with get_conn() as conn:
+        clean = _validate_lead_create(lead_form.checked(values, conn))
     submitted_values = clean.pop("lead_field_values", None)
     clean.pop("lead_fields_version", None)
 
@@ -2406,6 +2386,7 @@ def _details_result(conn, lead_id, user):
     lead["permissions"] = {"edit_details": bool(editable and _partner_details_editable(conn, lead))}
     lead["field_values"] = lead_fields.get_values(lead_id, conn=conn)
     lead["field_schema"] = lead_fields.list_fields(conn=conn)
+    lead["field_places"] = lead_form.places(conn)
     lead["schema_revision"] = lead_fields.schema_version(conn=conn)
     return lead
 

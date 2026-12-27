@@ -1,4 +1,4 @@
-import { render } from "@testing-library/react";
+import { render, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
@@ -74,3 +74,10 @@ export function show(page: ReactElement, { role = "admin", url = "/", lang = "en
   const asked = (part: string) => sent.filter((entry) => entry.url.includes(part)).map((entry) => entry.url);
   return { ...view, sent, written, asked, answers, user: userEvent.setup() };
 }
+
+/** The same element once it is there. */
+export const found = (id: string) =>
+  waitFor(() => {
+    if (!el(id)) throw new Error(`no #${id} yet`);
+    return el(id);
+  });

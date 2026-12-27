@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import type { CommissionTier, Lead, LeadStage, PartnerRow } from "../../api/types";
+import type { BonusDef, CommissionTier, Lead, LeadStage, PartnerRow } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import { AppShell } from "../../components/AppShell";
 import { Button, Card, EmptyState, TextInput } from "../../components/FormControls";
@@ -9,8 +9,10 @@ import { useToast } from "../../components/Toast";
 import { useI18n } from "../../i18n";
 import { messageOf, orderStages } from "../../leads/model";
 import { InvitePartner } from "./partners/InvitePartner";
+import { PartnerBulkBar } from "./partners/PartnerBulkBar";
 import { PartnerDetails } from "./partners/PartnerDetails";
 import { PartnersTable, type AccountStatus } from "./partners/PartnersTable";
+import { useList } from "./settings/shared";
 
 interface Stats {
   total_partners?: number;
@@ -36,6 +38,8 @@ export function AdminPartnersPage() {
   const [search, setSearch] = useState("");
   const [busy, setBusy] = useState(false);
   const [inviting, setInviting] = useState(false);
+  const { items: bonuses } = useList<BonusDef>("/api/bonus-defs", "bonuses");
+  const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
   const [detailsId, setDetailsId] = useState<number | null>(null);
   const [leaving, setLeaving] = useState<PartnerRow | null>(null);
 
@@ -153,10 +157,19 @@ export function AdminPartnersPage() {
               tiers={tiers}
               highlight={highlight}
               busy={busy}
+              selected={selected}
+              onSelect={setSelected}
               onDetails={(partner) => setDetailsId(partner.id)}
               onTier={changeTier}
               onStatus={changeStatus}
               onDeactivate={setLeaving}
+            />
+            <PartnerBulkBar
+              partners={shown.filter((partner) => selected.has(partner.id))}
+              tiers={tiers}
+              bonuses={bonuses}
+              onClear={() => setSelected(new Set())}
+              onDone={() => void load()}
             />
           </>
         ) : null}
@@ -170,8 +183,8 @@ export function AdminPartnersPage() {
           leads={leads.filter((lead) => lead.partner_id === details.id)}
           stages={stages}
           tiers={tiers}
-          busy={busy}
-          onTier={changeTier}
+          bonuses={bonuses}
+          onRate={() => void load()}
           onClose={() => setDetailsId(null)}
           onSaved={() => {
             setDetailsId(null);
