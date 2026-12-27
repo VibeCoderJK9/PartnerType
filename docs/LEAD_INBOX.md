@@ -38,7 +38,7 @@ python3 -m tools.instance --env production --id vendor-a inbox
 ```
 
 Run the last command again after every change. Removing `inbox.json` and running it disconnects the
-mailbox.
+mailbox. `destroy-data` disconnects it too and deletes both files.
 
 ### Your own Compose file
 

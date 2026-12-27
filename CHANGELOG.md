@@ -5,6 +5,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Deleting an instance's data (`destroy-data`) also deletes the settings and the password of its lead
+  inbox.
+
 ## [0.3.1] - 2026-12-27
 
 A lead inbox, a clearer panel, and fixes from whole use cases played by hand. Database migration

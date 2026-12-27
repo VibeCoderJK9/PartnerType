@@ -504,6 +504,20 @@ def test_a_destroyed_instance_can_still_be_stopped_and_destroyed_again(tmp_path,
     assert run_cli(monkeypatch,root,'destroy-data','--confirm-id','firma-a')==[('down','--volumes')]
 
 
+def test_deleting_the_data_forgets_the_mailbox_and_its_password(tmp_path,monkeypatch):
+    root=lifecycle_instance(tmp_path)
+    directory=root/'production'/'firma-a'
+    (directory/'inbox.json').write_text(json.dumps({'host':'imap.provider.test','user':'leads@producer.test'}))
+    (directory/'inbox_password').write_text('synthetic-inbox-secret')
+    apply_inbox(directory)
+    assert run_cli(monkeypatch,root,'destroy-data','--confirm-id','firma-a')==[('down','--volumes')]
+    left=[path.read_text() for path in directory.rglob('*') if path.is_file()]
+    assert not [text for text in left if 'synthetic-inbox-secret' in text or 'leads@producer.test' in text]
+    config,document=(json.loads((directory/name).read_text()) for name in ('config.json','compose.json'))
+    assert config['destroyed'] and 'inbox' not in config
+    assert 'inbox_password' not in document['secrets']
+
+
 @pytest.mark.parametrize('periods',['x=1".split(",") if 0 else __import__("os").system("id") or "',
                                     'notifications=1\\','notifications=abc','notifications=0',
                                     'Notifications=30','notifications=-5','=30'])
