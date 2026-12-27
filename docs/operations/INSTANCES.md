@@ -186,8 +186,9 @@ python3 -m tools.instance --env development --id experiment \
   destroy-data --confirm-id experiment
 ```
 
-This removes the volumes of **only** that project. Secrets stay on disk; a new `create` with the
-same configuration can initialise an empty set again. Only when that succeeds (or when
+This removes the volumes of **only** that project, and the settings and password of its lead inbox.
+The instance's other secrets stay on disk; a new `create` with the same configuration can initialise
+an empty set again. Only when that succeeds (or when
 `create --prepare-only` prepares the configuration) does the instance stop being marked as removed;
 then refresh the edge server (`tools.edge … reload`) if you use it. Until then `start`, `upgrade`,
 `mail`, `migrate` and `restore` refuse to work on the removed instance.

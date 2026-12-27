@@ -676,6 +676,9 @@ def main():
         if args.confirm_id != args.id:parser.error('Explicit matching --confirm-id required')
         compose(directory,'down','--volumes')
         (directory/'owner-invitation.json').unlink(missing_ok=True)
+        # The mailbox is the producer's own: its password must not outlive the data.
+        for name in ('inbox.json','inbox_password'):(directory/name).unlink(missing_ok=True)
+        apply_inbox(directory)
         # Kept as a record that this address once existed; the edge skips it.
         update_config(directory, destroyed=True)
 
