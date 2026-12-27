@@ -123,6 +123,25 @@ context in `api/postgres.py`; with no context, protected tables return nothing (
   only, no delete so a code text stays reserved). Both shop doors resolve the partner through one
   resolver in `api/affiliate.py`, where a live discount code wins over the link.
 
+## Lead inbox (migration 0031)
+
+`api/lead_inbox` turns a partner's e-mail into a draft lead; `docs/LEAD_INBOX.md` describes it for
+operators. `mail.py` parses one raw message, `reader.py` finds the lead fields, `imap.py` reads the
+mailbox and `service.py` joins them into the worker, the partner's routes and the administrator's
+panel.
+
+- An e-mail never creates a lead. It creates a row in `lead_drafts`, and `submit_draft` calls
+  `leads.handle_create`, the code behind the lead form, while it holds the draft's row lock. Keep one
+  way of creating a lead.
+- Row-level security lets a partner read and close their own drafts. Only the system context inserts
+  them. No staff role reads a draft; `lead_inbox_log` holds a hash and an outcome per message.
+- A closed draft holds no text: a CHECK constraint enforces it.
+- Everything in a message is untrusted. The model gets it as JSON data and has no tools
+  (`agent.structured_answer`), and a value it returns counts only when the message contains it.
+- The position in the mailbox, the log row and the draft are saved in one transaction. The model is
+  asked and mail is sent outside it. A session advisory lock keeps one reader per instance.
+- The mailbox is opened with EXAMINE and read with BODY.PEEK. Keep the client read-only.
+
 ## Outgoing webhooks (migration 0024)
 
 Webhook addresses, queued events and delivery history live in `webhook_endpoints`, `webhook_events`

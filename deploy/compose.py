@@ -116,6 +116,9 @@ def document(config, directory):
             'OLLAMA_URL': 'http://127.0.0.1:11434', 'OLLAMA_MODEL': 'partnerhub-agent',
             # The operator's one mailbox for every producer (instances/<env>/mail.json).
             **{'PARTNERTYPE_SMTP_'+key.upper(): str(value) for key, value in config.get('mail', {}).items()},
+            # The mailbox partners send clients to, one per instance (instances/<env>/<id>/inbox.json).
+            **{'PARTNERTYPE_INBOX_'+key.upper(): str(value) for key, value in config.get('inbox', {}).items()},
+            **({'PARTNERTYPE_INBOX_PASSWORD_FILE': '/run/secrets/inbox_password'} if config.get('inbox') else {}),
             # Behind the edge proxy there are two hops, edge then this
             # instance's Caddy; the client is the one the edge reported.
             'PARTNERTYPE_PROXY_HOPS': '2' if config.get('edge') else '1',
@@ -181,6 +184,9 @@ def document(config, directory):
         services['ollama'].update(LIMITS_WITHOUT_AI)
     secrets = {name: {'file': str(directory/'secrets'/name)} for name in
                ('database_url','session_secret','smtp_password','migration_database_url','db_owner_password','db_password')}
+    if config.get('inbox'):
+        app['secrets'] = [*app['secrets'], 'inbox_password']
+        secrets['inbox_password'] = {'file': str(directory/'secrets'/'inbox_password')}
     networks = {'private': {'internal': True}, 'egress': {}}
     if shared_ai:
         # A network of its own per instance, so no two instances can meet on it.

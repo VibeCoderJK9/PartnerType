@@ -65,7 +65,7 @@ def _sender(address: str) -> str:
     return formataddr((name, address)) if name else address
 
 
-def send(to: str, subject: str, html: str, text: str = "") -> dict:
+def send(to: str, subject: str, html: str, text: str = "", headers: dict = None) -> dict:
     """
     Send an email. Returns {"sent": True} or {"sent": False, "reason": "..."}.
     If SMTP is not enabled, logs to stdout and returns sent=False.
@@ -88,6 +88,8 @@ def send(to: str, subject: str, html: str, text: str = "") -> dict:
             return {"sent": False, "reason": "sender_not_configured"}
 
         msg = email_layout.message(subject, _sender(cfg["from"]), to, text, html, _logo())
+        for name, value in (headers or {}).items():
+            msg[name] = value
 
         context = ssl.create_default_context()
         with smtplib.SMTP(cfg["host"], cfg["port"], timeout=10) as server:
@@ -249,6 +251,36 @@ def send_lead_status_changed(partner_email: str, partner_name: str,
         _base_html(t("Lead status change"), content),
         t("Lead {lead} changed its status to {status}.", lead=lead_id, status=label),
     )
+
+
+_DRAFT_FIELDS = {
+    "client_name": N_("Client full name"), "company": N_("Client company"),
+    "client_email": N_("Client e-mail"), "nip": N_("NIP"), "website": N_("Website"),
+    "product_id": N_("Product"), "quantity": N_("Quantity"), "value": N_("Value"),
+}
+
+
+def send_lead_draft_receipt(to: str, name: str, url: str, fields: dict, missing: list) -> dict:
+    """Answer a partner's e-mail with a client: the draft is ready, this is still missing.
+
+    Marked as an automatic reply, so an out-of-office robot on the other side
+    does not answer it (RFC 3834).
+    """
+    known = [(t(_DRAFT_FIELDS[key]), str(fields[key])) for key in ("company", "client_name") if fields.get(key)]
+    missing_text = ", ".join(t(_DRAFT_FIELDS[key]) for key in missing)
+    todo = (t("Still missing: {fields}.", fields=missing_text) if missing
+            else t("All required fields are filled in."))
+    content = f"""
+    {_hello(escape(str(name)))}
+    <p>{t("Your e-mail about a client is now a draft lead. Check it and submit it.")}</p>
+    {_rows([(label, escape(value)) for label, value in known]) if known else ""}
+    <p>{todo}</p>
+    {email_layout.button(t("Open the draft"), str(url))}
+    """
+    text = t("{name} — your e-mail about a client is now a draft lead. {todo} "
+             "Check it and submit it: {url}", name=name, todo=todo, url=url)
+    return send(to, t("Draft lead from your e-mail"), _base_html(t("Draft lead"), content), text,
+                headers={"Auto-Submitted": "auto-replied", "X-Auto-Response-Suppress": "All"})
 
 
 def send_partner_invitation(

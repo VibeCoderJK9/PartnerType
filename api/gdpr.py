@@ -14,6 +14,7 @@ from datetime import datetime
 
 from api import audit
 from api.db import get_conn
+from api.postgres import system_context
 from api.validation import parse_email
 from api.i18n import N_, t
 
@@ -141,6 +142,11 @@ def anonymise_settled_leads(conn, lead_ids, client_name=None):
     return removed
 
 
+# Drafts read from e-mails (api/lead_inbox): the partner's own, and those that
+# name the person. No staff role reads a draft, so both uses run as the system.
+_DRAFTS_OF_PERSON = "(partner_id = ? OR strpos(lower(subject || ' ' || body || ' ' || fields_json), ?) > 0)"
+
+
 def _find(conn, email):
     """Every place this address appears, as an account and as a lead's client.
 
@@ -189,7 +195,14 @@ def export_person(email: str, actor=None):
             "affiliate_clicks": [],
             "affiliate_subscriptions": [],
             "affiliate_orders": [],
+            "lead_drafts": [],
         }
+        with system_context("gdpr export lead drafts"):
+            document["lead_drafts"] = [dict(r) for r in conn.execute(
+                f"""SELECT id, subject, body, fields_json, attachments, status,
+                           CAST(received_at AS TEXT) AS received_at
+                      FROM lead_drafts WHERE {_DRAFTS_OF_PERSON} ORDER BY id""",
+                (account["id"] if account else None, email)).fetchall()]
         lead_ids = [row["id"] for row in leads]
         if lead_ids:
             placeholders = ",".join("?" for _ in lead_ids)
@@ -305,12 +318,16 @@ def erasure_preview(email: str):
         account, leads = _find(conn, email)
         settled = [row["id"] for row in leads if row["commission"] is not None]
         erasable = [row["id"] for row in leads if row["commission"] is None]
+        with system_context("gdpr preview lead drafts"):
+            drafts = conn.execute(f"SELECT COUNT(*) AS n FROM lead_drafts WHERE {_DRAFTS_OF_PERSON}",
+                                  (account["id"] if account else None, email)).fetchone()["n"]
     return {
         "subject": email,
         "account_found": bool(account),
         "account_role": account["role"] if account else None,
         "leads_to_delete": erasable,
         "leads_to_anonymise": settled,
+        "drafts_to_delete": drafts,
         "keeps": t(
             "The amounts and commissions of settled leads stay: without them nobody "
             "could explain what was paid to whom. The person's data in those rows is erased."
@@ -330,7 +347,7 @@ def erase_person(email: str, actor=None, confirm: bool = False):
         raise ValueError(t("An explicit confirmation of the data erasure is required."))
     email = parse_email(email, N_("E-mail")).lower()
     removed = {"leads_deleted": 0, "leads_anonymised": 0, "comments_deleted": 0,
-               "history_scrubbed": 0, "account_anonymised": False}
+               "history_scrubbed": 0, "drafts_deleted": 0, "account_anonymised": False}
 
     from api.authz import can_manage_users
     from api.gateway import keys as gateway_keys
@@ -348,6 +365,10 @@ def erase_person(email: str, actor=None, confirm: bool = False):
                 ensure_another_admin_remains(conn, account["id"])
         settled = [row["id"] for row in leads if row["commission"] is not None]
         erasable = [row["id"] for row in leads if row["commission"] is None]
+        with system_context("gdpr erasure lead drafts"):
+            removed["drafts_deleted"] = conn.execute(
+                f"DELETE FROM lead_drafts WHERE {_DRAFTS_OF_PERSON}",
+                (account["id"] if account else None, email)).rowcount
 
         if erasable:
             placeholders = ",".join("?" for _ in erasable)
@@ -385,7 +406,6 @@ def erase_person(email: str, actor=None, confirm: bool = False):
                 (t(_ANONYMISED), erased_email(account["id"]), account["id"]),
             )
             conn.execute("DELETE FROM sessions WHERE user_id = ?", (account["id"],))
-            from api.postgres import system_context
             with system_context("gdpr erasure agent conversations"):
                 conn.execute("DELETE FROM agent_conversations WHERE user_id = ?", (account["id"],))
             conn.execute("DELETE FROM notifications WHERE user_id = ?", (account["id"],))

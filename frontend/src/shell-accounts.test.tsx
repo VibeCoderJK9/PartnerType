@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import leadInbox from "../../api/tests/contracts/lead_inbox.json";
 import operations from "../../api/tests/contracts/operations_screens.json";
 import contract from "../../api/tests/contracts/shell_accounts.json";
 import { createApiClient } from "./api/client";
@@ -43,6 +44,7 @@ function show(page: ReactElement, { role = "admin", url = "/admin/leads", lang =
     "GET /api/notifications": contract.notifications,
     "GET /api/agent/status": contract.assistant_status,
     "GET /api/agent/history": { messages: [] },
+    "GET /api/lead-inbox": leadInbox.status,
     "GET /api/webhooks": operations.webhooks,
     ...routes,
   };

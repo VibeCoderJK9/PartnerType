@@ -120,6 +120,31 @@ def apply_mail(directory):
         replace_json(directory, filename, data)
 
 
+INBOX_KEYS = ('host', 'port', 'user', 'address', 'folder', 'authserv_id', 'poll_seconds')
+
+
+def apply_inbox(directory):
+    """Connect the mailbox where this producer's partners send clients.
+
+    One mailbox per instance: instances/<env>/<id>/inbox.json ({"host", "user",
+    optionally "port", "address", "folder", "authserv_id", "poll_seconds"}) and
+    inbox_password beside it. Without the file the mailbox is disconnected.
+    """
+    config = json.loads((directory/'config.json').read_text())
+    source, secret = directory/'inbox.json', directory/'secrets'/'inbox_password'
+    inbox = json.loads(source.read_text()) if source.exists() else {}
+    if inbox and (set(inbox) - set(INBOX_KEYS) or not inbox.get('host') or not inbox.get('user')):
+        raise ValueError('inbox.json needs "host" and "user" and may hold only: ' + ', '.join(INBOX_KEYS))
+    config.pop('inbox', None)
+    secret.unlink(missing_ok=True)
+    if inbox:
+        config['inbox'] = inbox
+        password = directory/'inbox_password'
+        write_new(secret, password.read_text().strip() if password.exists() else '', 0o444)
+    for filename, data in [('config.json', config), ('compose.json', document(config, directory))]:
+        replace_json(directory, filename, data)
+
+
 _CADDY_LOG = ('    log default {\n        format filter {\n            wrap json\n'
               '            request delete\n            resp_headers delete\n        }\n    }\n')
 
@@ -173,7 +198,7 @@ def write_caddyfile(directory, config):
 # Keys the operator's tooling changes after creation (knowledge-quota,
 # destroy-data). A re-run of the same `create` must not read them as a
 # different configuration.
-LIFECYCLE_KEYS = ('project_name', 'db_name', 'mail', 'destroyed', 'knowledge_quota_mb', 'trial')
+LIFECYCLE_KEYS = ('project_name', 'db_name', 'mail', 'inbox', 'destroyed', 'knowledge_quota_mb', 'trial')
 # The space the knowledge base may use, in MB: the same range api/knowledge.py
 # accepts, so the app never receives a value it would refuse.
 KNOWLEDGE_QUOTA_RANGE = (1, 1024 * 1024)
@@ -511,7 +536,7 @@ def main():
     trial_kind.add_argument('--ends',help='Last day of the trial, YYYY-MM-DD')
     trial_kind.add_argument('--off',action='store_true',help='The plan is paid; the notice goes away')
     trial_date.add_argument('--billing-url',help='Page where the plan is bought; kept when only the date changes')
-    for command in ('migrate','start','stop','model','maintenance','mail'):sub.add_parser(command)
+    for command in ('migrate','start','stop','model','maintenance','mail','inbox'):sub.add_parser(command)
     mail_test=sub.add_parser('mail-test');mail_test.add_argument('--to',required=True)
     retention=sub.add_parser('retention')
     retention.add_argument('--periods',help='e.g. notifications=180,audit_log=730; without it only a report')
@@ -602,6 +627,10 @@ def main():
     elif args.command=='mail':
         # After editing instances/<env>/mail.json or mail_password.
         apply_mail(directory)
+        if startable(current):compose(directory,'up','-d','--force-recreate','app')
+    elif args.command=='inbox':
+        # After editing the instance's inbox.json or inbox_password.
+        apply_inbox(directory)
         if startable(current):compose(directory,'up','-d','--force-recreate','app')
     elif args.command=='mail-test':
         script='import json;from api.email_service import send_test;print(json.dumps(send_test(%r)))'%args.to

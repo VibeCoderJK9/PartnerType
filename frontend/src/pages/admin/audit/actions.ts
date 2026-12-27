@@ -112,6 +112,8 @@ const ACTIONS: Record<string, [label: string, icon: LucideIcon, tone: ActionTone
   "lead.stage_move": ["wh_event_lead_stage_changed", Shuffle, "info"],
   "lead.update": ["audit_action_lead_update", Pencil, "info"],
   "lead.won": ["wh_event_lead_won", CircleCheck, "success"],
+  "lead_inbox.disabled": ["audit_action_lead_inbox_disabled", Ban, "warning"],
+  "lead_inbox.enabled": ["audit_action_lead_inbox_enabled", CircleCheck, "success"],
   "partner.bulk_tier": ["audit_action_partner_bulk_tier", Star, "brand"],
   "partner.tier": ["audit_action_partner_tier", Star, "brand"],
   "payout.confirm_win": ["audit_action_confirm_win", CircleCheck, "success"],

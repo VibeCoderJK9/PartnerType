@@ -12,6 +12,7 @@ interface ErasurePreview {
   account_role: string | null;
   leads_to_delete: string[];
   leads_to_anonymise: string[];
+  drafts_to_delete: number;
   keeps: string;
 }
 
@@ -72,7 +73,11 @@ export function DataRequests({ onDone }: { onDone: () => void }) {
   };
 
   const found =
-    preview && (preview.account_found || preview.leads_to_delete.length > 0 || preview.leads_to_anonymise.length > 0);
+    preview &&
+    (preview.account_found ||
+      preview.leads_to_delete.length > 0 ||
+      preview.leads_to_anonymise.length > 0 ||
+      preview.drafts_to_delete > 0);
 
   return (
     <Card title={t("data_requests_title")} id="data-requests">
@@ -107,6 +112,9 @@ export function DataRequests({ onDone }: { onDone: () => void }) {
               ) : null}
               <p>{t("data_requests_to_delete", { count: preview.leads_to_delete.length })}</p>
               <p>{t("data_requests_to_anonymise", { count: preview.leads_to_anonymise.length })}</p>
+              {preview.drafts_to_delete > 0 ? (
+                <p>{t("data_requests_drafts", { count: preview.drafts_to_delete })}</p>
+              ) : null}
               <p className="text-secondary">{preview.keeps}</p>
               <Button variant="danger" size="sm" disabled={busy} onClick={() => erase(preview.subject)}>
                 {t("data_requests_erase")}

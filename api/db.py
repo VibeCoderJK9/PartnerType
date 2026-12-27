@@ -7,7 +7,7 @@ from api.postgres import Connection, system_context
 from api.i18n import t
 
 REJECTED_RETENTION_DAYS = 7
-SCHEMA_VERSION = '0030_default_stage_names_en'
+SCHEMA_VERSION = '0031_lead_inbox'
 
 
 def get_conn():
@@ -320,6 +320,8 @@ def run_maintenance():
         removed['old_affiliate_early_refunds'] = affiliate.sweep_early_refunds(conn)
         from api import webhooks
         removed['old_webhook_events'] = webhooks.sweep(conn)
+        from api.lead_inbox import service as lead_inbox
+        removed['old_lead_drafts'], removed['old_lead_inbox_log'] = lead_inbox.sweep(conn)
     try:
         removed['affiliate_auto_approved'] = affiliate.auto_approve()
     except Exception as exc:

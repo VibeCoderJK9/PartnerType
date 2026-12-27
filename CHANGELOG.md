@@ -5,6 +5,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+Database migration `0031_lead_inbox` is applied automatically on start.
+
+### Added
+
+- Lead inbox (off by default, `docs/LEAD_INBOX.md`): a partner writes an e-mail about a client and
+  finds a draft lead in the partner panel, filled in by built-in rules and, where the instance has
+  one, by its AI model. The partner checks the draft and submits it. The operator connects a mailbox
+  with `tools.instance … inbox` or `PARTNERTYPE_INBOX_*`; the administrator switches it on in
+  Settings › Integrations.
+
+### Fixed
+
+- Malformed input (wrong types, control characters, ids out of range) gets a clean 4xx answer on
+  every route.
+- An OpenAI-compatible AI server is asked without a `tools` field when there are none to offer.
+
 ## [0.3.0] - 2026-12-25
 
 A new React interface, a FastAPI server, partner named links, discount codes, outgoing webhooks and

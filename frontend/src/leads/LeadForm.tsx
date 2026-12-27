@@ -30,6 +30,11 @@ export function useLeadForm() {
       setAnswers((prev) => ({ ...prev, [id]: value }));
       setMissing((prev) => prev.filter((name) => name !== id));
     },
+    /** Puts in what was read elsewhere and marks what is still to be answered. */
+    fill: (values: Partial<typeof EMPTY>, unanswered: FormKey[]) => {
+      setForm({ ...EMPTY, ...values });
+      setMissing(unanswered);
+    },
     reset: () => {
       setForm(EMPTY);
       setAnswers({});
