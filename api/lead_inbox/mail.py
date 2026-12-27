@@ -25,7 +25,14 @@ _MAX_WORK = 3_000_000
 # One address, alone or behind a display name. A second address, a second pair
 # of brackets or a comma outside quotes makes the header ambiguous.
 _FROM = re.compile(r'\A(?:(?:"(?:[^"\\]|\\.)*"|[^<>",])*<\s*([^<>\s,;"]+@[^<>\s,;"]+)\s*>|\s*([^<>\s,;"]+@[^<>\s,;"]+))\s*\Z')
-_INVISIBLE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
+# Control characters other than tab and line ends, then marks that hide text or
+# turn its direction. A table, because str.translate reads it directly.
+_INVISIBLE = dict.fromkeys(
+    code
+    for first, last in ((0x00, 0x08), (0x0B, 0x0C), (0x0E, 0x1F), (0x7F, 0x9F), (0xAD, 0xAD),
+                        (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x2069), (0xFEFF, 0xFEFF))
+    for code in range(first, last + 1)
+)
 _POLISH_LETTERS = re.compile("[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]")
 _POLISH_WORDS = re.compile(r"\b(?:prosze|klient\w*|firma|dzien|pozdrawiam|licencji|zapytanie|oferta)\b", re.I)
 
@@ -94,7 +101,7 @@ def _html_text(html):
 
 
 def _clean(text):
-    text = _INVISIBLE.sub("", str(text).replace("\r\n", "\n").replace("\r", "\n"))
+    text = str(text).replace("\r\n", "\n").replace("\r", "\n").translate(_INVISIBLE)
     text = "\n".join(line.rstrip() for line in text.split("\n"))
     # Half of a surrogate pair is no character; the database refuses it.
     text = text.encode("utf-8", "replace").decode("utf-8")
