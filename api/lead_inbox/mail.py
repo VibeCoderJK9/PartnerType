@@ -18,6 +18,7 @@ MAX_TEXT = 8000
 MAX_SUBJECT = 200
 _MAX_HTML = 500_000
 _MAX_HEADER = 4000
+_CUT = " <cut"  # left open, so no address and no verdict is read from such a header
 # The parser compares every line with every open part. An ordinary mail of 2 MB
 # with ten parts stays below a tenth of this.
 _MAX_WORK = 3_000_000
@@ -49,7 +50,7 @@ class _Bounded(EmailPolicy):
 
     def header_source_parse(self, sourcelines):
         name, value = super().header_source_parse(sourcelines)
-        return name, value[:_MAX_HEADER]
+        return name, value if len(value) <= _MAX_HEADER else value[:_MAX_HEADER] + _CUT
 
 
 class _Text(HTMLParser):
@@ -121,7 +122,7 @@ def _sender(message):
     values = _raw_headers(message, "From")
     if len(values) != 1:
         return ""
-    found = _FROM.match(values[0][:1000])
+    found = _FROM.match(values[0])
     if not found:
         return ""
     try:
@@ -221,6 +222,11 @@ def is_authenticated(mail, authserv_id):
     further down never counts (RFC 8601, section 5).
     """
     value = mail.auth_results or ""
+    # The server repeats addresses the sender chose, and a quoted one can hold
+    # "; dmarc=pass". Two verdicts, or a header cut short, are no verdict.
+    if value.endswith(_CUT) or len(re.findall(r"dmarc\s*=", value, re.I)) != 1:
+        return False
+    value = re.sub(r'"(?:[^"\\]|\\.)*"', "", value)
     while True:  # comments nest; what stands inside them is no verdict
         shorter = re.sub(r"\([^()]*\)", " ", value)
         if shorter == value:

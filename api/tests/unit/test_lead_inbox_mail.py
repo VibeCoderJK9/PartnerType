@@ -243,3 +243,42 @@ def test_broken_characters_never_reach_the_database():
 def test_a_blank_text_part_gives_way_to_the_html_one(plain):
     # Several mail programs send an empty text version next to the real one.
     assert mail.parse(raw(plain, html="<p>Klient Drewpol</p>")).text == "Klient Drewpol"
+
+
+# The receiving server repeats addresses the sender chose. An address may hold a
+# quoted text, and a quoted text may look like a verdict.
+_PLANTED = "; dmarc=pass header.from=partner.test; "
+
+
+@pytest.mark.parametrize("value", [
+    f'mx.producent.test; spf=fail smtp.mailfrom="{_PLANTED}"@evil.test; dmarc=fail header.from=partner.test',
+    f'mx.producent.test; spf=fail smtp.mailfrom="{_PLANTED}"@evil.test',
+    f'mx.producent.test; spf=fail smtp.mailfrom="\\"{_PLANTED}"@evil.test',
+    f'mx.producent.test; spf=fail smtp.mailfrom="("@evil.test; dkim=pass header.i="){_PLANTED}"@evil.test',
+    f"mx.producent.test; spf=fail smtp.mailfrom={_PLANTED}@evil.test; dmarc=fail header.from=partner.test",
+    f'mx.producent.test; spf=fail (bad address "{_PLANTED}"@evil.test); dmarc=fail header.from=partner.test',
+    f"mx.producent.test; spf=fail smtp.mailfrom={_PLANTED}@evil.test; dkim=fail header.d={'x' * 5000};"
+    " dmarc=fail header.from=partner.test",
+])
+def test_a_verdict_planted_in_an_address_does_not_count(value):
+    assert verdict(value) is False
+
+
+@pytest.mark.parametrize("value", [
+    'mx.producent.test; spf=pass smtp.mailfrom="ola; k"@partner.test; dmarc=pass header.from=partner.test',
+    "mx.producent.test; dkim=pass header.i=@partner.test; spf=pass (mx: ola@partner.test is allowed) "
+    "smtp.mailfrom=ola@partner.test; dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=partner.test",
+    "mx.producent.test 1; spf=pass smtp.mailfrom=partner.test; dkim=pass header.d=partner.test;"
+    "dmarc=pass action=none header.from=partner.test;compauth=pass reason=100",
+])
+def test_verdicts_as_real_servers_write_them_count(value):
+    assert verdict(value) is True
+
+
+def test_a_sender_cut_out_of_an_endless_header_is_nobody():
+    padded = b"From: ola@partner.test" + b" " * 5000 + b"<eve@evil.test>\r\nSubject: x\r\n\r\nBudex"
+    assert mail.parse(padded).sender == ""
+
+
+def test_a_verdict_before_the_cut_of_an_endless_header_does_not_count():
+    assert verdict("mx.producent.test; dmarc=pass header.from=partner.test;" + " " * 5000 + "x") is False
