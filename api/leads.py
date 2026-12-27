@@ -34,6 +34,7 @@ from api import webhooks
 from api.postgres import system_context
 from api.settings_api import DEFAULTS as _SETTING_DEFAULTS, get as get_setting
 from api.validation import (
+    ValidationError,
     parse_allowed_fields,
     parse_boolean_flag,
     parse_email,
@@ -159,7 +160,7 @@ _LEAD_IDENTITY_REQUIRED_FIELDS = (
 def _parse_lead_id(value):
     normalized = parse_required_string(value, N_("Lead ID"), max_length=32)
     if not _LEAD_ID_RE.fullmatch(normalized):
-        raise ValueError(t("Invalid lead id."))
+        raise ValidationError(t("Invalid lead id."))
     return normalized
 
 
