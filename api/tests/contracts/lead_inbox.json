@@ -1,0 +1,47 @@
+{
+  "list": {
+    "inbox": {"address": "leady@producent.test"},
+    "drafts": [
+      {
+        "id": 12,
+        "subject": "Nowy klient",
+        "received_at": "2026-12-27T10:05:00+00:00",
+        "client_name": "Jan Kowalski",
+        "company": "Budex Sp. z o.o.",
+        "missing": ["client_email"]
+      }
+    ]
+  },
+  "draft": {
+    "draft": {
+      "id": 12,
+      "subject": "Nowy klient",
+      "body": "Budex Sp. z o.o., NIP 5260250995\n<img src=x onerror=alert(1)>",
+      "fields": {
+        "client_name": "Jan Kowalski",
+        "company": "Budex Sp. z o.o.",
+        "nip": "5260250995",
+        "website": "budex.example",
+        "product_id": 3,
+        "quantity": 20,
+        "value": 40000,
+        "notes": "Wdrożenie ERP"
+      },
+      "missing": ["client_email"],
+      "source": "ai",
+      "attachments": 1,
+      "received_at": "2026-12-27T10:05:00+00:00"
+    }
+  },
+  "status": {
+    "configured": true,
+    "enabled": true,
+    "address": "leady@producent.test",
+    "error": "",
+    "checked_at": "2026-12-27T10:05:00+00:00",
+    "ok_at": "2026-12-27T10:05:00+00:00",
+    "verifies_senders": true,
+    "reader": "ollama",
+    "outcomes": {"draft": 1, "unknown_sender": 1}
+  }
+}

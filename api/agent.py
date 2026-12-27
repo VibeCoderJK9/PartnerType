@@ -538,6 +538,60 @@ def _generation_turn_lock():
         conn.close()
 
 
+def _json_object(content):
+    """The JSON object in a model's answer, or None. Reasoning and code fences are skipped."""
+    content = content.rpartition("</think>")[2]
+    start, end = content.find("{"), content.rfind("}")
+    if start < 0 or end < start:
+        return None
+    try:
+        value = json.loads(content[start:end + 1])
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _structured_round(provider, messages, schema, timeout):
+    if provider == "vllm":
+        return agent_providers.vllm_chat_round(messages, [], timeout).content
+    if provider == "claude":
+        return agent_providers.claude_chat_round(messages, [], timeout).content
+    result = _request_json("/api/chat", {
+        "model": OLLAMA_MODEL, "messages": messages, "stream": False, "think": False,
+        "format": schema, "options": {"temperature": 0, "num_ctx": 8192},
+    }, timeout=timeout)
+    message = result.get("message") if isinstance(result, dict) else None
+    return str(message.get("content") or "") if isinstance(message, dict) else ""
+
+
+def structured_answer(system, data, schema, wait=30):
+    """One question to the model, answered with one JSON object.
+
+    For work without a conversation, such as reading a partner's e-mail
+    (api/lead_inbox). The model gets no tools. None means that no model can
+    answer now: the assistant is off, busy for longer than `wait` seconds, out
+    of its allowance or unreachable, or the answer was not an object.
+    """
+    if not ai_enabled():
+        return None
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": data}]
+    try:
+        provider = agent_providers.active_provider_name()
+        if provider != "ollama":
+            return _json_object(_structured_round(provider, messages, schema, OLLAMA_TIMEOUT_SECONDS))
+        deadline = time.monotonic() + wait
+        while True:
+            with _generation_turn_lock() as acquired:
+                if acquired:
+                    return _json_object(_structured_round(provider, messages, schema, OLLAMA_TIMEOUT_SECONDS))
+            if time.monotonic() >= deadline:
+                return None
+            time.sleep(1)
+    except (OllamaUnavailableError, ProviderUnavailableError, ValueError) as exc:
+        logger.warning("structured_answer_failed type=%s", type(exc).__name__)
+        return None
+
+
 def handle_chat(handler, user, body):
     if user.get("role") not in ("admin", "partner"):
         return 403, {"error": t("No access to the assistant.")}

@@ -18,6 +18,7 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from api import affiliate, db, fastapi_routes, gateway, storage, webhooks
+from api.lead_inbox import service as lead_inbox
 from api.config import Config
 from api.http_security import MAX_JSON_BODY_BYTES, build_cors_headers
 from api.i18n import language_from_header, locales_script, t, use_language
@@ -449,6 +450,8 @@ def create_app() -> FastAPI:
 
     # Delivers queued webhook events in the background; skipped in tests.
     webhooks.start_worker(config)
+    # Reads partners' e-mails when the operator configured a mailbox.
+    lead_inbox.start_worker(config)
 
     @app.get("/locales.js")
     def locales():

@@ -176,6 +176,7 @@ from api.affiliate import (
     handle_route   as affiliate_route,
 )
 from api.webhooks import handle_route as webhooks_route
+from api.lead_inbox.service import handle_route as lead_inbox_route
 from api.http_security import (
     DEFAULT_ALLOWED_ORIGINS,
     MAX_JSON_BODY_BYTES,
@@ -609,6 +610,15 @@ ROUTES = [
     ("POST",   r"^/api/webhooks/(?P<id>\d+)/test$",                "can_manage_integrations", "webhooks_test"),
     ("GET",    r"^/api/webhooks/(?P<id>\d+)/deliveries$",          "can_manage_integrations", "webhooks_deliveries"),
     ("POST",   r"^/api/webhooks/deliveries/(?P<id>\d+)/resend$",   "can_manage_integrations", "webhooks_resend"),
+
+    # Lead inbox: drafts read from a partner's e-mails, and the administrator's switch.
+    ("GET",    r"^/api/lead-drafts$",                              "is_partner", "lead_drafts_list"),
+    ("GET",    r"^/api/lead-drafts/(?P<id>\d+)$",                  "is_partner", "lead_drafts_get"),
+    ("POST",   r"^/api/lead-drafts/(?P<id>\d+)/submit$",           "is_partner", "lead_drafts_submit"),
+    ("DELETE", r"^/api/lead-drafts/(?P<id>\d+)$",                  "is_partner", "lead_drafts_discard"),
+    ("GET",    r"^/api/lead-inbox$",                               "can_manage_integrations", "lead_inbox_get"),
+    ("PATCH",  r"^/api/lead-inbox$",                               "can_manage_integrations", "lead_inbox_update"),
+    ("POST",   r"^/api/lead-inbox/test$",                          "can_manage_integrations", "lead_inbox_test"),
 ]
 
 
@@ -1066,6 +1076,9 @@ def _dispatch(handler, method: str, path: str):
 
                 elif action.startswith("affiliate_"):
                     status, data = affiliate_route(action, user, groups, qs, body)
+
+                elif action.startswith(("lead_drafts_", "lead_inbox_")):
+                    status, data = lead_inbox_route(action, user, groups, body)
 
                 elif action.startswith("webhooks_"):
                     status, data = webhooks_route(action, user, groups, qs, body)

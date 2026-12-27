@@ -215,15 +215,17 @@ def vllm_chat_round(messages: list[dict], declarations: list[dict], timeout: flo
     if not base_url or not model:
         raise ProviderUnavailableError("vLLM provider is not configured.")
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    payload: dict = {
+        "model": model,
+        "messages": _to_openai_messages(messages),
+        "temperature": 0.2,
+    }
+    if declarations:  # an empty list is refused by OpenAI-compatible servers
+        payload["tools"] = declarations
     started = time.monotonic()
     result = _http_json(
         f"{base_url}/v1/chat/completions",
-        payload={
-            "model": model,
-            "messages": _to_openai_messages(messages),
-            "tools": declarations,
-            "temperature": 0.2,
-        },
+        payload=payload,
         headers=headers,
         timeout=timeout,
     )
