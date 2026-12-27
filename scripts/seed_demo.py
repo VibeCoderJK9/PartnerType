@@ -486,6 +486,15 @@ def _build_active_leads(roles):
     return active, skipped_stages
 
 
+# Who decided about money. These references neither cascade nor clear themselves.
+DECIDED_BY = (
+    ("leads", "settlement_reviewed_by"),
+    ("leads", "win_confirmed_by"),
+    ("commission_payouts", "paid_by"),
+    ("commission_payouts", "reversed_by"),
+)
+
+
 def _teardown():
     """Delete only the rows this script owns, in FK-safe order.
 
@@ -537,8 +546,16 @@ def _teardown():
                 f"DELETE FROM audit_log WHERE entity='partner' AND entity_id IN ({user_placeholders})",
                 [str(user_id) for user_id in seeded_user_ids],
             )
-            # sessions, notifications, lead_comments and
-            # partner_bonus_assignments all cascade on users(id).
+            conn.execute(
+                f"DELETE FROM commission_payouts WHERE partner_id IN ({user_placeholders})", seeded_user_ids
+            )
+            # Deals and receipts of partners added by hand stay. They only stop
+            # naming the demo account that approved them, since it is replaced.
+            for table, column in DECIDED_BY:
+                conn.execute(
+                    f"UPDATE {table} SET {column} = NULL WHERE {column} IN ({user_placeholders})", seeded_user_ids
+                )
+            # Every other reference to users(id) cascades or is set to NULL.
             conn.execute(f"DELETE FROM users WHERE id IN ({user_placeholders})", seeded_user_ids)
 
         conn.commit()

@@ -131,6 +131,8 @@ function LeadCell({ column, lead, stages, columns }: {
   const labels = useLeadLabels();
   const recorded = lead.commission != null;
   const amount = formatCurrency((recorded ? lead.commission : lead.commission_projected) ?? 0);
+  const closed = lead.registration_status === "rejected" || stages.find((stage) => stage.key === lead.status)?.kind === "lose";
+  const nothing = !recorded && closed;
   const agreed = lead.commission_override_pct == null
     ? []
     : [t("leads_override_short", { rate: formatNumber(lead.commission_override_pct) })];
@@ -144,7 +146,7 @@ function LeadCell({ column, lead, stages, columns }: {
       return (
         <>
           <div className="cell-primary nowrap">{formatCurrency(lead.value)}</div>
-          {columns.includes("commission") ? null : (
+          {nothing || columns.includes("commission") ? null : (
             <div className="text-xs text-tertiary nowrap">
               {[t(recorded ? "leads_commission_under" : "leads_forecast_under", { amount }), ...agreed].join(" · ")}
             </div>
@@ -152,7 +154,7 @@ function LeadCell({ column, lead, stages, columns }: {
         </>
       );
     case "commission":
-      return (
+      return nothing ? "—" : (
         <>
           <div className="nowrap">{amount}</div>
           <div className="text-xs text-tertiary">

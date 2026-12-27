@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { AffiliateSettings, BonusDef, BrandingInfo, CommissionTier, LeadStage, Product } from "../../../api/types";
+import { isAdminRole, useAuth } from "../../../auth/AuthContext";
 import { RowLink } from "../../../components/RowList";
 import { useI18n } from "../../../i18n";
 import type { LeadInbox } from "../AdminLeadInboxPanel";
@@ -10,19 +11,22 @@ const on = (value: unknown) => Number(value) !== 0;
 
 /** Every topic of the settings in four groups, each with what it is set to now. */
 export function SettingsList({ settings, assistants }: { settings: StoredSettings | null; assistants: boolean }) {
+  const { user } = useAuth();
   const { t, pluralize, formatNumber } = useI18n();
+  // The team, the affiliate settings and the connections belong to administrators.
+  const admin = isAdminRole(user?.role);
   const branding = useAnswer<BrandingInfo>("/api/branding");
-  const team = useAnswer<{ users?: unknown[] }>("/api/users?scope=team")?.users;
+  const team = useAnswer<{ users?: unknown[] }>(admin ? "/api/users?scope=team" : null)?.users;
   const blocks = useAnswer<{ blocks?: { enabled: boolean }[] }>("/api/blocks")?.blocks;
   const tiers = useAnswer<{ tiers?: CommissionTier[] }>("/api/tiers")?.tiers?.filter((tier) => on(tier.active));
   const bonuses = useAnswer<{ bonuses?: BonusDef[] }>("/api/bonus-defs")?.bonuses;
   const products = useAnswer<{ products?: Product[] }>("/api/products")?.products;
-  const affiliate = useAnswer<AffiliateSettings>("/api/affiliate/settings");
+  const affiliate = useAnswer<AffiliateSettings>(admin ? "/api/affiliate/settings" : null);
   const questions = useAnswer<{ fields?: { active: unknown }[] }>("/api/registration-fields")?.fields;
   const stages = useAnswer<{ stages?: LeadStage[] }>("/api/lead-stages")?.stages;
   const fields = useAnswer<{ fields?: { active: unknown; required: unknown }[] }>("/api/lead-fields")?.fields;
-  const inbox = useAnswer<LeadInbox>("/api/lead-inbox");
-  const webhooks = useAnswer<WebhookList>("/api/webhooks")?.endpoints?.filter((one) => one.enabled).length ?? 0;
+  const inbox = useAnswer<LeadInbox>(admin ? "/api/lead-inbox" : null);
+  const webhooks = useAnswer<WebhookList>(admin ? "/api/webhooks" : null)?.endpoints?.filter((one) => one.enabled).length ?? 0;
 
   function rates() {
     if (!tiers?.length) return "";
@@ -59,7 +63,7 @@ export function SettingsList({ settings, assistants }: { settings: StoredSetting
           settings && branding && `${settings.currency}, ${t(branding.logo_version ? "st_row_logo" : "st_row_no_logo")}`)}
         {topic("#links", "tab-links", "st_topic_links", settings && t(settings.partner_terms_url ? "st_row_terms" : "st_row_no_terms"))}
         {topic("#security", "tab-security", "st_security_title", settings && t(settings.mfa_required_for_staff === "1" ? "st_row_code_on" : "st_row_code_off"))}
-        <RowLink to="/admin/users" name={t("nav_users")} value={team ? pluralize(team.length, "unit_person") : ""} />
+        {admin ? <RowLink to="/admin/users" name={t("nav_users")} value={team ? pluralize(team.length, "unit_person") : ""} /> : null}
         {topic("#plugins", "tab-blocks", "st_blocks", blocks && pluralize(blocks.filter((one) => one.enabled).length, "unit_active"))}
       </Group>
       <Group title={t("st_group_programme")}>
@@ -78,9 +82,9 @@ export function SettingsList({ settings, assistants }: { settings: StoredSetting
           settings && `${pluralize(Number(settings.lead_action_days) || 0, "unit_day")}, ${t(settings.lead_auto_commission === "1" ? "st_row_auto" : "st_row_manual")}`)}
         {topic("#duplicates", "tab-duplicates", "st_topic_duplicates", settings && duplicates())}
       </Group>
-      <Group title={t("st_group_connections")}>
+      {admin ? <Group title={t("st_group_connections")}>
         {topic("#integrations", "tab-integrations", "st_integrations", inbox && (connected.join(", ") || t("st_row_all_off")), "integrations-tile")}
-      </Group>
+      </Group> : null}
     </div>
   );
 }

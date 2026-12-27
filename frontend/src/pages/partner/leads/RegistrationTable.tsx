@@ -4,10 +4,14 @@ import { DataTable, type Column } from "../../../components/DataTable";
 import { Button, EmptyState, SelectInput, TextInput } from "../../../components/FormControls";
 import { useI18n } from "../../../i18n";
 import { RegistrationBadge, useLeadLabels } from "../../../leads/labels";
-import { REGISTRATION_STATUSES } from "../../../leads/model";
+import { needsAnswer, REGISTRATION_STATUSES } from "../../../leads/model";
 import { CommissionNote } from "./CommissionNote";
 
-const NEXT_STEP: Record<string, string> = { needs_info: "pt_supply_missing", rejected: "pt_no_action" };
+/** What the partner has to do now; an answered request is the vendor's turn again. */
+function nextStep(lead: Lead) {
+  if (lead.registration_status === "rejected") return "pt_no_action";
+  return needsAnswer(lead) ? "pt_supply_missing" : "pt_awaiting_vendor";
+}
 
 /** Submissions the producer has not accepted: waiting, sent back or refused. */
 export function RegistrationTable({ leads, hasOthers, onOpen, onAnswer }: {
@@ -54,8 +58,8 @@ export function RegistrationTable({ leads, hasOthers, onOpen, onAnswer }: {
     {
       key: "action", header: t("wymagane_dzialanie"), render: (lead) => (
         <>
-          <div className="text-sm">{t(NEXT_STEP[lead.registration_status ?? ""] ?? "pt_awaiting_vendor")}</div>
-          {lead.registration_status === "needs_info" ? (
+          <div className="text-sm">{t(nextStep(lead))}</div>
+          {needsAnswer(lead) ? (
             <Button size="sm" variant="secondary" onClick={() => onAnswer(lead.id)}>{t("pt_answer")}</Button>
           ) : null}
         </>

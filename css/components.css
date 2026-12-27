@@ -205,7 +205,7 @@
   font-variant-numeric: normal; /* Schibsted: tabular figures also widen the comma and dot ("88 , 9%") */
 }
 
-.partner-detail .detail-callout {
+.detail-callout {
   margin-top: 12px;
   padding: 12px 14px;
   border: 1px solid var(--border-subtle);
@@ -214,16 +214,17 @@
   font-size: 13px;
   color: var(--text-secondary);
 }
-.partner-detail .detail-callout.is-warning {
+.detail-callout.is-warning {
   background: var(--warning-bg);
   border-color: rgba(245, 158, 11, 0.25);
 }
-.partner-detail .detail-callout-title {
+.detail-callout-title {
   font-weight: 700;
   color: var(--text-primary);
   margin-bottom: 4px;
 }
-.partner-detail .detail-callout p { margin: 0; }
+.detail-callout p { margin: 0; }
+.detail-callout + .form-group { margin-top: 16px; }
 
 .partner-detail .detail-note {
   margin: 10px 0 0;

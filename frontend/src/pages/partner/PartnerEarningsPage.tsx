@@ -20,7 +20,7 @@ interface EarningsPayload {
 
 export function PartnerEarningsPage() {
   const { user, api } = useAuth();
-  const { t, formatCurrency, formatDate } = useI18n();
+  const { t, formatCurrency, formatDate, formatNumber } = useI18n();
   const period = usePeriod();
   const [earnings, setEarnings] = useState<EarningsPayload | null>(null);
   const [leads, setLeads] = useState<Lead[]>([]);
@@ -62,7 +62,14 @@ export function PartnerEarningsPage() {
 
   const payoutCols: Column<Payout>[] = [
     { key: "period", className: "cell-client", header: t("earn_col_period"), render: (r) => period(r.period_key) },
-    { key: "amount", header: t("aff_col_amount"), render: (r) => formatCurrency(r.amount) },
+    { key: "amount", header: t("aff_col_amount"), render: (r) => (
+      <>
+        <div>{formatCurrency(r.amount)}</div>
+        {r.bonus_amount ? (
+          <div className="text-xs text-tertiary">{t("earn_including_bonuses", { amount: formatCurrency(r.bonus_amount) })}</div>
+        ) : null}
+      </>
+    ) },
     { key: "leads", header: t("nav_leads"), render: (r) => String(r.lead_count) },
     { key: "paid", header: t("col_date"), render: (r) => formatDate(r.paid_at) },
   ];
@@ -125,7 +132,7 @@ export function PartnerEarningsPage() {
               </Card>
               {tierRate !== null ? (
                 <Card title={t("earn_total_rate")}>
-                  <div className="kpi-value">{tierRate}%</div>
+                  <div className="kpi-value">{formatNumber(tierRate, { maximumFractionDigits: 2 })}%</div>
                 </Card>
               ) : null}
             </div>

@@ -118,7 +118,7 @@ function NewLead({ draftId }: { draftId: string | null }) {
   const blocked = own
     ? t("pt_duplicate_own", { id: own })
     : duplicate?.policy === "reject" ? t("pt_duplicate_blocked") : "";
-  const commission = rate === null ? null : (Number(state.form.value) || 0) * (rate / 100) * (share / 100);
+  const commission = rate === null ? null : Math.max(0, Number(state.form.value) || 0) * (rate / 100) * (share / 100);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -136,7 +136,7 @@ function NewLead({ draftId }: { draftId: string | null }) {
         ...body, ...(version === null ? {} : { lead_fields_version: version }),
       });
       showToast("success", t("pt_lead_submitted"), lead ? t("pt_submitted_detail", { id: lead.id }) : "");
-      navigate("/partner/leads");
+      navigate("/partner/leads#registration");
     } catch (err) {
       setError(`${messageOf(err) || t("pt_save_failed")} ${t("pt_data_kept")}`);
     } finally {

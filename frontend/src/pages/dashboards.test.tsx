@@ -197,7 +197,6 @@ describe("Partner dashboard and earnings", () => {
     show(<PartnerDashboardPage />, {
       role: "partner",
       routes: {
-        "GET /api/stats": { total_leads: 4, accepted_leads: 3 },
         "GET /api/leads": { leads: [PENDING, WORKED, { ...WORKED, id: "LD-3", status: "won", commission: 700 }] },
         "GET /api/lead-stages": { stages: STAGES },
         "GET /api/my-earnings": figures.partner_earnings,
@@ -214,7 +213,8 @@ describe("Partner dashboard and earnings", () => {
     expect(card("LD-2")).toHaveTextContent("Negotiation");
     expect(digits(within(card("LD-3")).getByText(/700/).textContent)).toBe("700");
     expect(document.querySelector(".level-badge")).toHaveTextContent("Silver");
-    expect(el("acceptance-rate")).toHaveTextContent("75%");
+    // Two accepted, one still waiting: only decided leads count.
+    expect(el("acceptance-rate")).toHaveTextContent("100%");
     expect(el("dashboard-commission-rows")).toHaveTextContent("Base rate (Silver)6%Percentage bonuses+2%Your total rate8%");
   });
 

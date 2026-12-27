@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
-import { AuthProvider, isPartnerRole, isStaffRole, useAuth } from "./auth/AuthContext";
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { AuthProvider, canAccessAdminSection, isPartnerRole, safePostLoginTarget, useAuth } from "./auth/AuthContext";
 import { ToastProvider } from "./components/Toast";
 import { I18nProvider, useI18n } from "./i18n";
 import { AdminAffiliatePage } from "./pages/admin/AdminAffiliatePage";
@@ -30,6 +30,7 @@ import { ThemeProvider } from "./theme/ThemeContext";
 function RequireArea({ area, children }: { area: "partner" | "admin"; children: ReactNode }) {
   const { user, loading } = useAuth();
   const { t } = useI18n();
+  const { pathname } = useLocation();
   if (loading) {
     return (
       <main className="main-content">
@@ -38,12 +39,10 @@ function RequireArea({ area, children }: { area: "partner" | "admin"; children: 
     );
   }
   if (!user) return <Navigate to="/" replace />;
-  if (area === "partner" && !isPartnerRole(user.role)) {
-    return <Navigate to="/admin/dashboard" replace />;
-  }
-  if (area === "admin" && !isStaffRole(user.role)) {
-    return <Navigate to="/partner/dashboard" replace />;
-  }
+  // "/admin/audit" and the older "/pages/admin/audit.html" name the same section.
+  const section = pathname.split("/").pop()?.replace(".html", "") ?? "";
+  const allowed = area === "partner" ? isPartnerRole(user.role) : canAccessAdminSection(section, user.role);
+  if (!allowed) return <Navigate to={safePostLoginTarget(user.role)} replace />;
   return <>{children}</>;
 }
 

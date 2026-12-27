@@ -14,10 +14,11 @@ export interface SettingsProps {
 }
 
 /** The answer of one address; null until it arrives and when it is refused. */
-export function useAnswer<T>(path: string): T | null {
+export function useAnswer<T>(path: string | null): T | null {
   const { api } = useAuth();
   const [answer, setAnswer] = useState<T | null>(null);
   useEffect(() => {
+    if (!path) return;
     let current = true;
     api.get<T>(path).then((data) => current && setAnswer(data), () => undefined);
     return () => {

@@ -25,6 +25,10 @@ export const lengthOf = (text: string) => Array.from(text).length;
 export const isAwaiting = (lead: Lead) =>
   lead.registration_status === "pending" || lead.registration_status === "needs_info";
 
+/** The vendor asked for something and the partner has not answered yet. */
+export const needsAnswer = (lead: Lead) =>
+  lead.registration_status === "needs_info" && !lead.information_answered;
+
 /** Active stages in the producer's order, with won and lost at the end. */
 export function orderStages(stages: LeadStage[] | undefined): LeadStage[] {
   return (stages ?? [])

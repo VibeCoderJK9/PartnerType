@@ -90,6 +90,7 @@ Open **http://localhost:8000** and sign in with an account printed in the log:
 The app opens in your browser's language if it speaks it, otherwise in English.
 
 - The demo listens only on `127.0.0.1` and uses fixed, public passwords. Never use it for real data.
+- Every start rebuilds the demo accounts and their leads. Partners you add yourself stay.
 - Mail and the AI model are not set up in the demo, so mail errors in the log are expected.
 - Stop it with `Ctrl+C`. `docker compose -f compose.demo.yaml down -v` removes its data.
 

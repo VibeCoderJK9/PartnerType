@@ -32,6 +32,18 @@ Database migration `0031_lead_inbox` is applied automatically on start.
 
 ### Fixed
 
+- The demo starts again after a payout was recorded or a win approved in it.
+- A notification about a lead opens that lead, for the partner and the vendor alike. A submitted lead
+  is on screen right after sending, and the leads on the partner's dashboard are links.
+- The partner sees the vendor's question above the answer. An answered request says "Partner
+  answered" on both sides (`information_answered` in the leads API) until the vendor decides.
+- A partner whose account awaits approval reads that at sign-in, given the right password.
+- A page outside somebody's role leads to that role's start page, and a moderator's settings list
+  only what a moderator can open.
+- Money: a rejected or lost lead carries no commission forecast, a payout names the bonuses in it
+  (`bonus_amount` in `/api/my-earnings`), and the partner's acceptance rate counts decided leads.
+- A withdrawn product can be brought back, and Affiliate › Orders shows every order when none waits
+  for approval.
 - Malformed input (wrong types, control characters, ids out of range) gets a clean 4xx answer on
   every route.
 - An OpenAI-compatible AI server is asked without a `tools` field when there are none to offer.

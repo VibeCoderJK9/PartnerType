@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronLeft } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import type { IntegrationSettings } from "../../api/types";
-import { useAuth } from "../../auth/AuthContext";
+import { isAdminRole, useAuth } from "../../auth/AuthContext";
 import { AppShell } from "../../components/AppShell";
 import { useI18n } from "../../i18n";
 import { AdminLeadInboxPanel } from "./AdminLeadInboxPanel";
@@ -37,9 +37,11 @@ const TOPICS: Record<string, string> = {
 };
 
 export function AdminSettingsPage() {
-  const { api } = useAuth();
+  const { user, api } = useAuth();
+  const admin = isAdminRole(user?.role);
   const { t } = useI18n();
-  const topic = TOPICS[useLocation().hash];
+  const { hash } = useLocation();
+  const topic = hash === "#integrations" && !admin ? undefined : TOPICS[hash];
   const [settings, setSettings] = useState<StoredSettings | null>(null);
   const [loadError, setLoadError] = useState("");
   const [englishShown, setEnglishShown] = useState(false);
@@ -54,13 +56,14 @@ export function AdminSettingsPage() {
       .get<{ settings: StoredSettings }>("/api/settings")
       .then((data) => setSettings(data.settings))
       .catch((err: unknown) => setLoadError(errorText(err, t("st_save_failed"))));
+    if (!admin) return;
     api
       .get<IntegrationSettings>("/api/integrations/settings")
       .then((answer) => setIntegrations(answer.mcp_url ? answer : null))
       .catch(() => undefined);
     // Read once: switching the language must not discard what is being typed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api]);
+  }, [api, admin]);
 
   // The keyboard follows: into the topic when it opens, back to its row afterwards.
   const shown = useRef(topic);

@@ -13,7 +13,8 @@ export type Filters = typeof NO_FILTERS;
 
 export function LeadFilters({ filters, partners, onChange, children }: {
   filters: Filters;
-  partners: User[];
+  /** Null for a viewer who may not read the list of partners. */
+  partners: User[] | null;
   onChange: (patch: Partial<Filters>) => void;
   /** Stands after the buttons of the bar. */
   children?: ReactNode;
@@ -33,13 +34,13 @@ export function LeadFilters({ filters, partners, onChange, children }: {
           <option value="">{t("all_statuses")}</option>
           {REGISTRATION_STATUSES.map((status) => <option key={status} value={status}>{labels.registration(status)}</option>)}
         </SelectInput>
-        <SelectInput id="filter-partner" aria-label={t("partner")} value={filters.partner_id}
+        {partners ? <SelectInput id="filter-partner" aria-label={t("partner")} value={filters.partner_id}
           onChange={(e) => onChange({ partner_id: e.target.value })}>
           <option value="">{t("all_partners")}</option>
           {partners.map((partner) => (
             <option key={partner.id} value={String(partner.id)}>{partner.company || partner.name}</option>
           ))}
-        </SelectInput>
+        </SelectInput> : null}
         <Button variant="secondary" size="sm" aria-expanded={open} aria-controls="filter-panel" onClick={() => setOpen(!open)}>
           {t("filters_toggle")}
         </Button>

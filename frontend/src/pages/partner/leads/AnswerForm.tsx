@@ -1,5 +1,5 @@
-import { useState } from "react";
-import type { Lead } from "../../../api/types";
+import { useEffect, useState } from "react";
+import type { Lead, LeadComment } from "../../../api/types";
 import { useAuth } from "../../../auth/AuthContext";
 import { Button, FormField, TextareaInput } from "../../../components/FormControls";
 import { useToast } from "../../../components/Toast";
@@ -18,6 +18,20 @@ export function AnswerForm({ lead, onSent, onConflict }: {
   const [text, setText] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [question, setQuestion] = useState("");
+  const path = `/api/leads/${encodeURIComponent(lead.id)}`;
+
+  // The request itself is the newest comment from the vendor's side.
+  useEffect(() => {
+    let active = true;
+    api.get<{ comments?: LeadComment[] }>(`${path}/comments`).then(({ comments = [] }) => {
+      const asked = comments.filter((comment) => comment.author_role !== "partner").pop();
+      if (active) setQuestion(asked?.body ?? "");
+    }).catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [api, path]);
 
   async function send() {
     const message = text.trim();
@@ -28,7 +42,7 @@ export function AnswerForm({ lead, onSent, onConflict }: {
     setBusy(true);
     setError("");
     try {
-      const data = await api.post<{ lead: Lead }>(`/api/leads/${encodeURIComponent(lead.id)}/information`, {
+      const data = await api.post<{ lead: Lead }>(`${path}/information`, {
         message, ...envelope(lead, "answer"),
       });
       showToast("success", t("pt_answer_sent"), t("pt_vendor_will_see"));
@@ -44,6 +58,12 @@ export function AnswerForm({ lead, onSent, onConflict }: {
 
   return (
     <div>
+      {question ? (
+        <div className="detail-callout">
+          <div className="detail-callout-title">{t("pk_answer_question")}</div>
+          <p>{question}</p>
+        </div>
+      ) : null}
       <FormField label={t("pk_answer_label")} htmlFor="answer-text" hint={t("pk_answer_hint")}>
         <TextareaInput id="answer-text" rows={5} value={text} onChange={(e) => setText(e.target.value)} />
       </FormField>

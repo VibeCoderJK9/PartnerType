@@ -87,7 +87,8 @@ def test_lead_submission_notifies_partner_active_admins_and_email(
         (admin_user["id"], "info"),
     ]
     assert body["lead"]["client_name"] in rows[0]["title"]
-    assert rows[0]["link"] == "leads.html"
+    # Both open the lead itself, not only the list it is somewhere in.
+    assert {row["link"] for row in rows} == {f"leads.html?lead={body['lead']['id']}"}
     email_service.send_lead_created.assert_called_once()
 
 

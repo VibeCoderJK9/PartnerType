@@ -43,7 +43,11 @@ export function useLeadLabels() {
 }
 
 export function RegistrationBadge({ lead }: { lead: Lead }) {
+  const { t } = useI18n();
   const labels = useLeadLabels();
+  if (lead.information_answered) {
+    return <span className="badge badge-solid badge-warning">{t("reg_status_answered")}</span>;
+  }
   const tone = REGISTRATION_TONES[lead.registration_status ?? ""] ?? "badge-warning";
   return <span className={`badge badge-solid ${tone}`}>{labels.registration(lead.registration_status)}</span>;
 }

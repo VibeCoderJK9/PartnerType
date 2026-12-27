@@ -569,6 +569,19 @@ def _lead_list_conditions(user, filters, search_columns=None):
     return (" WHERE " + " AND ".join(where) if where else ""), params
 
 
+# True while a partner's answer waits for the vendor. Answering leaves the lead in
+# needs_info on purpose, so the list has to say which side the next step is on:
+# the newest of "asked" and "answered" decides.
+_INFORMATION_ANSWERED = """
+    (l.registration_status = 'needs_info' AND COALESCE((
+        SELECT e.event_type = 'information.response' FROM lead_workflow_events e
+         WHERE e.lead_id = l.id
+           AND (e.event_type IN ('information.response', 'registration.request_info')
+                OR (e.event_type = 'lead.update'
+                    AND e.payload_json::jsonb ->> 'registration_to' = 'needs_info'
+                    AND e.payload_json::jsonb ->> 'registration_from' <> 'needs_info'))
+         ORDER BY e.id DESC LIMIT 1), FALSE)) AS information_answered"""
+
 _LEAD_LIST_FROM = """
     FROM leads l
     JOIN users u ON u.id = l.partner_id
@@ -583,7 +596,7 @@ _LEAD_LIST_FROM = """
 # Polish leads.product through Ui.producerLabel.
 _LEAD_LIST_SELECT = f"""
     SELECT l.*, u.name AS partner_name, u.company AS partner_company,
-           COALESCE(p.name_en, '') AS product_en
+           COALESCE(p.name_en, '') AS product_en, {_INFORMATION_ANSWERED}
     {_LEAD_LIST_FROM}
 """
 
@@ -647,7 +660,7 @@ def get_leads_page(user: dict, filters: dict = None, sort: str = None,
         where_sql, params = _lead_list_conditions(user, filters, search_columns)
         rows = conn.execute(
             f"""SELECT l.*, u.name AS partner_name, u.company AS partner_company,
-                       COALESCE(p.name_en, '') AS product_en,
+                       COALESCE(p.name_en, '') AS product_en, {_INFORMATION_ANSWERED},
                        COUNT(*) OVER () AS _total
                 {_LEAD_LIST_FROM}{where_sql}
                 ORDER BY {order_by} LIMIT ? OFFSET ?""",
@@ -680,8 +693,8 @@ def get_lead(lead_id: str, user: dict):
     conn = get_conn()
     try:
         row = conn.execute(
-            """SELECT l.*, u.name AS partner_name, u.company AS partner_company,
-                      COALESCE(p.name_en, '') AS product_en
+            f"""SELECT l.*, u.name AS partner_name, u.company AS partner_company,
+                      COALESCE(p.name_en, '') AS product_en, {_INFORMATION_ANSWERED}
                FROM leads l
                JOIN users u ON u.id = l.partner_id
                LEFT JOIN products p ON p.id = l.product_id
@@ -905,6 +918,11 @@ def _insert_lead_in_transaction(conn, data, owner_id, prepared_field_values,
     return new_id, data
 
 
+def _lead_page(lead_id):
+    """Notification address that opens this lead, in the vendor's panel and the partner's."""
+    return f"leads.html?lead={lead_id}"
+
+
 def _run_after_commit(lead_id, effects):
     """Run side effects of an already committed write, each on its own.
 
@@ -956,8 +974,8 @@ def create_lead(user: dict, data: dict):
 
         # Return the newly created lead
         row = conn.execute(
-            """SELECT l.*, u.name AS partner_name, u.company AS partner_company,
-                      COALESCE(p.name_en, '') AS product_en
+            f"""SELECT l.*, u.name AS partner_name, u.company AS partner_company,
+                      COALESCE(p.name_en, '') AS product_en, {_INFORMATION_ANSWERED}
                FROM leads l
                JOIN users u ON u.id = l.partner_id
                LEFT JOIN products p ON p.id = l.product_id
@@ -980,7 +998,7 @@ def create_lead(user: dict, data: dict):
                 t("New lead: {client}", client=notif.quoted(client_name)),
                 t("Partner: {partner} · Value: {amount} PLN",
                   partner=result['partner_name'], amount=f"{value:,.0f}"),
-                "leads.html",
+                _lead_page(new_id),
                 title_key="ntf_new_lead_title",
                 body_key="ntf_new_lead_body",
                 params={"client": client_name,
@@ -1146,7 +1164,7 @@ def create_assigned_lead(user: dict, data: dict):
             lambda: notif.create_notification(
                 owner_id, "success", t("New lead from the vendor: {client}", client=notif.quoted(client_name)),
                 t("The vendor assigned you a lead and accepted it for sale."),
-                "leads.html",
+                _lead_page(new_id),
                 title_key="ntf_lead_assigned_title",
                 body_key="ntf_lead_assigned_body",
                 params={"client": client_name}),
@@ -1914,7 +1932,7 @@ def update_lead(lead_id: str, user: dict, data: dict,
                         t("Lead accepted: {client}", client=notif.quoted(client_name)),
                         t("Expected commission: {amount} PLN",
                           amount=f"{result['commission_projected']:,.0f}"),
-                        "leads.html",
+                        _lead_page(lead_id),
                         title_key="ntf_lead_accepted_title",
                         body_key="ntf_lead_accepted_body",
                         params={"client": client_name,
@@ -1925,7 +1943,7 @@ def update_lead(lead_id: str, user: dict, data: dict,
                         partner_id, "error",
                         t("Lead rejected: {client}", client=notif.quoted(client_name)),
                         t("Contact the administrator for more information."),
-                        "leads.html",
+                        _lead_page(lead_id),
                         title_key="ntf_lead_rejected_title",
                         body_key="ntf_lead_rejected_body",
                         params={"client": client_name},
@@ -1938,7 +1956,7 @@ def update_lead(lead_id: str, user: dict, data: dict,
                         partner_id, "info",
                         t("Complete the lead: {client}", client=notif.quoted(client_name)),
                         t("The administrator asks for more information."),
-                        "leads.html",
+                        _lead_page(lead_id),
                         title_key="ntf_lead_needs_info_title",
                         body_key="ntf_lead_needs_info_body",
                         params={"client": client_name},
@@ -1959,7 +1977,7 @@ def update_lead(lead_id: str, user: dict, data: dict,
                         partner_id, "info",
                         t("Sale lost: {client}", client=notif.quoted(client_name)),
                         t("The lead was closed without a sale."),
-                        "leads.html",
+                        _lead_page(lead_id),
                         title_key="ntf_sale_lost_title",
                         body_key="ntf_sale_lost_body",
                         params={"client": client_name},
@@ -2093,8 +2111,8 @@ def _workflow_metadata(expected_revision, operation_id):
 
 def _read_lead_for_result(conn, lead_id):
     row = conn.execute(
-        """SELECT l.*, u.name AS partner_name, u.company AS partner_company,
-                  COALESCE(p.name_en, '') AS product_en
+        f"""SELECT l.*, u.name AS partner_name, u.company AS partner_company,
+                  COALESCE(p.name_en, '') AS product_en, {_INFORMATION_ANSWERED}
              FROM leads l
              JOIN users u ON u.id = l.partner_id
              LEFT JOIN products p ON p.id = l.product_id
@@ -2362,7 +2380,7 @@ def _notify_registration(partner_id, client_name, action, lead_id):
         action, _REGISTRATION_NOTICE_DEFAULT
     )
     notif.create_notification(
-        partner_id, type_, t(title, client=notif.quoted(client_name)), t(body), "leads.html",
+        partner_id, type_, t(title, client=notif.quoted(client_name)), t(body), _lead_page(lead_id),
         title_key=title_key, body_key=body_key, params={"client": client_name})
 
 
@@ -2570,7 +2588,7 @@ def move_partner_lead(lead_id, user, data):
             elif is_lose_transition:
                 ctx.after_commit(lambda: notif.create_notification(
                     partner_id, "info", t("Sale lost: {client}", client=notif.quoted(client_name)),
-                    t("The lead was closed without a sale."), "leads.html",
+                    t("The lead was closed without a sale."), _lead_page(lead_id),
                     title_key="ntf_sale_lost_title", body_key="ntf_sale_lost_body",
                     params={"client": client_name}))
 
@@ -2806,7 +2824,7 @@ def reopen_lead(lead_id, user, target_stage, reason=None, confirmed=False,
             target_name = target_stage_row["name"]
             ctx.after_commit(lambda: notif.create_notification(
                 partner_id, "info", t("Lead reopened: {client}", client=notif.quoted(client_name)),
-                t("The vendor reopened this lead for editing."), "leads.html",
+                t("The vendor reopened this lead for editing."), _lead_page(lead_id),
                 title_key="ntf_lead_reopened_title", body_key="ntf_lead_reopened_body",
                 params={"client": client_name}))
             ctx.after_commit(lambda: audit.log(
@@ -3004,7 +3022,7 @@ def respond_to_information(lead_id, user, message=None,
                 if is_staff(dict(reviewer)):
                     ctx.after_commit(lambda reviewer_id=reviewer["id"]: notif.create_notification(
                         reviewer_id, "info", t("The partner completed the lead: {client}", client=notif.quoted(client_name)),
-                        t("The submission is waiting for a decision."), "leads.html",
+                        t("The submission is waiting for a decision."), _lead_page(lead_id),
                         title_key="ntf_partner_answered_title",
                         body_key="ntf_partner_answered_body",
                         params={"client": client_name}))
