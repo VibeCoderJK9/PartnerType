@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AlertCircle, ArrowRight, Eye, EyeOff, Lock, LogIn, Mail, Shield, Users } from "lucide-react";
+import { usePageTitle } from "../../components/usePageTitle";
 import type { BrandingInfo, LoginDoor } from "../../api/types";
 import { safePostLoginTarget, useAuth } from "../../auth/AuthContext";
 import { LanguageSwitch } from "../../components/LanguageSwitch";
@@ -25,6 +26,7 @@ export function LoginPage() {
   const [sendingReset, setSendingReset] = useState(false);
   const [branding, setBranding] = useState<BrandingInfo | null>(null);
 
+  usePageTitle(t("st_login_link"), branding?.company_name);
   useEffect(() => {
     if (!loading && user) {
       navigate(safePostLoginTarget(user.role, oauthParam), { replace: true });

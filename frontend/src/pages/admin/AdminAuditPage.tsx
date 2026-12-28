@@ -57,7 +57,7 @@ function address(filters: typeof NO_FILTERS, page: number) {
 
 export function AdminAuditPage() {
   const { api, user } = useAuth();
-  const { t, pluralize, formatDate } = useI18n();
+  const { lang, t, pluralize, formatDate } = useI18n();
   const note = useAuditNote();
   const [draft, setDraft] = useState(NO_FILTERS);
   const [asked, setAsked] = useState({ filters: NO_FILTERS, page: 1 });
@@ -90,6 +90,7 @@ export function AdminAuditPage() {
         name.endsWith("_key") && typeof value === "string" && value ? [name.slice(0, -4), t(value)] : [name, value],
       ),
     );
+    if (lang === "en") for (const name of Object.keys(params)) if (params[`${name}_en`]) params[name] = params[`${name}_en`]!;
     return t(log.detail_key, params);
   }
 

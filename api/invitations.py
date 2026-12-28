@@ -46,7 +46,7 @@ _DEFAULT_BASE_URL = "http://localhost:8000"
 _INVITATION_INVALID_MESSAGE = (
     N_("The invitation is invalid, has expired or has already been used.")
 )
-_INVITE_ROLE_FORBIDDEN_MESSAGE = N_("A channel manager can invite partners only.")
+_INVITE_ROLE_FORBIDDEN_MESSAGE = N_("A moderator can invite partners only.")
 
 
 def _hash_token(raw_token: str) -> str:
@@ -413,7 +413,7 @@ def handle_create_team_invite(handler, user: dict, body: dict):
 
     invite_url = build_invite_link(raw_token)
     mail_result = email_service.send_team_invitation(
-        new_user["email"], new_user["name"], user.get("name", ""), invite_url
+        new_user["email"], new_user["name"], user.get("name", ""), invite_url, new_user["role"]
     )
     response = {
         "user": new_user,

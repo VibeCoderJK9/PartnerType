@@ -1,6 +1,7 @@
 import { ArrowRight, Check, Clock, Coins, MessageSquare, MoreHorizontal, Plus, TrendingUp, X } from "lucide-react";
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { whole } from "../../company";
 import type { Lead, LeadStage } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import { AppShell } from "../../components/AppShell";
@@ -84,7 +85,7 @@ export function AdminDashboardPage() {
       <p className="page-subheading">{t("dash_subheading")}</p>
       <div className="kpi-grid" aria-label={t("najwazniejsze_wskazniki")}>
         <KpiCard label={t("kpi_new_leads")} value={count(stats?.registration_dist.pending)} icon={Plus} tone="purple"
-          to="/admin/leads?registration_status=pending" trend={stats?.trends.leads} />
+          to="/admin/leads?registration_status=pending" />
         <KpiCard label={t("kpi_overdue")} value={count(stats?.overdue_leads)} icon={Clock} tone="orange"
           to="/admin/leads?overdue=1" />
         <KpiCard label={t("kpi_needs_info")} value={count(stats?.registration_dist.needs_info)} icon={MessageSquare} tone="green"
@@ -179,7 +180,7 @@ function RecentLeads({ leads, onLead }: { leads: Lead[]; onLead: (lead: Lead) =>
                     }}
                   >
                     <td className="cell-client">
-                      <div className="cell-primary">{lead.company || lead.client_name}</div>
+                      <div className="cell-primary">{whole(lead.company || lead.client_name)}</div>
                       <div className="text-xs text-tertiary">{lead.client_name}</div>
                     </td>
                     <td data-label={t("col_value")}><span className="cell-primary nowrap">{formatCurrency(lead.value)}</span></td>

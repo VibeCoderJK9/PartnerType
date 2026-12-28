@@ -197,7 +197,7 @@ describe("Shared UI components", () => {
     });
 
     // Manager sees Audit Log and Users disabled, while Leads remains a live link.
-    const auditItem = screen.getByText("Audit Log").closest(".nav-item");
+    const auditItem = screen.getByText("Audit log").closest(".nav-item");
     expect(auditItem).toHaveAttribute("aria-disabled", "true");
     const leadsLink = screen.getByRole("link", { name: "Leads" });
     expect(leadsLink).toHaveAttribute("href", "/admin/leads");

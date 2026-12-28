@@ -69,7 +69,7 @@ export function LeadComments({ leadId, version }: { leadId: string; version?: nu
       <div id="comments-thread" className="comments-list">
         {failed ? <div className="text-sm text-tertiary" role="alert">{t("comments_load_failed")}</div> : null}
         {!failed && comments === null ? <div className="comments-loading"><span className="spinner" /></div> : null}
-        {!failed && comments?.length === 0 ? <div className="comments-empty">{t("no_data")}</div> : null}
+        {!failed && comments?.length === 0 ? <div className="comments-empty">{t("comments_empty")}</div> : null}
         {(comments ?? []).map((comment) => (
           <div key={comment.id} className={`comment-item ${comment.is_internal ? "comment-internal" : ""}`.trim()}>
             <div className="comment-avatar"

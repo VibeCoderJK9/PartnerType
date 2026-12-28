@@ -106,7 +106,7 @@ describe("money is shown only where there is money", () => {
       },
     } });
     expect(await screen.findByText("9,5%")).toBeInTheDocument();
-    expect(screen.getByText(/w tym premie 300,00/)).toBeInTheDocument();
+    expect(screen.getByText(/w tym bonusy 300,00/)).toBeInTheDocument();
   });
 });
 

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { whole } from "../../../company";
 import type { Lead } from "../../../api/types";
 import { DataTable, type Column } from "../../../components/DataTable";
 import { Button, EmptyState, SelectInput, TextInput } from "../../../components/FormControls";
@@ -34,7 +35,7 @@ export function RegistrationTable({ leads, hasOthers, onOpen, onAnswer }: {
     {
       key: "client", className: "cell-client", header: t("klient_firma"), render: (lead) => (
         <>
-          <div className="cell-primary">{lead.company}</div>
+          <div className="cell-primary">{whole(lead.company)}</div>
           <div className="text-xs text-tertiary">{lead.client_name} · {lead.id}</div>
           <Button size="sm" variant="secondary" onClick={() => onOpen(lead.id)}>{t("pt_lead_details")}</Button>
           {Number(lead.queue_position ?? 1) > 1 ? (

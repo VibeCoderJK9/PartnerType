@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { GripVertical } from "lucide-react";
+import { whole } from "../../../company";
 import type { Lead, LeadStage } from "../../../api/types";
 import { useAuth } from "../../../auth/AuthContext";
 import { Button, EmptyState, SelectInput } from "../../../components/FormControls";
@@ -166,7 +167,7 @@ function BoardCard({ lead, stage, stages, busy, onOpen, onMove, onDrag }: {
       onDragEnd={() => onDrag(false)}>
       <div className="lead-card-header kanban-card-header">
         <div>
-          <button type="button" className="kanban-card-name" onClick={onOpen}>{lead.company || lead.client_name}</button>
+          <button type="button" className="kanban-card-name" onClick={onOpen}>{whole(lead.company || lead.client_name)}</button>
           <div className="lead-card-id kanban-card-id">{lead.id}</div>
         </div>
         {movable ? (

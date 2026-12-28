@@ -106,7 +106,7 @@ describe("Knowledge base for partners", () => {
     const { user } = show(<PartnerKnowledgePage />, { role: "partner", routes: { [LIST]: contract.knowledge_partner } });
     const box = await card();
     expect(within(box).queryByRole("button")).toBeNull();
-    expect(screen.getByText(/Materials from the producer/)).toBeInTheDocument();
+    expect(screen.getByText(/Materials from the vendor/)).toBeInTheDocument();
     await user.type(el("kb-search"), "nothing like it");
     expect(screen.getByText("No document matches your search.")).toBeInTheDocument();
     await user.clear(el("kb-search"));
@@ -116,6 +116,6 @@ describe("Knowledge base for partners", () => {
 
   it("says when there is nothing yet", async () => {
     show(<PartnerKnowledgePage />, { role: "partner", routes: { [LIST]: { documents: [] } } });
-    expect(await screen.findByText("The producer has not added any documents yet.")).toBeInTheDocument();
+    expect(await screen.findByText("The vendor has not added any documents yet.")).toBeInTheDocument();
   });
 });

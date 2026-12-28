@@ -188,6 +188,13 @@ def assign_bonus(partner_id, bonus_def_id, custom_value, user):
         conn.close()
 
 
+def _bonus_name(bonus_def_id):
+    """The bonus by its name, for the journal; a bonus that is gone keeps its number."""
+    with get_conn() as conn:
+        row = conn.execute("SELECT name FROM bonus_definitions WHERE id=?", (bonus_def_id,)).fetchone()
+    return row["name"] if row else f"#{bonus_def_id}"
+
+
 def remove_bonus(partner_id, bonus_def_id, user):
     """Deactivate a bonus assignment (soft delete)."""
     partner_id = parse_integer_id(partner_id, N_("Partner ID"))
@@ -200,7 +207,7 @@ def remove_bonus(partner_id, bonus_def_id, user):
         )
         conn.commit()
         audit.log(user, "bonus.remove", "partner", str(partner_id),
-                  t("Removed bonus_def_id={bonus}", bonus=bonus_def_id))
+                  f"Bonus: {_bonus_name(bonus_def_id)}")
         return get_partner_summary(partner_id)
     finally:
         conn.close()
@@ -244,9 +251,9 @@ def bulk_assign(partner_ids, bonus_def_id, custom_value, user):
         except Exception as exc:
             errors.append(_unexpected_bulk_item(pid, exc, "partner_bonus_bulk_assign"))
     audit.log(user, "bonus.bulk_assign", "partner", "",
-              t("{count} partners, bonus_def_id={bonus}", count=len(ok), bonus=bonus_def_id),
-              detail_key="audit_detail_bulk_bonus",
-              detail_params={"count": len(ok), "bonus_id": bonus_def_id})
+              t("Bonus: {bonus}; partners: {count}", count=len(ok), bonus=_bonus_name(bonus_def_id)),
+              detail_key="audit_detail_bulk_bonus_name",
+              detail_params={"count": len(ok), "bonus": _bonus_name(bonus_def_id)})
     return {"ok": ok, "errors": errors, "processed": len(ok)}
 
 
@@ -267,9 +274,9 @@ def bulk_remove(partner_ids, bonus_def_id, user):
         except Exception as exc:
             errors.append(_unexpected_bulk_item(pid, exc, "partner_bonus_bulk_remove"))
     audit.log(user, "bonus.bulk_remove", "partner", "",
-              t("{count} partners, bonus_def_id={bonus}", count=len(ok), bonus=bonus_def_id),
-              detail_key="audit_detail_bulk_bonus",
-              detail_params={"count": len(ok), "bonus_id": bonus_def_id})
+              t("Bonus: {bonus}; partners: {count}", count=len(ok), bonus=_bonus_name(bonus_def_id)),
+              detail_key="audit_detail_bulk_bonus_name",
+              detail_params={"count": len(ok), "bonus": _bonus_name(bonus_def_id)})
     return {"ok": ok, "errors": errors, "processed": len(ok)}
 
 
@@ -290,7 +297,7 @@ def bulk_set_tier(partner_ids, tier_id, user):
         )
         conn.commit()
         audit.log(user, "partner.bulk_tier", "partner", "",
-                  t("{count} partners → {tier}", count=len(partner_ids), tier=tier['name']),
+                  t("Partners: {count} → {tier}", count=len(partner_ids), tier=tier['name']),
                   detail_key="audit_detail_bulk_tier",
                   detail_params={"count": len(partner_ids), "tier": tier["name"]})
         return {"processed": len(partner_ids)}

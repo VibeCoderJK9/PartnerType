@@ -162,7 +162,7 @@ def list_blocks() -> list:
 
 def _validated_update(block: Block, data) -> tuple:
     if not isinstance(data, dict):
-        raise ValidationError(t("Invalid block data."))
+        raise ValidationError(t("Invalid plugin data."))
     unknown = set(data) - {"enabled", "config"}
     if unknown:
         raise ValidationError(t("Unknown fields: {fields}", fields=", ".join(sorted(unknown))))
@@ -171,12 +171,12 @@ def _validated_update(block: Block, data) -> tuple:
         raise ValidationError(t("Field 'enabled' must be true or false."))
     config = data.get("config")
     if config is not None and not isinstance(config, dict):
-        raise ValidationError(t("Block settings must be an object."))
+        raise ValidationError(t("Plugin settings must be an object."))
     fields = {f.name: f for f in block.config_fields}
     for name, value in (config or {}).items():
         f = fields.get(name)
         if f is None:
-            raise ValidationError(t("Unknown block setting: {name}", name=name))
+            raise ValidationError(t("Unknown plugin setting: {name}", name=name))
         if not isinstance(value, int) or isinstance(value, bool) or not f.minimum <= value <= f.maximum:
             raise ValidationError(t("The value must be a number from {minimum} to {maximum}.", minimum=f.minimum, maximum=f.maximum))
     return enabled, config
@@ -283,7 +283,7 @@ def handle_update(handler, user, block_id, body):
     try:
         return 200, {"block": update_block(block_id, body, user)}
     except LookupError:
-        return 404, {"error": t("There is no such block.")}
+        return 404, {"error": t("There is no such plugin.")}
 
 
 def handle_run(handler, user, block_id):
@@ -291,12 +291,12 @@ def handle_run(handler, user, block_id):
         return 403, {"error": t("Access denied.")}
     block = REGISTRY.get(block_id)
     if block is None:
-        return 404, {"error": t("There is no such block.")}
+        return 404, {"error": t("There is no such plugin.")}
     if block.run is None:
-        return 400, {"error": t("This block has no task to run.")}
+        return 400, {"error": t("This plugin has no task to run.")}
     result = run_scheduled(block_id)
     if block_id not in result:
-        return 409, {"error": t("The block is switched off. Switch it on to run it.")}
+        return 409, {"error": t("The plugin is switched off. Switch it on to run it.")}
     audit.log(user, "block.run", "block", block_id, json.dumps(result[block_id], separators=(",", ":")))
     return 200, {"result": result[block_id]}
 

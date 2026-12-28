@@ -275,7 +275,7 @@ def delete_stage(stage_id, user):
         if not row:
             raise ValueError(t("The stage does not exist."))
         if row["is_terminal"]:
-            raise ValueError(t("A terminal stage (Win/Lose) cannot be deleted."))
+            raise ValueError(t("The Won and Lost stages cannot be deleted."))
 
         count = conn.execute(
             "SELECT COUNT(*) FROM leads WHERE status=?", (row["key"],)

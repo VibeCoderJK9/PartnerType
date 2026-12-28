@@ -32,7 +32,7 @@ from api.validation import (
     parse_required_string,
 )
 from api.settings_api import currency
-from api.i18n import N_, t
+from api.i18n import N_, t, format_amount
 
 MAX_AWARD_AMOUNT = 1_000_000_000
 MAX_NOTE = 500
@@ -129,7 +129,7 @@ def grant(partner_ids, bonus_def_id, user, amount=None, note=None):
     for award in created:
         notif.create_notification(
             award["partner_id"], "success", t("Bonus awarded: {bonus}", bonus=award['name']),
-            t("{amount} {currency} will be added to the next payout.", amount=f"{award['amount']:.2f}",
+            t("{amount} {currency} will be added to the next payout.", amount=format_amount(award['amount']),
               currency=currency()),
             "earnings.html",
             title_key="ntf_bonus_granted_title",

@@ -7,6 +7,10 @@ import { Modal } from "./components/Modal";
 import { Pagination } from "./components/FormControls";
 import { AdminCommissionsPage } from "./pages/admin/AdminCommissionsPage";
 import { AdminPartnersPage } from "./pages/admin/AdminPartnersPage";
+import { LoginPage } from "./pages/auth/LoginPage";
+import { RegisterPage } from "./pages/auth/RegisterPage";
+import { ConnectCard } from "./pages/profile/ConnectCard";
+import { whole } from "./company";
 import { useFileSize } from "./pages/knowledge/DocumentList";
 import { el, Refusal, show } from "./test/harness";
 import { answer } from "./test/answer";
@@ -144,4 +148,45 @@ it("shows only waiting applications when a notification leads there", async () =
   expect(screen.queryByText("Working")).toBeNull();
   await user.click(screen.getByRole("button", { name: "All partners" }));
   expect((await screen.findAllByText("Working")).length).toBeGreaterThan(0);
+});
+
+it("names the screen on the browser's tab", async () => {
+  show(<AdminCommissionsPage />, { lang: "pl", routes: { "GET /api/branding": { company_name: "Acme" } } });
+  await waitFor(() => expect(document.title).toBe("Prowizje · Acme"));
+});
+
+it("names the sign-in and account pages on the browser's tab too", async () => {
+  const signedOut = { "GET /api/auth/me": new Refusal(401), "GET /api/branding": { company_name: "Acme" } };
+  const login = show(<LoginPage />, { lang: "pl", routes: signedOut });
+  await waitFor(() => expect(document.title).toBe("Logowanie · Acme"));
+  login.unmount();
+  show(<RegisterPage />, { lang: "pl", routes: { ...signedOut, "GET /api/registration-fields/public": { fields: [] } } });
+  await waitFor(() => expect(document.title).toBe("Utwórz konto partnera · Acme"));
+});
+
+it("sends an administrator to the switch when connecting an assistant is off", async () => {
+  const off = { "GET /api/integrations/me": { can_connect: false, refusal_code: "integrations_disabled", mcp_url: "https://x.test/mcp", keys: [], connections: [] } };
+  const { unmount } = show(<ConnectCard />, { routes: off });
+  expect(await screen.findByRole("link", { name: "Open Connections" })).toHaveAttribute("href", "/admin/settings#integrations");
+  unmount();
+  show(<ConnectCard />, { role: "observer", routes: off });
+  await screen.findByText(english.messages.connect_off_admin);
+  expect(screen.queryByRole("link", { name: "Open Connections" })).toBeNull();
+});
+
+it("keeps a company's legal form on one line", () => {
+  expect(whole("ProBiznes Konsulting sp. z o.o.")).toBe("ProBiznes Konsulting sp.\u00a0z\u00a0o.o.");
+  expect(whole("Bluetec S.A.")).toBe("Bluetec\u00a0S.A.");
+  expect(whole("Acme")).toBe("Acme");
+});
+
+it("uses one word for one thing in every text", () => {
+  const said = (messages: object) => Object.values(messages).map((text) => JSON.stringify(text).replace(/\{\w+\}/g, ""));
+  const found = (texts: string[], pattern: RegExp) => texts.filter((text) => pattern.test(text));
+  const en = said(english.messages), pl = said(polish.messages);
+  expect(found(en, /\b[Pp]roducer/)).toEqual([]);
+  expect(found(en, /\b[Ee]mail\b/)).toEqual([]);
+  expect(found(pl, /\b[Ee]mail\b/)).toEqual([]);
+  expect(found(pl, /leadu|[Bb]ulk|\b[Bb]lok(u|iem)?\b|bonus_def_id/)).toEqual([]);
+  expect(found([...en, ...pl], /\w\.\.\./)).toEqual([]);
 });

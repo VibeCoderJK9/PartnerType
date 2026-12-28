@@ -26,7 +26,7 @@ export function PartnerBulkBar({ partners, tiers, bonuses, onClear, onDone }: {
   onDone: () => void;
 }) {
   const { api, user } = useAuth();
-  const { t, pluralize, formatCurrency } = useI18n();
+  const { t, plural, pluralize, formatCurrency } = useI18n();
   const labels = useLeadLabels();
   const { showToast } = useToast();
   const [action, setAction] = useState<Action>("");
@@ -88,7 +88,7 @@ export function PartnerBulkBar({ partners, tiers, bonuses, onClear, onDone }: {
       ) : null}
       {partners.length ? (
         <div id="partner-bulk-bar" className="partner-bulk-bar visible">
-          <div className="pbulk-count"><span>{partners.length}</span>{t("cm_selected_partners_label")}</div>
+          <div className="pbulk-count"><span>{partners.length}</span>{plural(partners.length, "cm_selected_partners_noun")}</div>
           <select
             id="pbulk-action-select"
             className="pbulk-select"

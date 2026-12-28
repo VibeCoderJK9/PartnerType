@@ -84,7 +84,7 @@ export function RegisterPage() {
 
   if (sent) {
     return (
-      <AccountPage branding={branding} pitch={pitch}>
+      <AccountPage title={t("rejestracja_wyslana")} branding={branding} pitch={pitch}>
         <div className="success-screen" role="status">
           <div className="success-icon"><Check size={36} aria-hidden="true" /></div>
           <h1 className="account-title">{t("rejestracja_wyslana")}</h1>
@@ -102,7 +102,7 @@ export function RegisterPage() {
   const termsUrl = safeAddress(branding?.partner_terms_url);
   const termsName = t("regulamin_programu_partnerskiego");
   return (
-    <AccountPage branding={branding} pitch={pitch}>
+    <AccountPage title={t("utworz_konto_partnera")} branding={branding} pitch={pitch}>
       <Link to="/" className="auth-back-link"><ArrowLeft size={14} aria-hidden="true" /> {t("reg_back_login")}</Link>
       <h1 className="account-title">{t("utworz_konto_partnera")}</h1>
       <p className="account-lead">{t("wypelnij_formularz_administrator_zweryfikuje_i_a")}</p>

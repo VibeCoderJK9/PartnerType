@@ -13,7 +13,7 @@ const ICONS: Record<string, LucideIcon> = { success: Check, error: CircleX, warn
 
 /** The stored sentence, or its translation when the dictionary knows the key. */
 function useNotificationText() {
-  const { t, formatNumber } = useI18n();
+  const { t, formatNumber, formatCurrency } = useI18n();
   const { own } = useLeadLabels();
   return (item: NotificationItem, field: "title" | "body") => {
     const key = item[`${field}_key`];
@@ -25,10 +25,16 @@ function useNotificationText() {
       const [, digits, currency] = /^(-?[\d,]+(?:\.\d+)?)( [A-Z]{3})?$/.exec(params[name] ?? "") ?? [];
       if (!digits) continue;
       const amount = Number(digits.replace(/,/g, ""));
+      if (params.currency) {
+        params[name] = formatCurrency(amount, params.currency);
+        continue;
+      }
       const decimals = Number.isInteger(amount) ? 0 : 2;
       params[name] = formatNumber(amount, { minimumFractionDigits: decimals, maximumFractionDigits: decimals }) + (currency ?? "");
     }
-    return t(key, params);
+    // The amount already carries its currency.
+    if (params.currency && (params.amount || params.value)) params.currency = "";
+    return t(key, params).trim();
   };
 }
 

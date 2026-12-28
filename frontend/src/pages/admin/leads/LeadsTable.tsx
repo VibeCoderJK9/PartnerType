@@ -1,3 +1,4 @@
+import { whole } from "../../../company";
 import type { Lead, LeadStage } from "../../../api/types";
 import { Button } from "../../../components/FormControls";
 import { PopMenu } from "../../../components/PopMenu";
@@ -96,7 +97,7 @@ export function LeadsTable({
                 ) : null}
                 <td className="cell-client">
                   <button type="button" className="cell-open" onClick={() => onOpen(lead.id)}>
-                    {lead.company || lead.client_name}
+                    {whole(lead.company || lead.client_name)}
                   </button>
                   <div className="text-xs text-tertiary">{lead.client_name}</div>
                 </td>
@@ -139,7 +140,7 @@ function LeadCell({ column, lead, stages, columns }: {
 
   switch (column) {
     case "partner":
-      return lead.partner_company || lead.partner_name || "—";
+      return whole(lead.partner_company || lead.partner_name || "—");
     case "product":
       return (lang === "en" && lead.product_en) || lead.product || "—";
     case "value":

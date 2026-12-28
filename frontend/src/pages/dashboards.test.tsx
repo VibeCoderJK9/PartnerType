@@ -47,11 +47,11 @@ const leadRow = (name: string) =>
 describe("Producer dashboard", () => {
   it("greets by first name and links each figure to its list", async () => {
     admin();
-    expect(await screen.findByText("Good morning, Ada")).toBeInTheDocument();
+    expect(await screen.findByText("Hello, Ada")).toBeInTheDocument();
     const card = (label: string) => screen.getByText(label, { selector: ".kpi-label" }).closest("a") as HTMLElement;
     await waitFor(() => expect(card("New leads").querySelector(".kpi-value")).toHaveTextContent("2"));
     expect(card("New leads")).toHaveAttribute("href", "/admin/leads?registration_status=pending");
-    expect(card("New leads")).toHaveTextContent("25%");
+    expect(card("New leads")).not.toHaveTextContent("25%");
     expect(card("Overdue").querySelector(".kpi-value")).toHaveTextContent("3");
     expect(card("Overdue")).toHaveAttribute("href", "/admin/leads?overdue=1");
     expect(card("Waiting on partner").querySelector(".kpi-value")).toHaveTextContent("1");
@@ -146,7 +146,7 @@ describe("Analytics", () => {
     const tile = (label: string) => screen.getByText(label, { selector: ".kpi-label" }).closest(".kpi-card") as HTMLElement;
     await waitFor(() => expect(tile("Leads total")).toHaveTextContent("7"));
     expect(tile("Conversion")).toHaveTextContent("71%");
-    expect(tile("Conversion")).toHaveTextContent("5 accepted");
+    expect(tile("Conversion")).toHaveTextContent("accepted: 5");
     expect(tile("Active partners")).toHaveTextContent("4");
     expect(screen.getByText("Partner channel health")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Export CSV" })).toHaveAttribute("href", "/api/export/leads");

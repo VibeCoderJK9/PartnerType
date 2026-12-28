@@ -8,6 +8,7 @@ import { useTheme } from "../theme/ThemeContext";
 import { AssistantDock } from "./AssistantDock";
 import { LanguageSwitch } from "./LanguageSwitch";
 import { NAVIGATION, type Area } from "./navigation";
+import { usePageTitle } from "./usePageTitle";
 import { NotificationBell } from "./NotificationBell";
 import { TrialNotice } from "./TrialNotice";
 
@@ -113,12 +114,16 @@ export function AppShell({
     else navigate("/");
   }
 
-  // The server hands out no data until the code is set up, so go where that is done.
-  if (mfaSetupRequired && !location.pathname.endsWith("/profile")) return <Navigate to={`/${area}/profile`} replace />;
-
   const onPage = (slug: string) =>
     location.pathname === `/${area}/${slug}` || location.pathname.endsWith(`/${slug}.html`);
   const brand = branding?.company_name || "PartnerType";
+  // The dashboard greets the person, so its tab is named after the menu.
+  const screenName = onPage("dashboard") ? t("nav_dashboard") : heading;
+  usePageTitle(screenName, brand);
+
+  // The server hands out no data until the code is set up, so go where that is done.
+  if (mfaSetupRequired && !location.pathname.endsWith("/profile")) return <Navigate to={`/${area}/profile`} replace />;
+
   const menuLabel = t(narrow ? "otworz_menu" : collapsed ? "nav_expand_menu" : "nav_collapse_menu");
   const themeLabel = t(theme === "dark" ? "theme_light_title" : "theme_dark_title");
 
