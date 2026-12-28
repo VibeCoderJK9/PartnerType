@@ -59,6 +59,8 @@ All notable changes to this project are documented here. The format follows
 
 - The use cases played by hand before 0.3.1 are browser tests (`e2e/use-cases.spec.mjs`), and the whole
   browser suite runs on every pull request in Polish and English.
+- Pull request titles follow Conventional Commits, and a check on every pull request reads them. Release
+  notes group the merged pull requests by label (`.github/release.yml`); each release has a milestone.
 
 ## [0.3.1] - 2026-12-27
 
