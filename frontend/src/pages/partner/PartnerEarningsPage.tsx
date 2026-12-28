@@ -3,6 +3,7 @@ import { whole } from "../../company";
 import type { Lead, LeadStage, Payout } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import { AppShell } from "../../components/AppShell";
+import { ExportLink } from "../../components/ExportLink";
 import { DataTable, type Column } from "../../components/DataTable";
 import { Button, Card, StatusBadge } from "../../components/FormControls";
 import { useI18n } from "../../i18n";
@@ -104,9 +105,7 @@ export function PartnerEarningsPage() {
       area="partner"
       heading={t("nav_earnings")}
       headerActions={
-        <a className="btn btn-secondary btn-sm" href="/api/export/commissions" download>
-          CSV
-        </a>
+        <ExportLink of="commissions">CSV</ExportLink>
       }
     >
       <div id="earnings-content">

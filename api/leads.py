@@ -720,13 +720,16 @@ def find_client_duplicates(conn, nip, website):
     """Return the id and owner of existing leads whose stored client identity matches.
 
     Matches when the stored ``nip`` is non-empty and equal to ``nip``, or
-    the stored ``website`` is non-empty and equal to ``website``. Callers
+    the stored ``website`` is non-empty and equal to ``website``. Two
+    different NIPs are two different firms, whatever domain they share, so
+    the website decides only while one of the leads has no NIP. Callers
     must pass already-normalized values (see ``parse_nip``/``parse_website``)
     -- this function performs no normalization of its own. Ordered by
     ``created_at``, ``id`` so the first submitter is always first.
 
-    A lead the producer REJECTED is not a claim on the client and takes no
-    place in the queue: counting it would cut the next partner's share.
+    A lead the producer REJECTED or a deal already LOST is not a claim on the
+    client and takes no place in the queue: counting it would cut the next
+    partner's share.
 
     The queue spans every partner, which row-level security (migration 0016)
     would hide from a partner, so this one lookup runs with the system
@@ -736,11 +739,63 @@ def find_client_duplicates(conn, nip, website):
     with system_context("duplicate-client queue lookup"):
         return conn.execute(
             """SELECT id, partner_id FROM leads
-               WHERE ((nip != '' AND nip = ?) OR (website != '' AND website = ?))
+               WHERE ((nip != '' AND nip = ?)
+                      OR (website != '' AND website = ? AND (nip = '' OR ? = '')))
                  AND COALESCE(registration_status, '') != 'rejected'
+                 AND NOT EXISTS (SELECT 1 FROM lead_stages s
+                                  WHERE s.key = leads.status AND s.kind = 'lose')
                ORDER BY created_at, id""",
-            (nip, website),
+            (nip, website, nip),
         ).fetchall()
+
+
+def _recount_client_queue(lead_id, actor_id):
+    """Give every open lead of this client the place it has now.
+
+    Runs after a lead left the queue (rejected, lost) or came back to it (the
+    rejection undone, the deal reopened). Places follow the submission dates
+    of the leads still in play, so the next partner moves up, and undoing a
+    mistake restores the earlier order. A deal already won keeps its place:
+    its commission was recorded with that share.
+
+    Its own transaction, after the commit of the change: it writes to other
+    leads than the one the change locked.
+    """
+    if (get_setting("lead_duplicate_policy") or "queue") == "allow":
+        return
+    queue_max = int(get_setting("lead_queue_max") or 5)
+    with system_context("duplicate-client queue recount"):
+        conn = get_conn()
+        try:
+            conn.begin()
+            conn.execute("SELECT pg_advisory_xact_lock(734102620)")
+            changed = conn.execute(
+                "SELECT nip, website FROM leads WHERE id = ?", (lead_id,)).fetchone()
+            for member in find_client_duplicates(conn, changed["nip"], changed["website"]):
+                row = conn.execute(
+                    "SELECT id, nip, website, queue_position, won_at, commission FROM leads WHERE id = ?",
+                    (member["id"],),
+                ).fetchone()
+                if row["won_at"] or row["commission"] is not None:
+                    continue
+                queue = [one["id"] for one in find_client_duplicates(conn, row["nip"], row["website"])]
+                place = min(queue.index(row["id"]) + 1, queue_max)
+                if place == row["queue_position"]:
+                    continue
+                # Asked again under the row's lock: a win saved meanwhile keeps its place.
+                moved = conn.execute(
+                    "UPDATE leads SET queue_position = ? WHERE id = ? AND won_at IS NULL AND commission IS NULL",
+                    (place, row["id"]))
+                if not moved.rowcount:
+                    continue
+                _record_lead_event(conn, row["id"], actor_id, "queue.move", {
+                    "from": row["queue_position"], "to": place})
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
 
 def _refuse_own_duplicate(duplicates, partner_id):
@@ -1853,6 +1908,7 @@ def update_lead(lead_id: str, user: dict, data: dict,
             registration_changed = (
                 "registration_status" in data and new_registration != current_registration
             )
+            decision_message = data.get("registration_message") or ""
 
             # Everything below runs after the commit, each effect on its own:
             # a notification, audit or mail failure can never turn a saved
@@ -1947,11 +2003,11 @@ def update_lead(lead_id: str, user: dict, data: dict,
                     notif.create_notification(
                         partner_id, "error",
                         t("Lead rejected: {client}", client=notif.quoted(client_name)),
-                        t("Contact the administrator for more information."),
+                        t("Reason: {reason}", reason=notif.shortened(decision_message)),
                         _lead_page(lead_id),
                         title_key="ntf_lead_rejected_title",
-                        body_key="ntf_lead_rejected_body",
-                        params={"client": client_name},
+                        body_key="ntf_rejected_reason_body",
+                        params={"client": client_name, "reason": notif.shortened(decision_message)},
                     )
                 elif registration_changed and new_registration == "needs_info":
                     # A value on the registration axis, not a stage key, so a
@@ -1960,11 +2016,11 @@ def update_lead(lead_id: str, user: dict, data: dict,
                     notif.create_notification(
                         partner_id, "info",
                         t("Complete the lead: {client}", client=notif.quoted(client_name)),
-                        t("The administrator asks for more information."),
+                        t("The vendor asks: {reason}", reason=notif.shortened(decision_message)),
                         _lead_page(lead_id),
                         title_key="ntf_lead_needs_info_title",
-                        body_key="ntf_lead_needs_info_body",
-                        params={"client": client_name},
+                        body_key="ntf_needs_info_question_body",
+                        params={"client": client_name, "reason": notif.shortened(decision_message)},
                     )
                 elif is_win_transition:
                     comm = result.get("commission") or 0
@@ -1994,17 +2050,13 @@ def update_lead(lead_id: str, user: dict, data: dict,
                 # Email partner on a decision or a closed sale
                 notify_by_mail = registration_changed or is_win_transition or is_lose_transition
                 if notify_by_mail:
-                    p_conn = get_conn()
-                    p_row  = p_conn.execute("SELECT email, name FROM users WHERE id=?", (partner_id,)).fetchone()
-                    p_conn.close()
-                    if p_row:
-                        mailer.send_lead_status_changed(
-                            p_row["email"], p_row["name"],
-                            lead_id, client_name,
-                            new_registration if registration_changed else data.get("status"),
-                            result.get("commission")
-                        )
+                    _mail_lead_status(
+                        lead_id, new_registration if registration_changed else data.get("status"),
+                        result.get("commission"), decision_message,
+                    )
 
+            if registration_changed or is_lose_transition:
+                ctx.after_commit(lambda: _recount_client_queue(lead_id, user["id"]))
             ctx.after_commit(record_audit)
             ctx.after_commit(notify)
             ctx.after_commit(send_mail)
@@ -2316,19 +2368,24 @@ def apply_registration_action(lead_id, user, action, message=None,
 
             partner_id = ctx.row["partner_id"]
             client_name = ctx.row["client_name"]
+            if "rejected" in (current, new_registration):
+                ctx.after_commit(lambda: _recount_client_queue(lead_id, user["id"]))
             ctx.after_commit(lambda: _notify_registration(
-                partner_id, client_name, action, lead_id
+                partner_id, client_name, action, lead_id, text
             ))
             # The partner is told by mail as well as in-app, exactly as the
             # legacy staff update did. Kept here rather than left to the
             # caller so every route to a decision -- named endpoint, PATCH,
             # bulk -- sends the same message.
-            ctx.after_commit(lambda: _email_registration_decision(
-                partner_id, lead_id, client_name, new_registration
+            ctx.after_commit(lambda: _mail_lead_status(
+                lead_id, new_registration, ctx.result.get("commission"), text
             ))
             ctx.after_commit(lambda: audit.log(
                 user, f"lead.{action}", "lead", lead_id,
                 f"{client_name} → {t(REGISTRATION_LABELS[new_registration])}",
+                detail_key="audit_detail_registration",
+                detail_params={"client": client_name,
+                               "status_key": f"reg_status_{new_registration}"},
             ))
 
         return ctx.result
@@ -2336,28 +2393,26 @@ def apply_registration_action(lead_id, user, action, message=None,
         conn.close()
 
 
-def _email_registration_decision(partner_id, lead_id, client_name, new_registration):
-    """Sent after commit; a failing mailer never unsays a saved decision."""
+def _mail_lead_status(lead_id, status, commission=None, message=""):
+    """Tell the lead's partner by mail. Runs after the commit; a failing
+    mailer never unsays a saved change."""
     conn = get_conn()
     try:
         row = conn.execute(
-            "SELECT email, name FROM users WHERE id = ?", (partner_id,)
+            """SELECT u.email, u.name, l.client_name, l.company
+                 FROM leads l JOIN users u ON u.id = l.partner_id WHERE l.id = ?""", (lead_id,)
         ).fetchone()
     finally:
         conn.close()
-    if not row:
-        return
-    conn = get_conn()
-    try:
-        commission = conn.execute(
-            "SELECT commission FROM leads WHERE id = ?", (lead_id,)
-        ).fetchone()
-    finally:
-        conn.close()
-    mailer.send_lead_status_changed(
-        row["email"], row["name"], lead_id, client_name,
-        new_registration, commission["commission"] if commission else None,
-    )
+    if row:
+        mailer.send_lead_status_changed(
+            row["email"], row["name"], lead_id, row["client_name"], status, commission,
+            company=row["company"] or "", message=message or "",
+        )
+
+
+def _partner_label(user):
+    return user.get("company") or user.get("name") or ""
 
 
 # One shape per decision: the sentence as stored text (in the actor's
@@ -2368,26 +2423,27 @@ _REGISTRATION_NOTICES = {
                N_("The submission moved to sales."),
                "ntf_bulk_accepted_title", "ntf_bulk_accepted_body"),
     "reject": ("error", N_("Lead rejected: {client}"),
-               N_("You will find the reason in the submission's comments."),
-               "ntf_bulk_rejected_title", "ntf_bulk_rejected_body"),
+               N_("Reason: {reason}"),
+               "ntf_bulk_rejected_title", "ntf_rejected_reason_body"),
     "undo_reject": ("info", N_("Rejection undone: {client}"),
                     N_("The submission is back under review."),
                     "ntf_undo_reject_title", "ntf_undo_reject_body"),
 }
 _REGISTRATION_NOTICE_DEFAULT = (
-    "info", N_("Complete the lead: {client}"), N_("The vendor asks for more information."),
-    "ntf_bulk_needs_info_title", "ntf_bulk_needs_info_body",
+    "info", N_("Complete the lead: {client}"), N_("The vendor asks: {reason}"),
+    "ntf_bulk_needs_info_title", "ntf_needs_info_question_body",
 )
 
 
-def _notify_registration(partner_id, client_name, action, lead_id):
+def _notify_registration(partner_id, client_name, action, lead_id, message=None):
     """Told after the write is durable, never inside it."""
+    reason = notif.shortened(message or "")
     type_, title, body, title_key, body_key = _REGISTRATION_NOTICES.get(
         action, _REGISTRATION_NOTICE_DEFAULT
     )
     notif.create_notification(
-        partner_id, type_, t(title, client=notif.quoted(client_name)), t(body), _lead_page(lead_id),
-        title_key=title_key, body_key=body_key, params={"client": client_name})
+        partner_id, type_, t(title, client=notif.quoted(client_name)), t(body, reason=reason), _lead_page(lead_id),
+        title_key=title_key, body_key=body_key, params={"client": client_name, "reason": reason})
 
 
 def _partner_details_editable(conn, row):
@@ -2599,6 +2655,19 @@ def move_partner_lead(lead_id, user, data):
                     title_key="ntf_sale_lost_title", body_key="ntf_sale_lost_body",
                     params={"client": client_name}))
 
+            if is_win_transition:
+                # The commission becomes payable once the vendor confirms the win.
+                ctx.after_commit(lambda: notif.notify_all_admins(
+                    "info", t("Win to confirm: {client}", client=notif.quoted(client_name)),
+                    t("{partner} reports a sale worth {value} {currency}.", partner=_partner_label(user),
+                      value=format_amount(row["value"] or 0), currency=currency()),
+                    "commissions.html",
+                    title_key="ntf_win_to_confirm_title", body_key="ntf_win_to_confirm_body",
+                    params={"client": client_name, "partner": _partner_label(user),
+                            "value": f"{(row['value'] or 0):,.2f}", "currency": currency()}))
+            elif is_lose_transition:
+                ctx.after_commit(lambda: _recount_client_queue(lead_id, user["id"]))
+
             audit_action = (
                 f"lead.{target_stage['key']}" if (is_win_transition or is_lose_transition)
                 else "lead.stage_move"
@@ -2611,19 +2680,8 @@ def move_partner_lead(lead_id, user, data):
                                "stage_en": target_stage["name_en"]}))
 
             if is_win_transition or is_lose_transition:
-                def _mail_stage_change():
-                    p_conn = get_conn()
-                    try:
-                        p_row = p_conn.execute(
-                            "SELECT email, name FROM users WHERE id=?", (partner_id,)
-                        ).fetchone()
-                    finally:
-                        p_conn.close()
-                    if p_row:
-                        mailer.send_lead_status_changed(
-                            p_row["email"], p_row["name"], lead_id, client_name,
-                            target_stage["key"], ctx.result.get("commission"))
-                ctx.after_commit(_mail_stage_change)
+                ctx.after_commit(lambda: _mail_lead_status(
+                    lead_id, target_stage["key"], ctx.result.get("commission")))
 
         return ctx.result
     finally:
@@ -2844,19 +2902,9 @@ def reopen_lead(lead_id, user, target_stage, reason=None, confirmed=False,
                 detail_params={"client": client_name, "stage": target_name,
                                "stage_en": target_stage_row["name_en"], "reason": reason}))
 
-            def _mail_reopened():
-                p_conn = get_conn()
-                try:
-                    p_row = p_conn.execute(
-                        "SELECT email, name FROM users WHERE id=?", (partner_id,)
-                    ).fetchone()
-                finally:
-                    p_conn.close()
-                if p_row:
-                    mailer.send_lead_status_changed(
-                        p_row["email"], p_row["name"], lead_id, client_name,
-                        target_stage_key, None)
-            ctx.after_commit(_mail_reopened)
+            ctx.after_commit(lambda: _mail_lead_status(lead_id, target_stage_key))
+            if prior_kind == "lose":
+                ctx.after_commit(lambda: _recount_client_queue(lead_id, user["id"]))
 
         return ctx.result
     finally:
@@ -3056,16 +3104,7 @@ def handle_list(handler, user: dict, qs: dict):
     if not can_read_leads(user):
         return 403, {"error": t("Access denied.")}
 
-    filters = {
-        "status":              qs.get("status",              [None])[0],
-        "registration_status": qs.get("registration_status", [None])[0],
-        "partner_id": qs.get("partner_id", [None])[0],
-        "q":          qs.get("q",          [None])[0],
-        "date_from":  qs.get("date_from",  [None])[0],
-        "date_to":    qs.get("date_to",    [None])[0],
-        "min_value":  _qs_filter(qs, "min_value"),
-        "overdue":    _qs_filter(qs, "overdue"),
-    }
+    filters = filters_from_query(qs)
     sort      = _qs_filter(qs, "sort")
     direction = _qs_filter(qs, "dir")
 
@@ -3101,6 +3140,25 @@ def handle_list(handler, user: dict, qs: dict):
         "page": max(1, page),
         "per_page": per_page,
         "pages": (total + per_page - 1) // per_page,
+    }
+
+
+def lead_conditions(user, filters):
+    """(where_sql, params) for the list's filters, checked, for the list's export."""
+    return _lead_list_conditions(user, _validate_lead_filters(filters))
+
+
+def filters_from_query(qs):
+    """The list's filters as they arrive in the address, for the list and its export."""
+    return {
+        "status":              qs.get("status",              [None])[0],
+        "registration_status": qs.get("registration_status", [None])[0],
+        "partner_id": qs.get("partner_id", [None])[0],
+        "q":          qs.get("q",          [None])[0],
+        "date_from":  qs.get("date_from",  [None])[0],
+        "date_to":    qs.get("date_to",    [None])[0],
+        "min_value":  _qs_filter(qs, "min_value"),
+        "overdue":    _qs_filter(qs, "overdue"),
     }
 
 

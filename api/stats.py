@@ -63,15 +63,15 @@ def get_monthly_series(partner_id: int = None, months: int = 6):
             if partner_id:
                 row = conn.execute("""
                     SELECT COUNT(*) as cnt,
-                           SUM(CASE WHEN commission IS NOT NULL THEN commission ELSE 0 END) as comm
+                           COALESCE(SUM(CASE WHEN commission IS NOT NULL THEN commission ELSE 0 END), 0) as comm
                     FROM leads
                     WHERE partner_id=? AND created_at >= ? AND created_at < ?
                 """, (partner_id, month_start, month_end)).fetchone()
             else:
                 row = conn.execute("""
                     SELECT COUNT(*) as cnt,
-                           SUM(CASE WHEN l.commission IS NOT NULL THEN l.commission ELSE 0 END) as comm,
-                           SUM(CASE WHEN l.registration_status='accepted' THEN 1 ELSE 0 END) as acc
+                           COALESCE(SUM(CASE WHEN l.commission IS NOT NULL THEN l.commission ELSE 0 END), 0) as comm,
+                           COALESCE(SUM(CASE WHEN l.registration_status='accepted' THEN 1 ELSE 0 END), 0) as acc
                     FROM leads l
                     WHERE l.created_at >= ? AND l.created_at < ?
                 """, (month_start, month_end)).fetchone()
@@ -345,11 +345,11 @@ def get_admin_stats():
             end = end_dt.strftime("%Y-%m-%d")
             return conn.execute("""
                 SELECT COUNT(*) as total,
-                       SUM(CASE WHEN l.registration_status='pending' THEN 1 ELSE 0 END) as count_new,
-                       SUM(CASE WHEN l.registration_status='needs_info' THEN 1 ELSE 0 END) as count_pending,
-                       SUM(CASE WHEN l.registration_status='accepted' THEN 1 ELSE 0 END) as count_accepted,
-                       SUM(CASE WHEN l.registration_status='rejected' THEN 1 ELSE 0 END) as count_rejected,
-                       SUM(CASE WHEN l.commission IS NOT NULL THEN l.commission ELSE 0 END) as total_comm
+                       COALESCE(SUM(CASE WHEN l.registration_status='pending' THEN 1 ELSE 0 END), 0) as count_new,
+                       COALESCE(SUM(CASE WHEN l.registration_status='needs_info' THEN 1 ELSE 0 END), 0) as count_pending,
+                       COALESCE(SUM(CASE WHEN l.registration_status='accepted' THEN 1 ELSE 0 END), 0) as count_accepted,
+                       COALESCE(SUM(CASE WHEN l.registration_status='rejected' THEN 1 ELSE 0 END), 0) as count_rejected,
+                       COALESCE(SUM(CASE WHEN l.commission IS NOT NULL THEN l.commission ELSE 0 END), 0) as total_comm
                 FROM leads l
                 WHERE l.created_at >= ? AND l.created_at < ?
             """, (start, end)).fetchone()
@@ -360,11 +360,11 @@ def get_admin_stats():
         # All-time totals
         all_time = conn.execute("""
             SELECT COUNT(*) as total,
-                   SUM(CASE WHEN l.registration_status='pending' THEN 1 ELSE 0 END) as count_new,
-                   SUM(CASE WHEN l.registration_status='needs_info' THEN 1 ELSE 0 END) as count_pending,
-                   SUM(CASE WHEN l.registration_status='accepted' THEN 1 ELSE 0 END) as count_accepted,
-                   SUM(CASE WHEN l.registration_status='rejected' THEN 1 ELSE 0 END) as count_rejected,
-                   SUM(CASE WHEN l.commission IS NOT NULL THEN l.commission ELSE 0 END) as total_comm
+                   COALESCE(SUM(CASE WHEN l.registration_status='pending' THEN 1 ELSE 0 END), 0) as count_new,
+                   COALESCE(SUM(CASE WHEN l.registration_status='needs_info' THEN 1 ELSE 0 END), 0) as count_pending,
+                   COALESCE(SUM(CASE WHEN l.registration_status='accepted' THEN 1 ELSE 0 END), 0) as count_accepted,
+                   COALESCE(SUM(CASE WHEN l.registration_status='rejected' THEN 1 ELSE 0 END), 0) as count_rejected,
+                   COALESCE(SUM(CASE WHEN l.commission IS NOT NULL THEN l.commission ELSE 0 END), 0) as total_comm
             FROM leads l
         """).fetchone()
 
@@ -414,8 +414,8 @@ def get_partner_stats(user_id: int):
             end = end_dt.strftime("%Y-%m-%d")
             return conn.execute("""
                 SELECT COUNT(*) as total,
-                       SUM(CASE WHEN l.registration_status='accepted' THEN 1 ELSE 0 END) as accepted,
-                       SUM(CASE WHEN l.commission IS NOT NULL THEN l.commission ELSE 0 END) as earnings
+                       COALESCE(SUM(CASE WHEN l.registration_status='accepted' THEN 1 ELSE 0 END), 0) as accepted,
+                       COALESCE(SUM(CASE WHEN l.commission IS NOT NULL THEN l.commission ELSE 0 END), 0) as earnings
                 FROM leads l
                 WHERE l.partner_id=? AND l.created_at >= ? AND l.created_at < ?
             """, (user_id, start, end)).fetchone()
@@ -430,11 +430,11 @@ def get_partner_stats(user_id: int):
         # together would misreport how often the producer says no.
         all_time = conn.execute("""
             SELECT COUNT(*) AS total,
-                   SUM(CASE WHEN l.registration_status IN ('pending','needs_info')
-                            THEN 1 ELSE 0 END) AS pending,
-                   SUM(CASE WHEN l.registration_status='accepted' THEN 1 ELSE 0 END) AS accepted,
-                   SUM(CASE WHEN l.registration_status='rejected' THEN 1 ELSE 0 END) AS rejected,
-                   SUM(CASE WHEN l.commission IS NOT NULL THEN l.commission ELSE 0 END) AS earnings
+                   COALESCE(SUM(CASE WHEN l.registration_status IN ('pending','needs_info')
+                                     THEN 1 ELSE 0 END), 0) AS pending,
+                   COALESCE(SUM(CASE WHEN l.registration_status='accepted' THEN 1 ELSE 0 END), 0) AS accepted,
+                   COALESCE(SUM(CASE WHEN l.registration_status='rejected' THEN 1 ELSE 0 END), 0) AS rejected,
+                   COALESCE(SUM(CASE WHEN l.commission IS NOT NULL THEN l.commission ELSE 0 END), 0) AS earnings
             FROM leads l
             WHERE l.partner_id = ?
         """, (user_id,)).fetchone()

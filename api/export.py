@@ -5,9 +5,11 @@ CSV export for leads and commissions.
 
 import csv
 import io
+from datetime import date
 from api.db import get_conn
+from api.leads import filters_from_query, lead_conditions
 from api.settings_api import currency
-from api.i18n import N_, t
+from api.i18n import N_, current_language, t, use_language
 
 # What the "Status" column says for a lead with no sales stage yet: the
 # producer's decision, in the words the app shows. The stage itself is written
@@ -16,9 +18,15 @@ _REGISTRATION_WORDS = {"pending": N_("Pending"), "needs_info": N_("Needs informa
                        "rejected": N_("Rejected")}
 
 
+def _in_language(row, name):
+    """The producer's own word, in English when the file is and he wrote one."""
+    english = row[f"{name}_en"] if current_language() == "en" else ""
+    return english or row[name]
+
+
 def _status_word(row):
     if row["stage_name"]:
-        return row["stage_name"]
+        return _in_language(row, "stage_name")
     word = _REGISTRATION_WORDS.get(row["registration_status"] or "")
     return t(word) if word else (row["status"] or "")
 
@@ -48,31 +56,24 @@ class _SafeWriter:
         self._writer.writerow([_safe_cell(value) for value in row])
 
 
-def _leads_csv(user: dict, status_filter: str = None) -> str:
+def _leads_csv(user: dict, filters: dict = None) -> str:
+    """The leads the list shows under the same filters, all pages of it."""
+    where, params = lead_conditions(user, filters)
     conn = get_conn()
     try:
-        sql = """
+        rows = conn.execute(f"""
             SELECT l.id, l.client_name, l.client_email, l.client_phone,
-                   l.company, l.value, l.commission, l.status, l.registration_status,
-                   s.name AS stage_name,
+                   l.company, l.nip, l.website, l.quantity,
+                   l.product, COALESCE(p.name_en, '') AS product_en,
+                   l.value, l.commission, l.status, l.registration_status,
+                   s.name AS stage_name, s.name_en AS stage_name_en,
                    l.sector, l.notes, l.created_at,
                    u.name as partner_name, u.company as partner_company
             FROM leads l
             JOIN users u ON u.id = l.partner_id
             LEFT JOIN lead_stages s ON s.key = l.status
-        """
-        params = []
-        wheres = []
-        if user["role"] == "partner":
-            wheres.append("l.partner_id = ?")
-            params.append(user["id"])
-        if status_filter:
-            wheres.append("l.status = ?")
-            params.append(status_filter)
-        if wheres:
-            sql += " WHERE " + " AND ".join(wheres)
-        sql += " ORDER BY l.created_at DESC"
-        rows = conn.execute(sql, params).fetchall()
+            LEFT JOIN products p ON p.id = l.product_id
+            {where} ORDER BY l.created_at DESC, l.id DESC""", params).fetchall()
     finally:
         conn.close()
 
@@ -81,12 +82,14 @@ def _leads_csv(user: dict, status_filter: str = None) -> str:
     money = currency()
     w.writerow([t(h, currency=money) for h in (
         N_("ID"), N_("Client"), N_("Client e-mail"), N_("Phone"), N_("Client company"),
+        N_("NIP"), N_("Website"), N_("Product"), N_("Quantity"),
         N_("Value ({currency})"), N_("Commission ({currency})"), N_("Status"), N_("Sector"),
         N_("Notes"), N_("Partner"), N_("Partner company"), N_("Submission date"))])
     for r in rows:
         w.writerow([
             r["id"], r["client_name"], r["client_email"], r["client_phone"] or "",
-            r["company"], r["value"], r["commission"] or "",
+            r["company"], r["nip"] or "", r["website"] or "",
+            _in_language(r, "product") or "", r["quantity"] or "", r["value"], r["commission"] or "",
             _status_word(r), r["sector"] or "", r["notes"] or "",
             r["partner_name"], r["partner_company"], r["created_at"][:10]
         ])
@@ -99,9 +102,10 @@ def _commissions_csv(user: dict) -> str:
         sql = """
             SELECT l.id, l.client_name, l.company, l.value, l.commission,
                    ROUND((l.commission * 100.0 / NULLIF(l.value, 0))::numeric, 2)::double precision as rate_pct,
-                   l.status, l.registration_status, s.name AS stage_name, l.created_at,
+                   l.status, l.registration_status, s.name AS stage_name,
+                   s.name_en AS stage_name_en, l.created_at,
                    u.name as partner_name, u.company as partner_company,
-                   t.name as tier_name
+                   t.name as tier_name, t.name_en AS tier_name_en
             FROM leads l
             JOIN users u ON u.id = l.partner_id
             LEFT JOIN lead_stages s ON s.key = l.status
@@ -131,31 +135,36 @@ def _commissions_csv(user: dict) -> str:
             _status_word(r), r["partner_name"], r["partner_company"],
             # The commission tier the producer configured, not the legacy
             # users.level word (bronze/silver/gold/platinum).
-            r["tier_name"] or t("No tier"), r["created_at"][:10]
+            _in_language(r, "tier_name") or t("No tier"), r["created_at"][:10]
         ])
     return buf.getvalue()
 
 
 # ─── HTTP HANDLERS ─────────────────────────────────────────────────────────────
 
-def handle_export_leads(handler, user: dict, qs: dict):
-    status_filter = qs.get("status", [None])[0]
-    csv_data = _leads_csv(user, status_filter)
-    filename = f"{t('leads')}_{__import__('datetime').date.today()}.csv"
+def _send(handler, name, csv_data):
     handler.send_response(200)
     handler.send_header("Content-Type", "text/csv; charset=utf-8")
-    handler.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+    handler.send_header("Content-Disposition", f'attachment; filename="{name}_{date.today()}.csv"')
     handler.end_headers()
     handler.wfile.write(("\ufeff" + csv_data).encode("utf-8"))   # BOM for Excel
     return None, None   # already sent
 
 
+def _file_language(qs):
+    """The panel names its language in the link; a plain download carries the browser's."""
+    return use_language(qs.get("lang", [current_language()])[0])
+
+
+def handle_export_leads(handler, user: dict, qs: dict):
+    with _file_language(qs):
+        try:
+            csv_data = _leads_csv(user, filters_from_query(qs))
+        except ValueError as e:
+            return 400, {"error": str(e)}
+        return _send(handler, t("leads"), csv_data)
+
+
 def handle_export_commissions(handler, user: dict, qs: dict):
-    csv_data = _commissions_csv(user)
-    filename = f"{t('commissions')}_{__import__('datetime').date.today()}.csv"
-    handler.send_response(200)
-    handler.send_header("Content-Type", "text/csv; charset=utf-8")
-    handler.send_header("Content-Disposition", f'attachment; filename="{filename}"')
-    handler.end_headers()
-    handler.wfile.write(("\ufeff" + csv_data).encode("utf-8"))
-    return None, None
+    with _file_language(qs):
+        return _send(handler, t("commissions"), _commissions_csv(user))

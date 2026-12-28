@@ -86,6 +86,7 @@ test.describe('Core referral funnel (lead -> won -> commission -> payout)', () =
     const winBtn = page.locator(`#lead-advance-controls [data-advance-key="${winStage.key}"]`);
     await expect(winBtn).toBeVisible();
     await winBtn.click();
+    await page.locator('#lead-win-confirm-btn').click();
     await expect(page.locator('#toast-container')).toContainText(t(lang, 'al_lead_moved'));
 
     // Verify calculated commission (600 PLN for 6% Silver on 10,000 PLN).

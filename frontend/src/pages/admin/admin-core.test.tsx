@@ -92,6 +92,7 @@ describe("Admin core screens (leads, commissions)", () => {
       return button as HTMLElement;
     });
     await user.click(winBtn);
+    await user.click(document.getElementById("lead-win-confirm-btn") as HTMLElement);
     await waitFor(() => expect(document.getElementById("modal-commission-total")).toHaveTextContent("600"));
   });
 

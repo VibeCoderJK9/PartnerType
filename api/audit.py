@@ -98,9 +98,16 @@ def _encoded_detail_params(params):
     return encoded if len(encoded) <= 1000 else ""
 
 
-def changes(values: dict) -> str:
-    """Field names with their values, as a person would write them down."""
-    return ", ".join(f"{name}: {'—' if value in (None, '') else value}" for name, value in values.items())
+def changes(values: dict, before=None) -> str:
+    """Field names with their values, as a person would write them down.
+    With the row from before the change: only what differs, old value first."""
+    def shown(value):
+        return "—" if value in (None, "") else value
+
+    if before is None:
+        return ", ".join(f"{name}: {shown(value)}" for name, value in values.items())
+    return ", ".join(f"{name}: {shown(before[name])} → {shown(value)}"
+                     for name, value in values.items() if before[name] != value)
 
 
 def log(user, action: str, entity: str = "", entity_id: str = "", detail: str = "",

@@ -12,6 +12,7 @@ import pytest
 
 from api import audit, commission_tiers, lead_stages, partner_bonuses, products
 from api.db import get_conn
+from api.tests.lead_steps import decide
 
 # Captured at import time, before the autouse mute_side_effects fixture
 # replaces api.audit.log: an audit write is a side effect nothing else in the
@@ -119,11 +120,42 @@ class TestDetailsReadAsText:
         assert self._latest("product.create")["detail"] == "Szkolenie"
         assert self._latest("product.update")["detail"] == "base_price: 6000.0 → base_price: 6500.0"
         assert self._latest("stage.update")["detail"] == "name: Analiza, color: #112233"
-        assert self._latest("tier.update")["detail"] == "name: Starter"
+        assert self._latest("tier.update")["detail"] == f"name: {tier['name']} → Starter"
 
-    def test_a_new_partner_tier_is_named_in_the_readers_language(self, admin_user, partner_user):
+    def test_a_change_of_a_rate_says_what_it_was_before(self, admin_user):
         tier = commission_tiers.get_all()[0]
-        partner_bonuses.update_tier(partner_user["id"], tier["id"], admin_user)
+        commission_tiers.update_tier(
+            tier["id"], {"name": tier["name"], "base_rate": tier["base_rate"] + 3}, admin_user)
+
+        # The untouched name is left out: only what changed is written down.
+        assert self._latest("tier.update")["detail"] == (
+            f"base_rate: {tier['base_rate']} → {tier['base_rate'] + 3}")
+
+    def test_the_decision_is_named_in_the_readers_language(self, admin_user, sample_lead):
+        decide(sample_lead["id"], admin_user, "accept")
+
+        entry = self._latest("lead.accept")
+        assert entry["detail_key"] == "audit_detail_registration"
+        assert entry["detail_params"] == {"client": "Test Client", "status_key": "reg_status_accepted"}
+
+    def test_a_new_partner_tier_names_the_old_one_too(self, admin_user, partner_user):
+        gold, other = self._gold_and_another(partner_user)
+        partner_bonuses.update_tier(partner_user["id"], other["id"], admin_user)
         entry = self._latest("partner.tier")
-        assert entry["detail_key"] == "audit_detail_partner_tier"
-        assert entry["detail_params"] == {"tier": tier["name"], "rate": f"{tier['base_rate']:g}"}
+        assert entry["detail_key"] == "audit_detail_partner_tier_change"
+        assert entry["detail_params"] == {
+            "before": gold["name"], "before_rate": f"{gold['base_rate']:g}",
+            "tier": other["name"], "rate": f"{other['base_rate']:g}"}
+
+    def test_a_tier_given_to_many_partners_is_noted_for_each_of_them(self, admin_user, partner_user):
+        gold, other = self._gold_and_another(partner_user)
+        partner_bonuses.bulk_set_tier([partner_user["id"]], other["id"], admin_user)
+        entry = self._latest("partner.tier")
+        assert entry["entity_id"] == str(partner_user["id"])
+        assert (entry["detail_params"]["before"], entry["detail_params"]["tier"]) == (gold["name"], other["name"])
+
+    @staticmethod
+    def _gold_and_another(partner_user):
+        tiers = commission_tiers.get_all()
+        gold = next(tier for tier in tiers if tier["id"] == partner_user["tier_id"])
+        return gold, next(tier for tier in tiers if tier["id"] != gold["id"])

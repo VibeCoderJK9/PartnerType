@@ -41,7 +41,7 @@ def test_a_wrong_password_is_refused_in_english(call_api, partner_user):
     )
 
     assert status == 401
-    assert body["error"] == "Invalid e-mail, password or role."
+    assert body["error"] == "Invalid e-mail or password."
 
 
 def test_an_unsupported_language_gets_english(call_api):

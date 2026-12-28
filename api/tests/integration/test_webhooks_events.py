@@ -1656,6 +1656,8 @@ def test_never_breaks_any_write_when_network_functions_raise(
         patch("api.webhook_http.socket", webhook_socket),
         patch("socket.getaddrinfo", side_effect=_guard_global_dns),
         patch("socket.create_connection", conn_mock),
+        # Mail has its own connection and its own tests; here only a webhook could dial out.
+        patch("api.email_service.send"),
     ):
         ids = _exercise_every_event(
             call_api,

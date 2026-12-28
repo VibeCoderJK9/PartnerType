@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { AlertCircle, ArrowRight, Eye, EyeOff, Lock, LogIn, Mail, Shield, Users } from "lucide-react";
+import { AlertCircle, ArrowRight, Eye, EyeOff, Lock, LogIn, Mail } from "lucide-react";
 import { usePageTitle } from "../../components/usePageTitle";
-import type { BrandingInfo, LoginDoor } from "../../api/types";
+import type { BrandingInfo } from "../../api/types";
 import { safePostLoginTarget, useAuth } from "../../auth/AuthContext";
 import { LanguageSwitch } from "../../components/LanguageSwitch";
 import { useI18n } from "../../i18n";
@@ -14,7 +14,6 @@ export function LoginPage() {
   const [searchParams] = useSearchParams();
   const oauthParam = searchParams.get("oauth");
 
-  const [door, setDoor] = useState<LoginDoor>("producent");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -77,7 +76,7 @@ export function LoginPage() {
 
     setSubmitting(true);
     try {
-      const res = await login(door, email.trim(), password);
+      const res = await login(email.trim(), password);
       if (res.mfa_required && res.challenge) {
         setMfaChallenge(res.challenge);
         setMfaCode("");
@@ -154,35 +153,6 @@ export function LoginPage() {
             <p className="auth-form-subtitle">{t("login_subtitle")}</p>
           </div>
 
-          {!mfaChallenge ? (
-            <div className="role-tabs">
-              <button
-                type="button"
-                className={`role-tab ${door === "producent" ? "active" : ""}`.trim()}
-                data-role="producent"
-                id="tab-producent"
-                onClick={() => setDoor("producent")}
-              >
-                <div className="role-tab-icon">
-                  <Shield size={18} aria-hidden="true" />
-                </div>
-                <span className="role-tab-label">{t("tab_producer")}</span>
-              </button>
-              <button
-                type="button"
-                className={`role-tab ${door === "partner" ? "active" : ""}`.trim()}
-                data-role="partner"
-                id="tab-partner"
-                onClick={() => setDoor("partner")}
-              >
-                <div className="role-tab-icon">
-                  <Users size={18} aria-hidden="true" />
-                </div>
-                <span className="role-tab-label">{t("tab_partner")}</span>
-              </button>
-            </div>
-          ) : null}
-
           <form className="auth-form" id="auth-form" onSubmit={(e) => void handleSubmit(e)} noValidate>
             {errorMsg || noticeMsg ? (
               <div className="auth-error show" id="auth-error" role={errorMsg ? "alert" : "status"}>
@@ -221,11 +191,7 @@ export function LoginPage() {
                       type="email"
                       id="auth-email"
                       className="form-input"
-                      placeholder={t(
-                        door === "producent"
-                          ? "auth_email_example_vendor"
-                          : "auth_email_example_partner",
-                      )}
+                      placeholder={t("auth_email_example")}
                       autoComplete="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}

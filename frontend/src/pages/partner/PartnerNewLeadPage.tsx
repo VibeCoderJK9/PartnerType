@@ -9,7 +9,7 @@ import { useToast } from "../../components/Toast";
 import { useI18n } from "../../i18n";
 import { formKeys, formValues, type LeadDraft } from "../../leads/draft";
 import { focusFirstInvalid, LeadFormFields, useLeadForm, type Places } from "../../leads/LeadForm";
-import { messageOf } from "../../leads/model";
+import { messageOf, wholeNip } from "../../leads/model";
 import { DraftMail } from "./leads/DraftMail";
 
 interface Precheck {
@@ -96,11 +96,15 @@ function NewLead({ draftId }: { draftId: string | null }) {
   }, [api, userId]);
 
   async function checkDuplicate() {
-    const nip = state.form.nip.trim();
+    const nip = wholeNip(state.form.nip);
     const website = state.form.website.trim();
     const key = `${nip}|${website}`;
-    if (!/^\d{10}$/.test(nip) || key === checked.current) return;
+    if (key === checked.current) return;
     checked.current = key;
+    if (!nip && !website) {
+      setDuplicate(null);
+      return;
+    }
     let found: Precheck | null = null;
     try {
       const data = await api.post<Precheck>("/api/leads/precheck", { nip, website });
@@ -180,7 +184,7 @@ function NewLead({ draftId }: { draftId: string | null }) {
             {duplicate ? (
               <div className="lead-notice" role="status">
                 <p>{blocked || `${t("pt_duplicate_client")}${t("pt_duplicate_queue")}`}</p>
-                {!own && duplicate.queue_position ? (
+                {!blocked && duplicate.queue_position ? (
                   <span className="badge badge-warning">
                     {t("pt_queue_position", { position: duplicate.queue_position, share: formatNumber(share) })}
                   </span>
@@ -188,13 +192,15 @@ function NewLead({ draftId }: { draftId: string | null }) {
               </div>
             ) : null}
 
-            <p className="commission-line text-secondary">
-              {t("pt_estimated_commission")}:{" "}
-              <strong id="commission-preview">{commission === null ? "—" : formatCurrency(commission)}</strong>
-              {rate === null ? null : (
-                <> ({formatNumber(rate)}%{share < 100 ? t("pt_share_multiplier", { share: formatNumber(share) }) : ""})</>
-              )}
-            </p>
+            {blocked ? null : (
+              <p className="commission-line text-secondary">
+                {t("pt_estimated_commission")}:{" "}
+                <strong id="commission-preview">{commission === null ? "—" : formatCurrency(commission)}</strong>
+                {rate === null ? null : (
+                  <> ({formatNumber(rate)}%{share < 100 ? t("pt_share_multiplier", { share: formatNumber(share) }) : ""})</>
+                )}
+              </p>
+            )}
 
             {error ? <div className="error-box" role="alert">{error}</div> : null}
             <Button id="submit-lead-btn" type="submit" size="lg" disabled={submitting || Boolean(blocked) || !products.length}>

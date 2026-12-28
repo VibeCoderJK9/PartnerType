@@ -213,6 +213,27 @@ def remove_bonus(partner_id, bonus_def_id, user):
         conn.close()
 
 
+def _tiers_of(conn, partner_ids):
+    """The tier each of these partners has now, by partner id."""
+    rows = conn.execute(
+        f"""SELECT u.id AS partner_id, ct.id, ct.name, ct.base_rate
+              FROM users u LEFT JOIN commission_tiers ct ON ct.id = u.tier_id
+             WHERE u.id IN ({','.join('?' for _ in partner_ids)}) ORDER BY u.id""", partner_ids,
+    ).fetchall()
+    return {row["partner_id"]: row for row in rows}
+
+
+def _note_tier_change(user, partner_id, old, tier):
+    """The tier decides what every open lead earns, so the journal keeps both."""
+    before = old["name"] if old and old["name"] else "—"
+    before_rate = f"{(old['base_rate'] or 0) if old else 0:g}"
+    audit.log(user, "partner.tier", "partner", str(partner_id),
+              f"tier: {before} ({before_rate}%) → {tier['name']} ({tier['base_rate']:g}%)",
+              detail_key="audit_detail_partner_tier_change",
+              detail_params={"before": before, "before_rate": before_rate,
+                             "tier": tier["name"], "rate": f"{tier['base_rate']:g}"})
+
+
 def update_tier(partner_id, tier_id, user):
     """Change partner's commission tier."""
     partner_id = parse_integer_id(partner_id, N_("Partner ID"))
@@ -222,12 +243,10 @@ def update_tier(partner_id, tier_id, user):
         tier = conn.execute("SELECT * FROM commission_tiers WHERE id=?", (tier_id,)).fetchone()
         if not tier:
             raise ValueError(t("The tier does not exist."))
+        before = _tiers_of(conn, [partner_id])
         conn.execute("UPDATE users SET tier_id=? WHERE id=?", (tier_id, partner_id))
         conn.commit()
-        audit.log(user, "partner.tier", "partner", str(partner_id),
-                  f"tier: {tier['name']} ({tier['base_rate']:g}%)",
-                  detail_key="audit_detail_partner_tier",
-                  detail_params={"tier": tier["name"], "rate": f"{tier['base_rate']:g}"})
+        _note_tier_change(user, partner_id, before.get(partner_id), tier)
         return get_partner_summary(partner_id)
     finally:
         conn.close()
@@ -291,6 +310,7 @@ def bulk_set_tier(partner_ids, tier_id, user):
         tier = conn.execute("SELECT * FROM commission_tiers WHERE id=?", (tier_id,)).fetchone()
         if not tier:
             raise ValueError(t("The tier does not exist."))
+        before = _tiers_of(conn, partner_ids)
         conn.execute(
             f"UPDATE users SET tier_id=? WHERE id IN ({','.join('?' for _ in partner_ids)})",
             [tier_id] + partner_ids
@@ -300,6 +320,9 @@ def bulk_set_tier(partner_ids, tier_id, user):
                   t("Partners: {count} → {tier}", count=len(partner_ids), tier=tier['name']),
                   detail_key="audit_detail_bulk_tier",
                   detail_params={"count": len(partner_ids), "tier": tier["name"]})
+        for partner_id, old in before.items():
+            if old["id"] != tier_id:
+                _note_tier_change(user, partner_id, old, tier)
         return {"processed": len(partner_ids)}
     finally:
         conn.close()

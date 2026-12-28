@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../auth/AuthContext";
 import { AppShell } from "../../components/AppShell";
+import { ExportLink } from "../../components/ExportLink";
 import { BarList } from "../../components/charts/BarList";
 import { DonutChart } from "../../components/charts/DonutChart";
 import { LeadsByMonth, type Month } from "../../components/charts/LeadsByMonth";
@@ -188,10 +189,10 @@ export function AdminAnalyticsPage() {
       area="admin"
       heading={t("nav_analytics")}
       headerActions={
-        <a className="btn btn-secondary btn-sm" href="/api/export/leads" download>
+        <ExportLink of="leads">
           <Download size={14} aria-hidden="true" />
           {t("export_csv")}
-        </a>
+        </ExportLink>
       }
     >
       {loading ? (

@@ -144,6 +144,8 @@ def _dispatch_action(action: str, handler, user, groups: dict, qs: dict, body: d
         return r.partners_list(handler, user)
     if action == "partners_get":
         return r.partners_get(handler, user, int(groups["id"]))
+    if action == "partner_answers":
+        return r.partner_answers(handler, user, int(groups["id"]))
 
     if action == "users_list":
         return r.users_list(handler, user, qs)

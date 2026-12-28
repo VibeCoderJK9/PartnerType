@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { BonusDef, CommissionTier, Lead, LeadStage, PartnerRow } from "../../../api/types";
 import { useAuth } from "../../../auth/AuthContext";
 import { Button, FormField, TextareaInput, TextInput } from "../../../components/FormControls";
@@ -6,6 +6,7 @@ import { Modal } from "../../../components/Modal";
 import { useToast } from "../../../components/Toast";
 import { useI18n } from "../../../i18n";
 import { useLeadLabels } from "../../../leads/labels";
+import { DetailGrid } from "../../../leads/detail";
 import { isAwaiting, messageOf } from "../../../leads/model";
 import { ErrorBox } from "../settings/shared";
 import { PartnerRate } from "./PartnerRate";
@@ -64,6 +65,38 @@ function Funnel({ leads, stages }: { leads: Lead[]; stages: LeadStage[] }) {
         </div>
       ))}
     </div>
+  );
+}
+
+interface Answer {
+  id: number;
+  label: string;
+  label_en: string;
+  value: string;
+}
+
+/** What the partner wrote on the registration form. The decision on the account rests on it. */
+function RegistrationAnswers({ partnerId }: { partnerId: number }) {
+  const { api } = useAuth();
+  const { t } = useI18n();
+  const labels = useLeadLabels();
+  const [answers, setAnswers] = useState<Answer[]>([]);
+  useEffect(() => {
+    let active = true;
+    api.get<{ answers?: Answer[] }>(`/api/partners/${partnerId}/answers`)
+      .then((data) => { if (active) setAnswers(data.answers ?? []); }).catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [api, partnerId]);
+  if (!answers.length) return null;
+  return (
+    <>
+      <div className="hub-section-title">{t("pd_section_answers")}</div>
+      <div id="pd-answers">
+        <DetailGrid rows={answers.map((answer) => ({ label: labels.own(answer.label, answer.label_en), value: answer.value }))} />
+      </div>
+    </>
   );
 }
 
@@ -133,6 +166,8 @@ export function PartnerDetails({ partner, leads, stages, tiers, bonuses, onRate,
           <a className="btn btn-secondary btn-sm" href={`tel:${partner.phone.replace(/[^+0-9]/g, "")}`}>{t("zadzwon")}</a>
         ) : null}
       </div>
+
+      <RegistrationAnswers partnerId={partner.id} />
 
       <div className="hub-section-title">{t("pd_section_progress")}</div>
       <Figures leads={leads} stages={stages} />

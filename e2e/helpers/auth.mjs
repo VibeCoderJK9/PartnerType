@@ -65,16 +65,15 @@ export async function switchLanguage(page, lang) {
 }
 
 /**
- * Sign in via the real login form (`index.html`), selecting the requested
- * door ('producent' or 'partner') and language ('pl' or 'en').
+ * Sign in via the real login form (`index.html`), in the
+ * requested language ('pl' or 'en'). `door` ('producent' or 'partner') names
+ * the panel the account opens.
  */
 export async function login(page, { door, email, password, lang }) {
   await page.goto('/index.html', { waitUntil: 'domcontentloaded' });
   await expect(page.locator('#auth-form')).toBeVisible();
   await switchLanguage(page, lang);
 
-  const tabId = door === 'partner' ? '#tab-partner' : '#tab-producent';
-  await page.locator(tabId).click();
   await page.locator('#auth-email').fill(email);
   await page.locator('#auth-password').fill(password);
 

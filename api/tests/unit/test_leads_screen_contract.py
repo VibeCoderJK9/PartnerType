@@ -123,7 +123,7 @@ def test_partner_moves_stage(admin_user, partner_user, lead):
 
 def test_admin_corrections_win_and_reopening(admin_user, lead):
     current = _accepted(admin_user, lead)
-    for name in ("rate", "rate_clear", "commission"):
+    for name in ("rate", "rate_clear", "deal_value", "commission"):
         body = {**WRITES[name], **_envelope(current, name)}
         current = _ok(leads.handle_update(None, admin_user, lead["id"], body))["lead"]
     body = {"status": _stage("win"), **_envelope(current, "win")}

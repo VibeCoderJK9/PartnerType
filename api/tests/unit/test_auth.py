@@ -27,7 +27,7 @@ class TestLoginTracer:
         assert len(token) == 64
 
     def test_login_rejects_wrong_role(self, partner_user):
-        with pytest.raises(ValueError, match="rola"):
+        with pytest.raises(ValueError, match="Nieprawidłowy e-mail lub hasło"):
             login(partner_user["email"], partner_user["plain_password"], "admin")
 
 
@@ -43,11 +43,11 @@ class TestLoginValidation:
             login(partner_user["email"], "", "partner")
 
     def test_login_rejects_wrong_password(self, partner_user):
-        with pytest.raises(ValueError, match="rola"):
+        with pytest.raises(ValueError, match="Nieprawidłowy e-mail lub hasło"):
             login(partner_user["email"], "WrongPassword!", "partner")
 
     def test_login_treats_an_over_long_password_as_a_wrong_one(self, partner_user):
-        with pytest.raises(ValueError, match="rola"):
+        with pytest.raises(ValueError, match="Nieprawidłowy e-mail lub hasło"):
             login(partner_user["email"], "x" * 100, "partner")
 
     def test_login_rejects_inactive_user(self, test_db_path):
@@ -66,7 +66,7 @@ class TestLoginValidation:
         finally:
             conn.close()
 
-        with pytest.raises(ValueError, match="rola"):
+        with pytest.raises(ValueError, match="Nieprawidłowy e-mail lub hasło"):
             login(email, password, "partner")
 
 

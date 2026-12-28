@@ -16,7 +16,7 @@ function AuthProbe() {
   return (
     <div>
       <span data-testid="user">{user ? `${user.name}:${user.role}` : "anon"}</span>
-      <button onClick={() => void login("partner", "p@example.test", "secret")}>Sign in</button>
+      <button onClick={() => void login("p@example.test", "secret")}>Sign in</button>
       <button onClick={() => void logout()}>Sign out</button>
     </div>
   );

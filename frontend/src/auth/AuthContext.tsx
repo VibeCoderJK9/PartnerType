@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ApiError, createApiClient, type ApiClient } from "../api/client";
-import type { LoginDoor, LoginResponse, User, UserRole } from "../api/types";
+import type { LoginResponse, User, UserRole } from "../api/types";
 import { useI18n } from "../i18n";
 
 const STAFF_ROLES: ReadonlySet<UserRole> = new Set(["admin", "manager", "observer"]);
@@ -44,7 +44,7 @@ export interface AuthContextValue {
   loading: boolean;
   mfaSetupRequired: boolean;
   api: ApiClient;
-  login: (door: LoginDoor, email: string, password: string) => Promise<LoginResponse>;
+  login: (email: string, password: string) => Promise<LoginResponse>;
   completeMfaLogin: (challenge: string, code: string) => Promise<LoginResponse>;
   logout: () => Promise<void>;
   logoutAll: () => Promise<void>;
@@ -106,11 +106,10 @@ export function AuthProvider({
   }, [refreshUser, skipInitialLoad]);
 
   const login = useCallback(
-    async (door: LoginDoor, email: string, password: string): Promise<LoginResponse> => {
+    async (email: string, password: string): Promise<LoginResponse> => {
       const resp = await api.post<LoginResponse>("/api/auth/login", {
         email,
         password,
-        role: door,
       });
       if (resp.user) {
         setUser(resp.user);

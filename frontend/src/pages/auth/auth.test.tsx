@@ -34,13 +34,13 @@ function buildApi(routes: Record<string, (body?: unknown) => { status?: number; 
 }
 
 describe("Auth, registration, password reset, and OAuth consent pages", () => {
-  it("signs in through partner door and navigates to /partner/dashboard", async () => {
+  it("signs a partner in on the one form everybody uses", async () => {
     const user = userEvent.setup();
     const { api } = buildApi({
       "GET /api/auth/me": () => ({ status: 401, data: { error: "Unauthorized" } }),
       "GET /api/branding": () => ({ data: { company_name: "PartnerType", logo_version: null } }),
       "POST /api/auth/login": (body) => {
-        expect(body).toEqual({ email: "p@test.pl", password: "Password123!", role: "partner" });
+        expect(body).toEqual({ email: "p@test.pl", password: "Password123!" });
         return { data: { user: { id: 2, email: "p@test.pl", name: "Pat", role: "partner" } } };
       },
     });
@@ -60,7 +60,7 @@ describe("Auth, registration, password reset, and OAuth consent pages", () => {
       </MemoryRouter>,
     );
 
-    await user.click(document.getElementById("tab-partner") as HTMLElement);
+    expect(screen.queryByRole("button", { name: "Partner" })).toBeNull();
     await user.type(document.getElementById("auth-email") as HTMLElement, "p@test.pl");
     await user.type(document.getElementById("auth-password") as HTMLElement, "Password123!");
     await user.click(document.getElementById("login-btn") as HTMLElement);

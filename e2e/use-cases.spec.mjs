@@ -246,6 +246,7 @@ test.describe('Stories of a producer and its partners', () => {
     row = await orders();
     await expect(row).toContainText(t(lang, 'aff_partial_info'));
     await visit(admin, '/admin/leads');
+    await admin.locator('#leads-search').fill(order.orderId);
     await admin.locator('#leads-tbody tr', { hasText: order.orderId }).first().click();
     await admin.locator('#modal-commission').fill('35');
     await admin.locator('#save-commission-btn').click();

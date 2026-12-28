@@ -5,6 +5,7 @@ Auto-creates notifications on lead status changes.
 """
 
 import json
+import logging
 import re
 
 from api.db import get_conn
@@ -16,6 +17,8 @@ from api.validation import (
     parse_required_string,
 )
 from api.i18n import N_, t
+
+logger = logging.getLogger(__name__)
 
 TYPES = ("info", "success", "warning", "error")
 _SAFE_LINK_RE = re.compile(
@@ -141,6 +144,24 @@ def notify_partner_lead_submitted(user_id, lead_id, client_name):
             {"client": client_name, "lead": lead_id},
         ),
     )
+
+
+def shortened(text, limit=200):
+    """A person's own words, cut to what a notification has room for."""
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def quietly(tell, *args, **kwargs):
+    """Tell somebody about a change that is already saved.
+
+    A failure is logged by its type only (the text may carry customer data):
+    it must not turn a saved change into an error on the screen.
+    """
+    try:
+        tell(*args, **kwargs)
+    except Exception as exc:
+        logger.warning("Notification failed after a saved change: type=%s", type(exc).__name__)
 
 
 def notify_all_admins(type_: str, title: str, body: str = "", link: str = "",

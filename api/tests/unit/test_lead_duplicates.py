@@ -7,7 +7,10 @@ duplicate-identity queueing behavior added to api/leads.py::create_lead. Uses th
 import pytest
 
 from api.db import get_conn
-from api.leads import create_lead, precheck_duplicate
+from api.leads import create_lead, precheck_duplicate, update_lead
+from api.postgres import user_context
+from api.settings_api import set_many
+from api.tests.lead_steps import close_as_partner, decide, reopen, stage
 from api.validation import parse_nip, parse_website
 
 
@@ -180,6 +183,123 @@ class TestDuplicateQueueing:
     ):
         with pytest.raises(ValueError, match="NIP"):
             create_lead(partner_user, _lead_data(nip="1234567890"))
+
+
+# ─── The queue follows the leads that are still alive ───────────────────────
+
+def _place(lead_id):
+    conn = get_conn()
+    try:
+        return conn.execute(
+            "SELECT queue_position FROM leads WHERE id = ?", (lead_id,)).fetchone()["queue_position"]
+    finally:
+        conn.close()
+
+
+NIP = "1111111111"
+
+
+class TestQueueMovesUp:
+    def test_the_next_partner_takes_the_place_of_a_rejected_lead(
+        self, admin_user, partner_user, partner_user_bronze
+    ):
+        first = create_lead(partner_user, _lead_data(nip=NIP))
+        second = create_lead(partner_user_bronze, _lead_data(nip=NIP))
+        third = create_lead(_third_partner(), _lead_data(nip=NIP))
+
+        decide(first["id"], admin_user, "reject", "Znamy tego klienta.")
+
+        assert (_place(second["id"]), _place(third["id"])) == (1, 2)
+
+    def test_undoing_the_rejection_gives_every_partner_the_old_place_back(
+        self, admin_user, partner_user, partner_user_bronze
+    ):
+        first = create_lead(partner_user, _lead_data(nip=NIP))
+        second = create_lead(partner_user_bronze, _lead_data(nip=NIP))
+        decide(first["id"], admin_user, "reject", "Pomyłka.")
+
+        decide(first["id"], admin_user, "undo_reject")
+
+        assert (_place(first["id"]), _place(second["id"])) == (1, 2)
+
+    def test_a_deal_lost_by_the_partner_himself_frees_the_client(
+        self, admin_user, partner_user, partner_user_bronze
+    ):
+        first = create_lead(partner_user, _lead_data(nip=NIP))
+        second = create_lead(partner_user_bronze, _lead_data(nip=NIP))
+        decide(first["id"], admin_user, "accept")
+
+        # The partner's own context: row-level security hides the other lead from him.
+        with user_context(partner_user):
+            close_as_partner(first["id"], partner_user, "lose")
+
+        assert _place(second["id"]) == 1
+
+    def test_a_deal_lost_by_the_vendor_frees_the_client(
+        self, admin_user, partner_user, partner_user_bronze
+    ):
+        first = create_lead(partner_user, _lead_data(nip=NIP))
+        second = create_lead(partner_user_bronze, _lead_data(nip=NIP))
+        decide(first["id"], admin_user, "accept")
+
+        update_lead(first["id"], admin_user, {"status": stage("lose")})
+
+        assert _place(second["id"]) == 1
+        assert create_lead(_third_partner(), _lead_data(nip=NIP))["queue_position"] == 2
+
+    def test_reopening_a_lost_deal_takes_the_place_back(
+        self, admin_user, partner_user, partner_user_bronze
+    ):
+        first = create_lead(partner_user, _lead_data(nip=NIP))
+        second = create_lead(partner_user_bronze, _lead_data(nip=NIP))
+        decide(first["id"], admin_user, "accept")
+        update_lead(first["id"], admin_user, {"status": stage("lose")})
+
+        reopen(first["id"], admin_user, "Klient wrócił.")
+
+        assert (_place(first["id"]), _place(second["id"])) == (1, 2)
+
+    def test_a_deal_with_its_commission_recorded_keeps_its_place(
+        self, admin_user, partner_user, partner_user_bronze
+    ):
+        first = create_lead(partner_user, _lead_data(nip=NIP))
+        second = create_lead(partner_user_bronze, _lead_data(nip=NIP))
+        decide(second["id"], admin_user, "accept")
+        update_lead(second["id"], admin_user, {"status": stage("win")})
+
+        decide(first["id"], admin_user, "reject", "Klient kupił od drugiego partnera.")
+
+        assert _place(second["id"]) == 2
+
+    def test_only_the_first_partner_policy_admits_the_client_after_a_lost_deal(
+        self, admin_user, partner_user, partner_user_bronze
+    ):
+        set_many({"lead_duplicate_policy": "reject"}, admin_user)
+        first = create_lead(partner_user, _lead_data(nip=NIP))
+        decide(first["id"], admin_user, "accept")
+        update_lead(first["id"], admin_user, {"status": stage("lose")})
+
+        assert create_lead(partner_user_bronze, _lead_data(nip=NIP))["queue_position"] == 1
+
+
+class TestSharedDomain:
+    def test_two_firms_with_their_own_nips_on_one_domain_are_two_clients(
+        self, partner_user, partner_user_bronze
+    ):
+        create_lead(partner_user, _lead_data(nip=NIP, website="gov.pl/web/finanse"))
+
+        other = create_lead(
+            partner_user_bronze, _lead_data(nip="5260250274", website="gov.pl/web/zdrowie"))
+
+        assert other["queue_position"] == 1
+
+    def test_a_lead_without_a_nip_is_still_recognised_by_its_domain(
+        self, partner_user, partner_user_bronze
+    ):
+        create_lead(partner_user, _lead_data(nip=NIP, website="nova-sklep.pl"))
+
+        assert create_lead(
+            partner_user_bronze, _lead_data(website="nova-sklep.pl"))["queue_position"] == 2
 
 
 class TestHumanFieldNamesInErrors:

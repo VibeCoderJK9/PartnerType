@@ -149,7 +149,7 @@ describe("Analytics", () => {
     expect(tile("Conversion")).toHaveTextContent("accepted: 5");
     expect(tile("Active partners")).toHaveTextContent("4");
     expect(screen.getByText("Partner channel health")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Export CSV" })).toHaveAttribute("href", "/api/export/leads");
+    expect(screen.getByRole("link", { name: "Export CSV" })).toHaveAttribute("href", "/api/export/leads?lang=en");
   });
 
   it("says why the time to a first lead is missing when leads are older than the accounts", async () => {

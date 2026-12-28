@@ -279,6 +279,34 @@ describe("Admin leads list", () => {
     expect(el("bulk-result")).toHaveTextContent("Saved: 1. Not saved: 1. Skipped: 0.");
   });
 
+  it("asks before a bulk acceptance brings rejected leads back", async () => {
+    const turned = { ...contract.row, id: "LD-002", company: "Second", registration_status: "rejected" };
+    const { user, written } = show("admin", {
+      routes: { "GET /api/leads": { ...contract.list, total: 2, leads: [contract.row, turned] } },
+    });
+    await rowOf("Second");
+    await user.click(el("select-all-cb"));
+    await user.click(el("bulk-accept-btn"));
+    expect(await screen.findByText(/Rejected leads among the selected: 1/)).toBeInTheDocument();
+    await user.click(el("ask-no"));
+    expect(written()).toHaveLength(0);
+    await user.click(el("bulk-accept-btn"));
+    await user.click(await waitFor(() => el("ask-yes")));
+    await waitFor(() => expect(written()).toHaveLength(1));
+    expect(written()[0]?.body).toMatchObject({ action: "accept" });
+  });
+
+  it("exports the leads the filters show", async () => {
+    const { user } = show("admin");
+    await rowOf("Acme Cloud");
+    const link = () => screen.getByRole("link", { name: "Export CSV" }).getAttribute("href") ?? "";
+    await user.click(screen.getByRole("button", { name: "Filters" }));
+    await user.selectOptions(el("filter-status"), "accepted");
+    await waitFor(() => expect(link()).toContain("registration_status=accepted"));
+    expect(link()).toMatch(/^\/api\/export\/leads\?/);
+    expect(link()).not.toMatch(/page|sort/);
+  });
+
   it("keeps the same operation ids when a bulk request is repeated after a lost answer", async () => {
     let fail = true;
     const { user, written } = show("admin", {
@@ -340,6 +368,47 @@ describe("Admin lead detail", () => {
     await waitFor(() => expect(written()[0]).toMatchObject({
       method: "PATCH", path: URL_OF, body: { status: "offer", ...envelope("stage-offer", 3) },
     }));
+  });
+
+  it("asks for the final value before a win and sends both together", async () => {
+    const { user, written } = show("admin", { lead: ACCEPTED });
+    await openAdminLead(user);
+    await user.click(screen.getByRole("button", { name: "Move to: Won" }));
+    expect(written()).toHaveLength(0);
+    expect(el("lead-win-value")).toHaveValue(contract.detail.value);
+    await user.clear(el("lead-win-value"));
+    expect(el("lead-win-confirm-btn")).toBeDisabled();
+    await user.type(el("lead-win-value"), "12500");
+    await user.click(el("lead-win-confirm-btn"));
+    await waitFor(() => expect(written()[0]).toMatchObject({
+      method: "PATCH", path: URL_OF, body: { status: "won", ...writes.deal_value, ...envelope("stage-won", 3) },
+    }));
+  });
+
+  it("closes a deal with a recorded commission without asking for its value", async () => {
+    const { user, written } = show("admin", { lead: { ...ACCEPTED, commission: 700 } });
+    await openAdminLead(user);
+    expect(document.getElementById("modal-value")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Move to: Won" }));
+    await waitFor(() => expect(written()[0]?.body).toEqual({ status: "won", ...envelope("stage-won", 3) }));
+  });
+
+  it("corrects the value of an open deal", async () => {
+    const { user, written } = show("admin", { lead: ACCEPTED });
+    await openAdminLead(user);
+    expect(el("save-value-btn")).toBeDisabled();
+    await user.clear(el("modal-value"));
+    await user.type(el("modal-value"), "12500");
+    await user.click(el("save-value-btn"));
+    await waitFor(() => expect(written()[0]).toMatchObject({
+      method: "PATCH", path: URL_OF, body: { ...writes.deal_value, ...envelope("value-12500", 3) },
+    }));
+  });
+
+  it("keeps the value of a closed or rejected deal as it is", async () => {
+    const { user } = show("admin", { lead: { ...ACCEPTED, status: "won" } });
+    await openAdminLead(user);
+    expect(document.getElementById("modal-value")).toBeNull();
   });
 
   it("offers no stage move before the decision", async () => {
@@ -737,6 +806,36 @@ describe("New lead", () => {
     await user.tab();
     await screen.findByText("submission 2 — 50% commission");
     expect(sent.find((s) => s.path === "/api/leads/precheck")?.body).toEqual({ nip: writes.precheck.nip, website: "" });
+  });
+
+  it.each(["526-025-02-74", "PL 526 025 02 74"])("recognises a client by the tax number written as %s", async (typed) => {
+    const { user, sent } = show("new", { routes: { "POST /api/leads/precheck": contract.precheck } });
+    await waitFor(() => expect(el("lead-product")).toBeEnabled());
+    await user.type(el("lead-nip"), typed);
+    await user.tab();
+    await screen.findByText("submission 2 — 50% commission");
+    expect(sent.find((s) => s.path === "/api/leads/precheck")?.body).toEqual({ nip: "5260250274", website: "" });
+  });
+
+  it("recognises a client by the website and forgets the answer with it", async () => {
+    const { user, sent } = show("new", { routes: { "POST /api/leads/precheck": contract.precheck } });
+    await waitFor(() => expect(el("lead-product")).toBeEnabled());
+    await user.type(el("lead-website"), writes.precheck.website);
+    await user.tab();
+    await screen.findByText("submission 2 — 50% commission");
+    expect(sent.find((s) => s.path === "/api/leads/precheck")?.body).toEqual({ nip: "", website: writes.precheck.website });
+    await user.clear(el("lead-website"));
+    await user.tab();
+    await waitFor(() => expect(screen.queryByText("submission 2 — 50% commission")).toBeNull());
+  });
+
+  it("promises no place and no commission where the client is closed to others", async () => {
+    const { user } = show("new", { routes: { "POST /api/leads/precheck": { ...contract.precheck, policy: "reject" } } });
+    await fill(user);
+    await screen.findByText("The vendor is currently not accepting duplicate client submissions.");
+    expect(screen.queryByText(/submission 2/)).toBeNull();
+    expect(document.getElementById("commission-preview")).toBeNull();
+    expect(el("submit-lead-btn")).toBeDisabled();
   });
 
   it("sends the body the server accepts and checks for duplicates first", async () => {

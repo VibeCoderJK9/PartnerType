@@ -177,17 +177,19 @@ def _dummy_hash() -> bytes:
 
 # ─── CORE ─────────────────────────────────────────────────────────────────────
 
-def login(email: str, password: str, role: str, ip: str = ""):
+def login(email: str, password: str, role: str = None, ip: str = ""):
     """
     Validate credentials, create session, return token + user dict.
 
-    `role` is the login door the form offered -- "producent" or "partner" --
-    or, for older callers, a single concrete role name. See LOGIN_DOORS.
+    `role` is optional: an address belongs to one account, so the account says
+    where its owner goes. A caller may still name a login door ("producent" or
+    "partner") or a single role to accept only those. See LOGIN_DOORS.
 
     Returns (user_dict, token) on success, raises ValueError on failure.
     """
-    if not isinstance(email, str) or not isinstance(password, str) or not isinstance(role, str):
-        raise ValueError(t("Invalid e-mail, password or role."))
+    if (not isinstance(email, str) or not isinstance(password, str)
+            or not isinstance(role, (str, type(None)))):
+        raise ValueError(t("Invalid e-mail or password."))
     # One spelling of the address for the lookup, the failure count and the
     # failure record alike: recording " victim@x.pl" while counting
     # "victim@x.pl" would let surrounding spaces dodge the per-account limit.
@@ -195,9 +197,9 @@ def login(email: str, password: str, role: str, ip: str = ""):
     if not email or not password:
         raise ValueError(t("E-mail and password are required."))
 
-    roles = resolve_login_roles(role)
+    roles = KNOWN_ROLES if role is None else resolve_login_roles(role)
     if not roles:
-        raise ValueError(t("Invalid e-mail, password or role."))
+        raise ValueError(t("Invalid e-mail or password."))
 
     conn = get_conn()
     try:
@@ -216,7 +218,7 @@ def login(email: str, password: str, role: str, ip: str = ""):
         if len(password.encode()) > 72:
             bcrypt.checkpw(b"", _dummy_hash())
             _record_attempt(conn, email, ip, False)
-            raise ValueError(t("Invalid e-mail, password or role."))
+            raise ValueError(t("Invalid e-mail or password."))
 
         placeholders = ",".join("?" for _ in roles)
         user = conn.execute(
@@ -237,11 +239,11 @@ def login(email: str, password: str, role: str, ip: str = ""):
                 raise ValueError(t(
                     "Your account is waiting for the vendor's approval. You can sign in once it is active."))
             _record_attempt(conn, email, ip, False)
-            raise ValueError(t("Invalid e-mail, password or role."))
+            raise ValueError(t("Invalid e-mail or password."))
 
         if not bcrypt.checkpw(password.encode(), user["password"].encode()):
             _record_attempt(conn, email, ip, False)
-            raise ValueError(t("Invalid e-mail, password or role."))
+            raise ValueError(t("Invalid e-mail or password."))
 
         from api import mfa
 
@@ -345,7 +347,7 @@ def complete_mfa_login(challenge: str, code: str, ip: str = ""):
         ).fetchone()
         if user is None:
             conn.commit()
-            raise ValueError(t("Invalid e-mail, password or role."))
+            raise ValueError(t("Invalid e-mail or password."))
         token = _issue_session(conn, user)
         conn.execute("DELETE FROM login_attempts WHERE email = ?", (user["email"],))
         conn.commit()
@@ -427,9 +429,9 @@ def handle_login(handler, body: dict):
     # and never reaches the audit entry as anything but text.
     email    = body.get("email", "")
     password = body.get("password", "")
-    role     = body.get("role", "")
+    role     = body.get("role")
     email = email if isinstance(email, str) else ""
-    role = role if isinstance(role, str) else ""
+    role = role if isinstance(role, (str, type(None))) else ""
     # A control character (a NUL above all) cannot occur in a real address and
     # would break the text parameters of the throttle query, the lookup and the
     # audit entry alike. Such an address is no address: refuse it like any other

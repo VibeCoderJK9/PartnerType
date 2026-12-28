@@ -234,3 +234,31 @@ class TestAnswers:
         # Keeping answers to a question nobody can see any more would be
         # personal data with no purpose left.
         assert self._answers_for("marek@test.pl") == []
+
+    @pytest.mark.parametrize("reader", ["admin_user", "manager_user"])
+    def test_staff_read_the_answers_of_an_applicant(self, call_api, admin_user, request, reader):
+        field_id = self._active_field(call_api, admin_user)
+        call_api("POST", "/api/auth/register",
+                 body=_registration(custom_fields={str(field_id): "Zachodniopomorskie"}))
+        applicant = self._applicant_id()
+
+        user = admin_user if reader == "admin_user" else request.getfixturevalue(reader)
+        status, body = call_api("GET", f"/api/partners/{applicant}/answers",
+                                token=_login_token(call_api, user))
+
+        assert status == 200, body
+        assert [answer["value"] for answer in body["answers"]] == ["Zachodniopomorskie"]
+        assert set(body["answers"][0]) == {"id", "label", "label_en", "value"}
+
+    def test_a_partner_cannot_read_anybodys_answers(self, call_api, partner_user):
+        status, _ = call_api("GET", f"/api/partners/{partner_user['id']}/answers",
+                             token=_login_token(call_api, partner_user))
+        assert status == 403
+
+    @staticmethod
+    def _applicant_id():
+        conn = get_conn()
+        try:
+            return conn.execute("SELECT id FROM users WHERE email = 'marek@test.pl'").fetchone()["id"]
+        finally:
+            conn.close()

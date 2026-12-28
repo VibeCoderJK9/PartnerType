@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import type { Lead } from "../../../api/types";
 import { useAuth } from "../../../auth/AuthContext";
+import { useAsk } from "../../../components/Ask";
 import { Button, FormField, TextareaInput } from "../../../components/FormControls";
 import { Modal } from "../../../components/Modal";
 import { useToast } from "../../../components/Toast";
@@ -21,6 +22,7 @@ export function BulkBar({ leads, onClear, onDone }: {
   const { api } = useAuth();
   const { t, plural } = useI18n();
   const { showToast } = useToast();
+  const ask = useAsk();
   const [busy, setBusy] = useState(false);
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
@@ -65,6 +67,11 @@ export function BulkBar({ leads, onClear, onDone }: {
     }
   }
 
+  async function accept() {
+    const rejected = leads.filter((lead) => lead.registration_status === "rejected").length;
+    if (!rejected || (await ask({ text: t("bulk_accept_rejected", { count: rejected }), action: t("al_confirm") }))) await run("accept");
+  }
+
   function reject() {
     const message = reason.trim();
     if (!message) setError(t("bulk_reason_required"));
@@ -83,7 +90,7 @@ export function BulkBar({ leads, onClear, onDone }: {
       {leads.length ? (
         <div className="bulk-bar visible">
           <div className="bulk-bar-count"><span>{leads.length}</span><b>{plural(leads.length, "bulk_selected_noun")}</b></div>
-          <button id="bulk-accept-btn" type="button" className="bulk-btn bulk-btn-accept" disabled={busy} onClick={() => void run("accept")}>
+          <button id="bulk-accept-btn" type="button" className="bulk-btn bulk-btn-accept" disabled={busy} onClick={() => void accept()}>
             {t("al_confirm")}
           </button>
           <button id="bulk-reject-btn" type="button" className="bulk-btn bulk-btn-reject" disabled={busy} onClick={() => setRejecting(true)}>

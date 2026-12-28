@@ -277,6 +277,9 @@
     "rate_clear": {
       "commission_override_pct": null
     },
+    "deal_value": {
+      "value": 12500
+    },
     "commission": {
       "commission": 750
     },
