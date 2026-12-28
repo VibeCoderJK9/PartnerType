@@ -61,6 +61,7 @@ All notable changes to this project are documented here. The format follows
   browser suite runs on every pull request in Polish and English.
 - Pull request titles follow Conventional Commits, and a check on every pull request reads them. Release
   notes group the merged pull requests by label (`.github/release.yml`); each release has a milestone.
+- `AGENTS.md` tells coding agents how to ship a change and a release; `CLAUDE.md` points Claude Code to it.
 
 ## [0.3.1] - 2026-12-27
 

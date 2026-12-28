@@ -56,6 +56,8 @@ you touched: `./scripts/test-focused.sh api/tests/unit/test_users.py`.
 
 ## Pull requests
 
+Working with an AI coding agent? It follows [AGENTS.md](AGENTS.md), the short version of this page.
+
 1. Fork, create a branch, make focused commits.
 2. Run the tests above.
 3. Open a pull request and fill in the template.
