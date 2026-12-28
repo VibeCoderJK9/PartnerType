@@ -244,6 +244,23 @@ describe("Partner details", () => {
     expect(el("panel-awards")).toHaveTextContent(/Reward.*500/);
   });
 
+  it("shows what the partner answered when registering", async () => {
+    const { modal } = await open({ routes: { "GET /api/partners/2/answers": { answers: [
+      { id: 1, label: "Region działania", label_en: "Region", value: "Mazowsze" },
+      { id: 2, label: "Liczba handlowców", label_en: "", value: "12" },
+    ] } } });
+    const box = await waitFor(() => el("pd-answers"));
+    expect(within(modal).getByText("Registration answers")).toBeInTheDocument();
+    expect(box).toHaveTextContent("RegionMazowsze");
+    expect(box).toHaveTextContent("Liczba handlowców12");
+  });
+
+  it("says nothing about registration where there were no questions", async () => {
+    await open({ routes: { "GET /api/partners/2/answers": { answers: [] } } });
+    await within(el("pd-rate")).findByLabelText("Certificate");
+    expect(document.getElementById("pd-answers")).toBeNull();
+  });
+
   it("saves the edited details and reads the list again", async () => {
     const { user, written, reads } = await open();
     await user.clear(el("pd-company"));

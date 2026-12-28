@@ -12,7 +12,7 @@ and an audit entry on every mutation.
 """
 from datetime import datetime
 
-from api.authz import can_configure
+from api.authz import can_configure, is_staff
 from api.db import get_conn
 from api import audit
 from api.validation import (
@@ -214,7 +214,7 @@ def get_answers(user_id):
     conn = get_conn()
     try:
         rows = conn.execute(
-            """SELECT rf.id, rf.label, v.value
+            """SELECT rf.id, rf.label, rf.label_en, v.value
                  FROM registration_field_values v
                  JOIN registration_fields rf ON rf.id = v.field_id
                 WHERE v.user_id = ?
@@ -230,6 +230,13 @@ def get_answers(user_id):
 
 def handle_list(handler, user, qs):
     return 200, {"fields": get_all()}
+
+
+def handle_answers(handler, user, partner_id):
+    """What an applicant wrote on the registration form, for whoever decides on the account."""
+    if not is_staff(user):
+        return 403, {"error": t("Access denied.")}
+    return 200, {"answers": get_answers(partner_id)}
 
 
 def handle_public_list(handler, qs):

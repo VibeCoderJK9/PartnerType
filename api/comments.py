@@ -4,6 +4,7 @@ CRUD for threaded comments on leads.
 """
 from datetime import datetime
 from api import audit
+from api import notifications as notif
 from api.authz import can_read_leads, is_staff
 from api.db import get_conn
 from api.validation import parse_required_string
@@ -74,7 +75,7 @@ def create_comment(lead_id: str, user: dict, body: str, is_internal: bool = Fals
     # Verify lead exists and user has access
     conn = get_conn()
     try:
-        lead = conn.execute("SELECT partner_id FROM leads WHERE id=?", (lead_id,)).fetchone()
+        lead = conn.execute("SELECT partner_id, client_name FROM leads WHERE id=?", (lead_id,)).fetchone()
         if not lead:
             raise ValueError(t("The lead does not exist."))
         if user["role"] == "partner" and lead["partner_id"] != user["id"]:
@@ -92,9 +93,26 @@ def create_comment(lead_id: str, user: dict, body: str, is_internal: bool = Fals
             JOIN users u ON u.id = lc.user_id
             WHERE lc.id = ?
         """, (cursor.lastrowid,)).fetchone()  # the author is the caller: his own row
-        return dict(row)
     finally:
         conn.close()
+    if not is_internal:
+        notif.quietly(_tell_the_other_side, lead_id, lead, user, body)
+    return dict(row)
+
+
+def _tell_the_other_side(lead_id, lead, author, body):
+    """The partner hears about the vendor's comment, the vendor about the partner's.
+    An internal note is for the vendor's team only and is never announced."""
+    said = {"client": lead["client_name"], "author": author.get("name") or "", "text": notif.shortened(body)}
+    notice = (
+        "info", t("New comment: {client}", client=notif.quoted(said["client"])),
+        t("{author}: {comment}", author=said["author"], comment=said["text"]), f"leads.html?lead={lead_id}",
+    )
+    keys = {"title_key": "ntf_comment_title", "body_key": "ntf_comment_body", "params": said}
+    if is_staff(author):
+        notif.create_notification(lead["partner_id"], *notice, **keys)
+    else:
+        notif.notify_all_admins(*notice, **keys)
 
 
 def delete_comment(comment_id: int, user: dict):

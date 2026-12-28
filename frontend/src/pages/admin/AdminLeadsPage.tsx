@@ -3,6 +3,7 @@ import { useLocation, useSearchParams } from "react-router-dom";
 import type { Lead, LeadDetail, LeadStage, User } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import { AppShell } from "../../components/AppShell";
+import { ExportLink } from "../../components/ExportLink";
 import { Button, Card, EmptyState } from "../../components/FormControls";
 import { Modal } from "../../components/Modal";
 import { useToast } from "../../components/Toast";
@@ -61,10 +62,12 @@ export function AdminLeadsPage() {
   const staff = user?.role === "admin" || user?.role === "manager";
   const linkedLead = params.get("lead") ?? params.get("lead_id");
 
+  const given = useMemo(() => new URLSearchParams(
+    Object.entries(filters).map(([key, value]) => [key, value.trim()]).filter(([, value]) => value),
+  ).toString(), [filters]);
   const query = useMemo(() => {
-    const given = Object.entries(filters).map(([key, value]) => [key, value.trim()]).filter(([, value]) => value);
-    return new URLSearchParams([...given, ["sort", sort.sort], ["dir", sort.dir], ["page", String(page)], ["per_page", String(PER_PAGE)]]).toString();
-  }, [filters, sort, page]);
+    return new URLSearchParams([...new URLSearchParams(given), ["sort", sort.sort], ["dir", sort.dir], ["page", String(page)], ["per_page", String(PER_PAGE)]]).toString();
+  }, [given, sort, page]);
 
   // Answers can arrive out of order; only the newest question counts.
   const load = useCallback(async () => {
@@ -188,7 +191,7 @@ export function AdminLeadsPage() {
   return (
     <AppShell area="admin" heading={t("leady")} headerActions={(
       <div className="action-row">
-        <a className="btn btn-secondary btn-sm" href="/api/export/leads" download>{t("export_csv")}</a>
+        <ExportLink of="leads" filters={given}>{t("export_csv")}</ExportLink>
         {user?.role === "admin" ? (
           <Button id="assign-lead-btn" size="sm" onClick={() => setAssigning(true)}>{t("assign_lead_btn")}</Button>
         ) : null}

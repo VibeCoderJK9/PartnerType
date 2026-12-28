@@ -153,6 +153,7 @@
   flex-wrap: wrap;
 }
 
+.partner-detail .lead-decision { margin: 16px 0 24px; }
 .partner-detail .detail-section { margin-bottom: 24px; }
 .partner-detail .detail-section:last-of-type { margin-bottom: 0; }
 .partner-detail .detail-section-title {
@@ -168,22 +169,22 @@
 
 /* Two columns on a desktop, stacked on a phone. `dt`/`dd` rather than a table:
    these are label/value pairs, not rows of a dataset. */
-.partner-detail .detail-grid {
+.detail-grid {
   display: grid;
   grid-template-columns: minmax(120px, 34%) 1fr;
   gap: 8px 16px;
   margin: 0;
 }
 @media (max-width: 480px) {
-  .partner-detail .detail-grid { grid-template-columns: 1fr; gap: 2px 0; }
-  .partner-detail .detail-grid .detail-dd { margin-bottom: 10px; }
+  .detail-grid { grid-template-columns: 1fr; gap: 2px 0; }
+  .detail-grid .detail-dd { margin-bottom: 10px; }
 }
-.partner-detail .detail-dt {
+.detail-dt {
   font-size: 13px;
   color: var(--text-tertiary);
   overflow-wrap: anywhere;
 }
-.partner-detail .detail-dd {
+.detail-dd {
   margin: 0;
   font-size: 14px;
   color: var(--text-primary);

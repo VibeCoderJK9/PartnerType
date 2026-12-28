@@ -13,6 +13,7 @@ import logging
 import uuid
 from email.utils import formataddr
 from pathlib import Path
+from urllib.parse import quote
 from api import email_layout, lead_stages
 from api.branding import logo as _producer_logo
 from api.config import secret
@@ -258,25 +259,63 @@ def _status_name(status):
     return english or stage.get("name") or str(status), "warning"
 
 
+def panel_url(path: str) -> str:
+    """An address in the panel, from the configured base URL only, never the Host header."""
+    base = os.environ.get("PARTNERTYPE_BASE_URL", "").strip()
+    if not base.startswith(("http://", "https://")):
+        base = "http://localhost:8000"
+    return base.rstrip("/") + path
+
+
 def send_lead_status_changed(partner_email: str, partner_name: str,
                               lead_id: str, client_name: str,
-                              status: str, commission=None):
+                              status: str, commission=None, *, company: str = "", message: str = ""):
+    """The vendor's decision or a closed sale. `message` is the vendor's reason
+    for a rejection, or the question behind a request for information."""
     label, badge = _status_name(status)
     rows = [(t("Lead ID"), escape(str(lead_id))), (t("Client"), escape(str(client_name))),
+            *([(t("Client company"), escape(str(company)))] if company else []),
             (t("New status"), _badge(escape(label), badge))]
+    words = t("The vendor's question") if status == "needs_info" else t("Reason")
+    link = panel_url(f"/partner/leads?lead={quote(str(lead_id))}")
+    said = (f'<p><strong>{words}:</strong></p>'
+            f'<p style="white-space:pre-line">{escape(message)}</p>') if message else ""
     if commission:
         rows.append((t("Commission"), f"{format_amount(commission)} {currency()}"))
     content = f"""
     {_hello(escape(str(partner_name)))}
     <p>{t("The status of your lead has changed.")}</p>
     {_rows(rows)}
+    {said}
+    {email_layout.button(t("Open the lead"), link)}
     """
+    text = t("Lead {lead} changed its status to {status}.", lead=lead_id, status=label)
+    if message:
+        text += f"\n\n{words}: {message}"
     return run_in_background(
         send,
         partner_email,
         t("Lead {lead} — status: {status}", lead=lead_id, status=label),
         _base_html(t("Lead status change"), content),
-        t("Lead {lead} changed its status to {status}.", lead=lead_id, status=label),
+        f"{text}\n\n{link}",
+    )
+
+
+def send_account_activated(to: str, name: str):
+    """The vendor accepted the partner's account: from now on it can sign in."""
+    link = panel_url("/index.html")
+    content = f"""
+    {_hello(escape(str(name)))}
+    <p>{t("Your partner account is active. Sign in with your e-mail and the password you chose.")}</p>
+    {email_layout.button(t("Go to sign-in"), link)}
+    """
+    return run_in_background(
+        send,
+        to,
+        t("Your partner account is active"),
+        _base_html(t("Your partner account is active"), content),
+        t("Your partner account is active. Sign in with your e-mail and the password you chose.")
+        + f"\n\n{link}",
     )
 
 

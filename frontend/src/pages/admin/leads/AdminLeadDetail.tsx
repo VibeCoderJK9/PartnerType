@@ -8,8 +8,8 @@ import { useI18n } from "../../../i18n";
 import { DetailGrid, DetailSection, useAnswerRows } from "../../../leads/detail";
 import { RegistrationBadge, useLeadLabels } from "../../../leads/labels";
 import { LeadComments } from "../../../leads/LeadComments";
-import { envelope, isAwaiting, reachableStages, SECTORS } from "../../../leads/model";
-import { RejectForm, RequestInfoForm } from "./DecisionForms";
+import { envelope, isAmount, isAwaiting, reachableStages, SECTORS } from "../../../leads/model";
+import { RejectForm, RequestInfoForm, WinForm } from "./DecisionForms";
 import { ReopenSection } from "./ReopenSection";
 import { leadPath, useLeadWrite } from "./useLeadWrite";
 
@@ -26,11 +26,11 @@ export function AdminLeadDetail({ lead, stages, onLead, onClose }: DetailProps) 
   const { t } = useI18n();
   const labels = useLeadLabels();
   const { busy, write, decide, refresh } = useLeadWrite(onLead);
-  const [form, setForm] = useState<"reject" | "info" | null>(null);
+  const [form, setForm] = useState<"reject" | "info" | "win" | null>(null);
   const staff = user?.role === "admin" || user?.role === "manager";
   const open = Boolean(lead);
 
-  useEffect(() => setForm(null), [lead?.id, lead?.registration_status]);
+  useEffect(() => setForm(null), [lead?.id, lead?.registration_status, lead?.status]);
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
@@ -42,9 +42,12 @@ export function AdminLeadDetail({ lead, stages, onLead, onClose }: DetailProps) 
 
   const stage = stages.find((item) => item.key === lead?.status);
   const awaiting = lead !== null && staff && isAwaiting(lead);
-  const advance = (target: LeadStage) => lead && void write(
+  const win = stages.find((item) => item.is_terminal && item.kind === "win");
+  // A recorded commission already settles what the deal is worth.
+  const asksValue = (target: LeadStage) => target === win && lead?.commission == null;
+  const advance = (target: LeadStage, value?: number) => lead && void write(
     lead,
-    () => api.patch(leadPath(lead), { status: target.key, ...envelope(lead, `stage-${target.key}`) }),
+    () => api.patch(leadPath(lead), { status: target.key, ...(value === undefined ? {} : { value }), ...envelope(lead, `stage-${target.key}`) }),
     (saved) => [t("al_lead_moved"), `${saved.client_name} — ${labels.stage(target)}`],
   );
 
@@ -68,10 +71,11 @@ export function AdminLeadDetail({ lead, stages, onLead, onClose }: DetailProps) 
           <div className="modal-body" key={lead.id}>
             <div className="lead-form-grid">
               <ClientColumn lead={lead} />
-              <DealColumn lead={lead} staff={staff} onWrite={write} busy={busy} />
+              <DealColumn lead={lead} staff={staff} closed={Boolean(stage?.is_terminal)} onWrite={write} busy={busy} />
             </div>
             {awaiting && form === "reject" ? <RejectForm busy={busy} onSend={(message) => void decide(lead, "reject", message)} /> : null}
             {awaiting && form === "info" ? <RequestInfoForm busy={busy} onSend={(message) => void decide(lead, "request_info", message)} /> : null}
+            {win && form === "win" ? <WinForm busy={busy} value={lead.value ?? 0} onSend={(value) => advance(win, value)} /> : null}
             {user?.role === "admin" && lead.registration_status === "accepted" && stage?.is_terminal ? (
               <ReopenSection lead={lead} stages={stages} onLead={onLead} onRefresh={() => refresh(lead)} />
             ) : null}
@@ -86,7 +90,7 @@ export function AdminLeadDetail({ lead, stages, onLead, onClose }: DetailProps) 
             <div id="lead-advance-controls" className="action-row">
               {(staff ? reachableStages(lead, stages) : []).map((target) => (
                 <Button key={target.key} size="sm" variant={target.is_terminal ? "success" : "secondary"} data-advance-key={target.key}
-                  disabled={busy} onClick={() => advance(target)}>
+                  disabled={busy} onClick={() => (asksValue(target) ? setForm(form === "win" ? null : "win") : advance(target))}>
                   {t("al_move_to", { stage: labels.stage(target) })}
                 </Button>
               ))}
@@ -149,7 +153,9 @@ function ClientColumn({ lead }: { lead: LeadDetail }) {
 
 type Write = ReturnType<typeof useLeadWrite>["write"];
 
-function DealColumn({ lead, staff, busy, onWrite }: { lead: LeadDetail; staff: boolean; busy: boolean; onWrite: Write }) {
+function DealColumn({ lead, staff, closed, busy, onWrite }: {
+  lead: LeadDetail; staff: boolean; closed: boolean; busy: boolean; onWrite: Write;
+}) {
   const { t, formatCurrency } = useI18n();
   const labels = useLeadLabels();
   const recorded = lead.commission != null;
@@ -173,8 +179,31 @@ function DealColumn({ lead, staff, busy, onWrite }: { lead: LeadDetail; staff: b
           </strong>
         </div>
       </div>}
+      {staff && !closed && !recorded && lead.registration_status !== "rejected"
+        ? <ValueCorrection lead={lead} busy={busy} onWrite={onWrite} /> : null}
       {staff ? <CommissionCorrection lead={lead} busy={busy} onWrite={onWrite} /> : null}
     </div>
+  );
+}
+
+/** What the partner estimated, corrected to what was agreed. The commission follows it. */
+function ValueCorrection({ lead, busy, onWrite }: { lead: LeadDetail; busy: boolean; onWrite: Write }) {
+  const { api } = useAuth();
+  const { t, formatCurrency } = useI18n();
+  const [value, setValue] = useState(String(lead.value ?? 0));
+  useEffect(() => setValue(String(lead.value ?? 0)), [lead.value]);
+  const next = Number(value);
+  return (
+    <FormField label={t("al_correct_value")} htmlFor="modal-value">
+      <div className="lead-correction">
+        <TextInput id="modal-value" type="number" min={0} step="any" value={value} disabled={busy} onChange={(e) => setValue(e.target.value)} />
+        <Button id="save-value-btn" variant="secondary" disabled={busy || !isAmount(value) || next === (lead.value ?? 0)}
+          onClick={() => void onWrite(lead, () => api.patch(leadPath(lead), { value: next, ...envelope(lead, `value-${next}`) }),
+            (saved) => [t("al_value_saved"), `${saved.client_name} — ${formatCurrency(saved.value)}`])}>
+          {t("zapisz")}
+        </Button>
+      </div>
+    </FormField>
   );
 }
 
@@ -208,7 +237,6 @@ function CommissionCorrection({ lead, busy, onWrite }: { lead: LeadDetail; busy:
       : [t("al_rate_saved"), t("al_rate_for_client", { pct: formatNumber(pct), name: saved.client_name })]));
   }
 
-  const amountValid = amount.trim() !== "" && Number(amount) >= 0;
   return (
     <>
       <FormField label={t("leads_rate_override")} htmlFor="modal-commission-pct" hint={lead.commission_override_pct == null
@@ -226,7 +254,7 @@ function CommissionCorrection({ lead, busy, onWrite }: { lead: LeadDetail; busy:
         <div className="lead-correction">
           <TextInput id="modal-commission" type="number" min={0} step="any" value={amount} disabled={disabled}
             onChange={(e) => setAmount(e.target.value)} />
-          <Button id="save-commission-btn" variant="secondary" disabled={disabled || !amountValid} onClick={() =>
+          <Button id="save-commission-btn" variant="secondary" disabled={disabled || !isAmount(amount)} onClick={() =>
             save({ commission: Number(amount) }, `commission-${Number(amount)}`, (saved) => [t("al_commission_saved"), saved.client_name])}>
             {t("zapisz")}
           </Button>

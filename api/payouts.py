@@ -28,10 +28,12 @@ a moderator handles customers but does not move money.
 from datetime import datetime
 
 from api import audit
+from api import notifications as notif
 from api import webhooks
 from api.authz import can_pay_commission, is_staff
 from api.db import get_conn
 from api import bonus_awards
+from api.settings_api import currency
 from api.validation import (
     ValidationError,
     parse_allowed_fields,
@@ -39,7 +41,7 @@ from api.validation import (
     parse_integer_id,
     parse_optional_string,
 )
-from api.i18n import N_, t
+from api.i18n import N_, format_amount, t
 
 PERIOD_TYPES = ("month", "quarter")
 MAX_NOTE_LENGTH = 500
@@ -774,6 +776,22 @@ def get_evidence(year=None):
 
 # ─── PAYING ───────────────────────────────────────────────────────────────────
 
+def _tell_partner(partner_id, amount, period_key, *, reversed_):
+    """The partner sees the money leave and come back without having to look for it."""
+    if reversed_:
+        type_, title, body = "warning", N_("Payout reversed"), N_(
+            "{amount} {currency} for {period} is waiting for a payout again.")
+        keys = {"title_key": "ntf_payout_reversed_title", "body_key": "ntf_payout_reversed_body"}
+    else:
+        type_, title, body = "success", N_("Commission paid out"), N_("{amount} {currency} for {period}.")
+        keys = {"title_key": "ntf_payout_title", "body_key": "ntf_payout_body"}
+    notif.create_notification(
+        partner_id, type_, t(title),
+        t(body, amount=format_amount(amount), currency=currency(), period=period_key),
+        "earnings.html", **keys,
+        params={"amount": f"{amount:,.2f}", "currency": currency(), "period": period_key})
+
+
 def record_payout(data, user):
     """Mark one partner's period as paid, and write the receipt.
 
@@ -851,6 +869,7 @@ def record_payout(data, user):
                % (partner_id, period_type, period_key, amount, len(due),
                   len(due_awards)),
     )
+    notif.quietly(_tell_partner, partner_id, amount, period_key, reversed_=False)
     return {
         "id": payout_id,
         "partner_id": partner_id,
@@ -929,6 +948,7 @@ def reverse_payout(payout_id: int, data, user):
         detail="partner=%s released_leads=%s released_bonuses=%s"
                % (row["partner_id"], cleared, released_bonuses),
     )
+    notif.quietly(_tell_partner, row["partner_id"], row["amount"] or 0, row["period_key"], reversed_=True)
     return {"id": payout_id, "reversed_at": reversed_at, "released_leads": cleared,
             "released_bonuses": released_bonuses}
 

@@ -10,6 +10,8 @@ api/tests/unit/test_auth.py already covers).
 """
 from datetime import datetime, timedelta
 
+import pytest
+
 from api.db import get_conn
 from api.auth import _hash_session_token
 from api.router import dispatch
@@ -72,7 +74,7 @@ class TestLoginFlow:
 
         status, body = self._sign_in(call_api, "Zla-kawa-2026")
 
-        assert status == 401 and body["error"] == "Nieprawidłowy e-mail, hasło lub rola."
+        assert status == 401 and body["error"] == "Nieprawidłowy e-mail lub hasło."
 
     def test_login_correct_credentials_wrong_role_returns_401(self, call_api, partner_user):
         status, body = call_api(
@@ -111,6 +113,29 @@ class TestLoginFlow:
 
         assert status == 401
         assert "error" in body
+
+
+# ─── ONE SIGN-IN FOR EVERYBODY ──────────────────
+
+class TestOneSignIn:
+    """The sign-in screen asks for an e-mail and a password, nothing else."""
+
+    @pytest.mark.parametrize("account", ["admin_user", "manager_user", "partner_user"])
+    def test_a_good_password_is_enough(self, call_api, request, account):
+        user = request.getfixturevalue(account)
+
+        status, body = call_api("POST", "/api/auth/login", body={
+            "email": user["email"], "password": user["plain_password"]})
+
+        assert status == 200, body
+        assert body["user"]["role"] == user["role"]
+
+    def test_a_refusal_names_only_what_was_asked_for(self, call_api, partner_user):
+        status, body = call_api("POST", "/api/auth/login", body={
+            "email": partner_user["email"], "password": "WrongPass123!"})
+
+        assert status == 401
+        assert body["error"] == "Nieprawidłowy e-mail lub hasło."
 
 
 # ─── THE TWO LOGIN DOORS ────────────────────────

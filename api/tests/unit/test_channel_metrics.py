@@ -298,3 +298,21 @@ class TestRankingTierTranslation:
 
         assert "tier_name_en" in row
         assert not row["tier_name_en"]
+
+
+def test_an_empty_instance_counts_zero_everywhere(admin_user, partner_user):
+    """A SUM over no rows is NULL: the screen printed "accepted: null"."""
+    from api import stats
+
+    def nulls(value, path=""):
+        if isinstance(value, dict):
+            return [found for key, one in value.items() for found in nulls(one, f"{path}.{key}")]
+        if isinstance(value, list):
+            return [found for one in value for found in nulls(one, f"{path}[]")]
+        return [path] if value is None else []
+
+    whole = stats.get_admin_stats()
+    counts = ("total_leads", "new_leads", "pending_leads", "accepted_leads", "rejected_leads")
+    assert [whole[name] for name in counts] == [0] * 5
+    assert nulls(whole["monthly"]) == []
+    assert nulls(stats.get_partner_stats(partner_user["id"])) == []

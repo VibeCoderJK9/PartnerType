@@ -58,6 +58,7 @@ from api.invitations import (
 from api.notifications import handle_list as notif_list, handle_mark_read as notif_mark_read, \
                               handle_delete as notif_delete
 from api.registration_fields import (
+    handle_answers     as partner_answers,
     handle_list        as regfields_list,
     handle_public_list as regfields_public,
     handle_create      as regfields_create,
@@ -396,6 +397,7 @@ ROUTES = [
     # Partners
     ("GET", r"^/api/partners$",             "is_staff", "partners_list"),
     ("GET", r"^/api/partners/(?P<id>\d+)$", "is_staff", "partners_get"),
+    ("GET", r"^/api/partners/(?P<id>\d+)/answers$", "is_staff", "partner_answers"),
 
     # Users (admin management + self-profile)
     ("GET",  r"^/api/users$",                              "can_manage_users", "users_list"),
@@ -813,6 +815,9 @@ def _dispatch(handler, method: str, path: str):
 
                 elif action == "partners_get":
                     status, data = partners_get(handler, user, int(groups["id"]))
+
+                elif action == "partner_answers":
+                    status, data = partner_answers(handler, user, int(groups["id"]))
 
                 elif action == "users_list":
                     status, data = users_list(handler, user, qs)

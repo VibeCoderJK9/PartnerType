@@ -29,6 +29,14 @@ export const isAwaiting = (lead: Lead) =>
 export const needsAnswer = (lead: Lead) =>
   lead.registration_status === "needs_info" && !lead.information_answered;
 
+export const isAmount = (typed: string) => typed.trim() !== "" && Number(typed) >= 0;
+
+/** A tax number the way the server keeps it: no "PL", spaces or dashes. Empty until it is whole. */
+export function wholeNip(typed: string): string {
+  const nip = typed.replace(/[\s-]/g, "").replace(/^PL/i, "");
+  return /^\d{10}$/.test(nip) ? nip : "";
+}
+
 /** Active stages in the producer's order, with won and lost at the end. */
 export function orderStages(stages: LeadStage[] | undefined): LeadStage[] {
   return (stages ?? [])

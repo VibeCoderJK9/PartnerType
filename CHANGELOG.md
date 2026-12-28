@@ -11,9 +11,16 @@ All notable changes to this project are documented here. The format follows
   assistant's answers is shown in it.
 - The journal has two tabs: the history of changes and the requests about personal data. It says in words
   what the server used to note in code.
+- The vendor can correct the value of an open deal, and confirms the final value when marking a win. The
+  commission is counted from it.
+- Partners are told about a comment from the vendor, a payout and its reversal, and get an e-mail when their
+  account is activated. The vendor is told about a partner's comment and a win waiting for confirmation.
+- Partner details show the answers from the registration form.
 
 ### Changed
 
+- Everybody signs in on one form. The panel opens for the role the account has.
+- The lead CSV holds the leads the filters show, with the tax number, website, product and quantity.
 - Settings are rebuilt into six topics. Each one is a list of rows with their current values, and every
   change opens in one side panel with one Save button.
 - Questions before a change that cannot be taken back appear in PartnerType's own window, in the reader's
@@ -31,6 +38,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A rejected lead or a lost deal frees its place in the queue: the next partner moves up and gets the share
+  of the new place. Undoing the rejection or reopening the deal restores the order.
+- Two firms with different tax numbers on one domain are two clients.
+- The lead form recognises a client by a tax number written with dashes, spaces or "PL", and by the website
+  alone. Where the vendor accepts one partner per client, it shows no place in the queue and no commission.
+- The decision e-mail gives the reason or the vendor's question, the client's company and a link to the lead.
+  The notification carries the same words.
+- Accepting several leads at once asks first when rejected ones are among them.
+- The journal keeps the tier and the tier's rate from before a change. Its entries and the CSV files are in
+  the reader's language.
+- Analytics of an instance with no leads show zeros.
 - E-mails to partners name the sales stage and the decision in words, write amounts in the reader's
   language and show "&" in a company name as it is.
 - A partner who is assigned a lead is told that it is accepted. An invitation to the team names the role

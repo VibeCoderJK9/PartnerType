@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Navigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../auth/AuthContext";
 import { AppShell } from "../../components/AppShell";
+import { ExportLink } from "../../components/ExportLink";
 import { Button, Card } from "../../components/FormControls";
 import { Tabs } from "../../components/Tabs";
 import { useI18n } from "../../i18n";
@@ -50,9 +51,7 @@ export function AdminCommissionsPage() {
       area="admin"
       heading={t("nav_commissions")}
       headerActions={
-        <a className="btn btn-secondary btn-sm" href="/api/export/commissions" download>
-          CSV
-        </a>
+        <ExportLink of="commissions">CSV</ExportLink>
       }
     >
       {failed ? (

@@ -1,5 +1,4 @@
 export type UserRole = "admin" | "manager" | "observer" | "partner";
-export type LoginDoor = "producent" | "partner";
 
 export interface User {
   id: number;

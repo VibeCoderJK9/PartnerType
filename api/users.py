@@ -448,12 +448,13 @@ def update_user(user_id: int, data: dict, acting_user: dict):
         was_active_partner = (
             target["role"] == "partner" and target["account_status"] == "active"
         )
-        if (
+        activated = (
             after is not None
             and after["role"] == "partner"
             and after["account_status"] == "active"
             and not was_active_partner
-        ):
+        )
+        if activated:
             webhooks.on_partner_activated(conn, user_id)
         conn.commit()
         row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
@@ -463,6 +464,11 @@ def update_user(user_id: int, data: dict, acting_user: dict):
     detail = _update_detail(target, row)
     if detail:
         audit.log(acting_user, "user.update", "user", str(user_id), detail)
+    if activated:
+        # Only the mail can reach somebody who could not sign in until now.
+        from api import email_service
+
+        notif.quietly(email_service.send_account_activated, row["email"], row["name"])
     return _user_pub(row)
 
 
@@ -844,10 +850,9 @@ def _throttle_registration(ip):
 
 def _login_url() -> str:
     """The sign-in page, from the configured base URL only, never the Host header."""
-    base = os.environ.get("PARTNERTYPE_BASE_URL", "").strip()
-    if not base.startswith(("http://", "https://")):
-        base = "http://localhost:8000"
-    return base.rstrip("/") + "/index.html"
+    from api import email_service
+
+    return email_service.panel_url("/index.html")
 
 
 def handle_register(handler, body: dict):
