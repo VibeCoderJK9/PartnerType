@@ -945,9 +945,7 @@ a.partner-card {
 }
 
 .bar-list-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   color: var(--text-secondary);
 }
 

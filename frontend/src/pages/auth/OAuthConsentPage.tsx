@@ -99,7 +99,7 @@ export function OAuthConsentPage() {
   }
 
   return (
-    <AccountPage branding={branding}>
+    <AccountPage title={t("oauth_title")} branding={branding}>
       <Card title={t("oauth_title")}>
         <p className="text-sm text-secondary" style={{ marginBottom: 16 }}>
           {t("oauth_intro")}

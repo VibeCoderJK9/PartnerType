@@ -38,7 +38,7 @@ def test_the_assistant_and_the_mails_use_it(euro, monkeypatch):
     sent = []
     monkeypatch.setattr(email_service, "run_in_background", lambda task, *args: sent.append(args))
     REAL_SEND_LEAD_STATUS_CHANGED("p@example.test", "Jan", "LD-1", "Klient", "won", 600)
-    assert "600 EUR" in sent[0][2]
+    assert "600,00 EUR" in sent[0][2]
 
 
 def test_a_new_lead_tells_the_producer_the_value_in_it(euro, partner_user, monkeypatch):
@@ -48,7 +48,7 @@ def test_a_new_lead_tells_the_producer_the_value_in_it(euro, partner_user, monke
     leads.create_lead(partner_user, {"client_name": "Anna", "client_email": "a@example.test",
                                      "company": "Acme", "value": 2000})
     args, more = told[0]
-    assert "2,000 EUR" in args[2]
+    assert "2000,00 EUR" in args[2]
     assert more["params"]["currency"] == "EUR"
 
 

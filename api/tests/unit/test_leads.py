@@ -892,7 +892,7 @@ class TestLeadUpdateSideEffects:
         assert call.args[4].split(" | ")[0].endswith(f"→ {names['won']}")
         assert call.kwargs["detail_key"] == "audit_detail_commission_context"
         assert call.kwargs["detail_params"] == {
-            "client": sample_lead["client_name"], "stage": names["won"],
+            "client": sample_lead["client_name"], "stage": names["won"], "stage_en": "Won",
             "tier": "Gold", "rate": "7", "share": "100",
         }
 

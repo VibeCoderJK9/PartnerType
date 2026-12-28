@@ -367,6 +367,25 @@ def test_only_the_download_policy_replaces_the_page_policy(policy):
     assert "frame-ancestors 'none'" in response.headers['Content-Security-Policy']
 
 
+def test_a_wrong_address_typed_into_a_browser_opens_the_panel():
+    client = TestClient(server.create_app())
+    browser = {"Accept": "text/html,application/xhtml+xml,*/*;q=0.8"}
+
+    for route in ("/admin", "/partner/no-such-page", "/no-such-page"):
+        page = client.get(route, headers=browser)
+        assert page.status_code == 404, route
+        assert '<div id="root"></div>' in page.text, route
+        assert page.headers["Cache-Control"] == "no-cache"
+        # A program that asks for something else still gets a plain answer.
+        assert client.get(route, headers={"Accept": "application/json"}).content == b""
+
+    for route in ("/.env", "/api/no-such", "/server.py", "/js/no-such.js", "/assets/no-such", "/admin/%2e%2e/server.py",
+                  "/__pycache__/x", "/api/tests"):
+        page = client.get(route, headers=browser)
+        assert page.status_code == 404, route
+        assert '<div id="root"></div>' not in page.text, route
+
+
 def test_react_foundation_bundle_serves_under_strict_csp_and_blocks_traversal():
     client = TestClient(server.create_app())
 

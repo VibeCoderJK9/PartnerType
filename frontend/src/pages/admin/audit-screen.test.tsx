@@ -41,6 +41,17 @@ describe("Change history", () => {
     expect(await screen.findByText("Jan → More information requested")).toBeInTheDocument();
   });
 
+  it("names a sales stage in the reader's language", async () => {
+    const moved = { ...entry, detail: "Jan → Oferta", detail_key: "audit_detail_lead_stage", detail_params: { client: "Jan", stage: "Oferta", stage_en: "Offer" } };
+    const own = { ...moved, id: 7, detail_params: { client: "Ola", stage: "Audyt", stage_en: "" } };
+    const routes = { [`GET ${first}`]: page([moved, own]) };
+    const { unmount } = open(routes);
+    await waitFor(() => expect(cells().map((row) => row[4])).toEqual(["Jan → Offer", "Ola → Audyt"]));
+    unmount();
+    open(routes, { lang: "pl" });
+    await waitFor(() => expect(cells().map((row) => row[4])).toEqual(["Jan → Oferta", "Ola → Audyt"]));
+  });
+
   it("names the kind of record in the reader's language and shows an unknown one as it is", async () => {
     open({ [`GET ${first}`]: page(["lead_stage", "bonus_def", "new_kind"].map((entity, id) => ({ ...entry, id, entity }))) }, { lang: "pl" });
     await waitFor(() => expect(cells().map((row) => row[3]?.split(" LD")[0])).toEqual(["Etap leada", "Bonus", "new_kind"]));
@@ -60,11 +71,16 @@ describe("Change history", () => {
     const notes = [
       "invitation: role=manager", "account_status: pending → active", "confirmed=2",
       "partner=11 month=2026-12 amount=3937.5", "base_price: 1200.0 → base_price: 1350.0", "invitation from user 6", "Jan / Acme / 15,000 PLN", "any other note",
+      "Jan / Acme / 2,000.50 PLN", "Silver 6.0%", "Webinar percent 2.0", "Award cash 500.0", "Award — 500.00 PLN × 2",
+      "name: Starter, base_rate: 6.0", "currency: PLN → EUR", "mfa_required_for_staff: 0 → 1",
+      'inactive_partner_reminder: on {"days":30}', 'inactive_partner_reminder: off {"days":30}',
     ];
     open({ [`GET ${first}`]: page(notes.map((detail, id) => ({ ...entry, id, detail, detail_key: "" }))) });
     await waitFor(() => expect(cells().map((row) => row[4]?.replace(/\s/g, " "))).toEqual([
       "Role: Moderator", "Account state: Pending → Active", "2 wins", "December 2026: PLN 3,937.50",
       "Price: PLN 1,200.00 → PLN 1,350.00", "—", "Jan / Acme / PLN 15,000.00", "any other note",
+      "Jan / Acme / PLN 2,000.50", "Silver 6%", "Webinar 2%", "Award PLN 500.00", "Award: PLN 500.00 × 2",
+      "Name: Starter, Rate: 6%", "Currency: PLN → EUR", "Code at sign-in for the team: off → on", "On", "Off",
     ]));
   });
 

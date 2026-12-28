@@ -13,7 +13,7 @@ import logging
 import uuid
 from email.utils import formataddr
 from pathlib import Path
-from api import email_layout
+from api import email_layout, lead_stages
 from api.branding import logo as _producer_logo
 from api.config import secret
 from api.settings_api import currency, get
@@ -23,7 +23,7 @@ from api.validation import (
     parse_optional_string,
     parse_required_string,
 )
-from api.i18n import N_, current_language, t
+from api.i18n import N_, current_language, format_amount, t
 
 
 logger = logging.getLogger(__name__)
@@ -201,51 +201,71 @@ def _hello(name_safe: str) -> str:
 # The two mails below go out after the answer: whoever submits or decides on a
 # lead must not wait for the mail server, least of all with fifty leads at once.
 
-def send_lead_created(partner_email: str, partner_name: str, lead_id: str, client_name: str):
-    partner_name = escape(str(partner_name))
-    lead_id = escape(str(lead_id))
-    client_name = escape(str(client_name))
+def send_lead_created(partner_email: str, partner_name: str, lead_id: str, client_name: str,
+                      assigned: bool = False):
+    """The partner's receipt: for a lead they sent, or for one the vendor assigned to them."""
+    if assigned:
+        subject = heading = t("New lead from the vendor: {client}", client=client_name)
+        said = t("The vendor assigned you a lead and accepted it for sale.")
+        status, closing = _badge(t("Accepted"), "success"), ""
+        text = f"{subject} ({lead_id})"
+    else:
+        subject = t("Lead {lead} received", lead=lead_id)
+        heading = t("Lead received")
+        said = t("Your lead is waiting for the vendor's decision.")
+        status = _badge(t("Pending"), "warning")
+        closing = f'<p>{t("You will be notified when the status of the lead changes.")}</p>'
+        text = t("Lead {lead} ({client}) is waiting for the vendor's decision.",
+                 lead=lead_id, client=client_name)
     content = f"""
-    {_hello(partner_name)}
-    <p>{t("Your new lead was accepted into the system.")}</p>
-    {_rows([("Lead ID", lead_id), (t("Client"), client_name),
-            (t("Status"), _badge(t("Pending"), "warning"))])}
-    <p>{t("You will be notified when the status of the lead changes.")}</p>
+    {_hello(escape(str(partner_name)))}
+    <p>{said}</p>
+    {_rows([(t("Lead ID"), escape(str(lead_id))), (t("Client"), escape(str(client_name))),
+            (t("Status"), status)])}
+    {closing}
     """
     return run_in_background(
         send,
         partner_email,
-        t("New lead accepted — {lead}", lead=lead_id),
-        _base_html(t("New lead accepted"), content),
-        t("Lead {lead} ({client}) accepted into the system.", lead=lead_id, client=client_name),
+        " ".join(subject.split())[:200],
+        _base_html(heading, content),
+        text,
     )
 
 
 _STATUS_BADGES = {
     "accepted":    (N_("Accepted"),    "success"),
     "rejected":    (N_("Rejected"),    "error"),
+    "needs_info":  (N_("More information requested"), "warning"),
     "in_progress": (N_("In progress"), "warning"),
     "pending":     (N_("Pending"),     "warning"),
 }
+_CLOSING_STAGES = {"win": (N_("Won"), "success"), "lose": (N_("Lost"), "error")}
+
+
+def _status_name(status):
+    """(words, badge) for a decision or a sales stage, as the panel names it."""
+    if status in _STATUS_BADGES:
+        label, badge = _STATUS_BADGES[status]
+        return t(label), badge
+    stage = lead_stages.get_by_key(status) or {}
+    if stage.get("kind") in _CLOSING_STAGES:
+        label, badge = _CLOSING_STAGES[stage["kind"]]
+        return t(label), badge
+    english = (stage.get("name_en") or "").strip() if current_language() == "en" else ""
+    return english or stage.get("name") or str(status), "warning"
 
 
 def send_lead_status_changed(partner_email: str, partner_name: str,
                               lead_id: str, client_name: str,
                               status: str, commission=None):
-    partner_name = escape(str(partner_name))
-    lead_id = escape(str(lead_id))
-    client_name = escape(str(client_name))
-    if status in _STATUS_BADGES:
-        label, badge = _STATUS_BADGES[status]
-        label = t(label)
-    else:
-        label, badge = escape(str(status)), "warning"
-    rows = [("Lead ID", lead_id), (t("Client"), client_name),
-            (t("New status"), _badge(label, badge))]
+    label, badge = _status_name(status)
+    rows = [(t("Lead ID"), escape(str(lead_id))), (t("Client"), escape(str(client_name))),
+            (t("New status"), _badge(escape(label), badge))]
     if commission:
-        rows.append((t("Commission"), f"{commission:,.0f} {currency()}"))
+        rows.append((t("Commission"), f"{format_amount(commission)} {currency()}"))
     content = f"""
-    {_hello(partner_name)}
+    {_hello(escape(str(partner_name)))}
     <p>{t("The status of your lead has changed.")}</p>
     {_rows(rows)}
     """
@@ -374,29 +394,33 @@ def send_existing_account_notice(to: str, name: str, login_url: str) -> dict:
     )
 
 
+_TEAM_ROLES = {"admin": N_("Administrator"), "manager": N_("Moderator"), "observer": N_("Viewer")}
+
+
 def send_team_invitation(
-    to: str, name: str, inviter_name: str, invite_url: str
+    to: str, name: str, inviter_name: str, invite_url: str, role: str
 ) -> dict:
     """Send the one-time set-password link to an invited team member.
 
     Mirrors send_partner_invitation's structure and return contract exactly
     -- same works-without-mail link-always-returned behaviour -- but names
-    the role the owner uses for it, "channel manager", never "partner".
+    the role the person was given, as the Users screen names it.
     """
+    role_name = t(_TEAM_ROLES.get(role, role))
     name_safe = escape(str(name))
     inviter_name_safe = escape(str(inviter_name))
     content = f"""
     {_hello(name_safe)}
-    <p>{t("<strong>{inviter}</strong> invites you to the team as a partner channel manager in PartnerType.", inviter=inviter_name_safe)}</p>
+    <p>{t("<strong>{inviter}</strong> invites you to the PartnerType team. Your role: {role}.", inviter=inviter_name_safe, role=escape(role_name))}</p>
     <p>{t("To finish registering, set your own password with the link below. The link is valid for 7 days.")}</p>
     {email_layout.button(t("Set a password and activate the account"), str(invite_url))}
     """
-    text = t("{name} — {inviter} invites you to the team as a partner channel manager "
-             "in PartnerType. Set your own password at: {url} (link valid for 7 days).",
-             name=name, inviter=inviter_name, url=invite_url)
+    text = t("{name} — {inviter} invites you to the PartnerType team. Your role: {role}. "
+             "Set your own password at: {url} (link valid for 7 days).",
+             name=name, inviter=inviter_name, role=role_name, url=invite_url)
     return send(
         to,
-        t("Invitation to the PartnerType team — channel manager"),
+        t("Invitation to the PartnerType team"),
         _base_html(t("Team invitation"), content),
         text,
     )

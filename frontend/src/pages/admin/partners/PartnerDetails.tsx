@@ -116,7 +116,7 @@ export function PartnerDetails({ partner, leads, stages, tiers, bonuses, onRate,
       id="partner-details-modal"
       size="lg"
       open
-      title={t("szczegoly_partnera")}
+      title={[partner.name, partner.company].filter(Boolean).join(" · ")}
       onClose={onClose}
       footer={
         <>

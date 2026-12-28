@@ -236,7 +236,7 @@ def delete_product(product_id, user):
             "product.delete",
             "product",
             str(product_id),
-            t("active: 1 → 0; linked leads: {leads}", leads=references),
+            t("removed from the offer; linked leads: {leads}", leads=references),
             detail_key="audit_detail_product_archived",
             detail_params={"leads": references},
         )

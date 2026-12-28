@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import type { ApiKeyInfo, OAuthConnectionInfo } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import { Card } from "../../components/FormControls";
@@ -46,12 +47,15 @@ export function ConnectCard() {
   const keys = live(access.keys);
   const connections = live(access.connections);
   const refusal = access.can_connect ? null : (REFUSALS[access.refusal_code ?? ""] ?? "connect_role_off");
+  // The person who can turn it on is shown where.
+  const switchHere = refusal === "connect_off_admin" && user?.role === "admin";
   // A partner who can neither connect nor revoke anything has no use for this card.
   if (refusal && user?.role === "partner" && keys.length === 0 && connections.length === 0) return null;
 
   return (
     <Card id="connect-card" title={t("connect_title")}>
-      <p className="text-sm text-secondary">{t(refusal ?? "connect_intro")}</p>
+      <p className="text-sm text-secondary">{t(switchHere ? "connect_off_here" : refusal ?? "connect_intro")}</p>
+      {switchHere ? <Link className="btn btn-secondary btn-sm" to="/admin/settings#integrations">{t("connect_open_settings")}</Link> : null}
       {stale ? (
         <p className="notice-box is-warning text-sm" role="alert">
           {t("connect_list_stale")}

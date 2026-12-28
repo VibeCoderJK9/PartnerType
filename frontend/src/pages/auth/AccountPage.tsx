@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { usePageTitle } from "../../components/usePageTitle";
 import type { BrandingInfo } from "../../api/types";
 import { LanguageSwitch } from "../../components/LanguageSwitch";
 import { useI18n } from "../../i18n";
@@ -14,7 +15,8 @@ export function safeAddress(value: string | null | undefined): string | undefine
 }
 
 /** Frame of the pages somebody opens before having an account. */
-export function AccountPage({ branding, pitch, children }: {
+export function AccountPage({ title, branding, pitch, children }: {
+  title: string;
   branding: BrandingInfo | null;
   /** What the programme offers, beside the form on a wide screen. */
   pitch?: ReactNode;
@@ -22,6 +24,7 @@ export function AccountPage({ branding, pitch, children }: {
 }) {
   const { t } = useI18n();
   const name = branding?.company_name || t("partner_center");
+  usePageTitle(title, branding?.company_name);
   const website = safeAddress(branding?.company_url);
   const brand = (
     <div className="account-brand">

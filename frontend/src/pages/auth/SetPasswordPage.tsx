@@ -70,7 +70,7 @@ export function SetPasswordPage() {
 
   if (invalid) {
     return (
-      <AccountPage branding={branding}>
+      <AccountPage title={t("link_nie_dziala")} branding={branding}>
         <div className="success-screen">
           <div className="success-icon is-error"><TriangleAlert size={36} aria-hidden="true" /></div>
           <h1 className="account-title">{t("link_nie_dziala")}</h1>
@@ -82,7 +82,7 @@ export function SetPasswordPage() {
   }
 
   return (
-    <AccountPage branding={branding}>
+    <AccountPage title={t("ustaw_haslo")} branding={branding}>
       <h1 className="account-title">{t("ustaw_haslo")}</h1>
       <p className="account-lead">{t("ostatni_krok_wybierz_haslo_do_swojego_konta")}</p>
       <form onSubmit={(event) => void submit(event)} noValidate>

@@ -217,6 +217,11 @@ describe("Partner details", () => {
     return { ...shown, modal: await waitFor(() => el("partner-details-modal")) };
   }
 
+  it("says whose details they are", async () => {
+    const { modal } = await open();
+    expect(within(modal).getByRole("heading", { level: 3 })).toHaveTextContent(/Gold/);
+  });
+
   it("counts only this partner's leads, stage by stage", async () => {
     await open();
     const figures = Array.from(el("pd-figures").children).map((cell) => digits(cell.firstElementChild));
@@ -274,7 +279,7 @@ describe("Partner details", () => {
 describe("Partner invitation", () => {
   async function fill(user: ReturnType<typeof userEvent.setup>) {
     await partnerRow();
-    await user.click(screen.getByRole("button", { name: "Add partner" }));
+    await user.click(screen.getByRole("button", { name: "Invite partner" }));
     await user.type(el("inv-name"), writes.invite.name);
     await user.type(el("inv-email"), writes.invite.email);
   }
@@ -287,7 +292,7 @@ describe("Partner invitation", () => {
     await user.click(screen.getByRole("button", { name: "Send invitation" }));
     await waitFor(() => expect(el("invite-link")).toHaveValue(contract.invitation.invite_url));
     expect(written()).toEqual([{ method: "POST", url: "/api/users/invite", body: writes.invite }]);
-    expect(el("invite-result")).toHaveTextContent("mail is not configured");
+    expect(el("invite-result")).toHaveTextContent("Mail on this server still needs to be set up");
     await waitFor(() => expect(reads("/api/partner-bonuses?scope=roster")).toBe(2));
     await user.click(screen.getByRole("button", { name: "Copy" }));
     await screen.findByText("The invitation link is in the clipboard.");
@@ -332,7 +337,7 @@ describe("Partner rates", () => {
     });
     expect(within(await partnerRow("Fresh")).queryByRole("checkbox")).toBeNull();
     await user.click(el("partner-select-all"));
-    expect(el("partner-bulk-bar")).toHaveTextContent("1partners selected");
+    expect(el("partner-bulk-bar")).toHaveTextContent("1partner selected");
   });
 
   it("offers active percentage bonuses only and assigns one at its catalogue value", async () => {

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { whole } from "../../company";
 import type { Lead, LeadStage, Payout } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import { AppShell } from "../../components/AppShell";
@@ -81,8 +82,8 @@ export function PartnerEarningsPage() {
       header: t("klient_firma"),
       render: (r) => (
         <>
-          <div className="cell-primary">{r.client_name}</div>
-          <div className="text-xs text-tertiary">{r.company}</div>
+          <div className="cell-primary">{whole(r.company || r.client_name)}</div>
+          <div className="text-xs text-tertiary">{r.client_name}</div>
         </>
       ),
     },

@@ -136,6 +136,19 @@ def t(text, lang=None, **values):
     return template.format(**values) if values else template
 
 
+def format_amount(value):
+    """An amount the way the reader's language writes it: 3,937.50 or 3937,50.
+
+    The thin difference the panel makes too: Polish groups digits from five up.
+    """
+    shown = f"{float(value):,.2f}"
+    if _language.get() == DEFAULT_LANGUAGE:
+        return shown
+    if abs(float(value)) < 10_000:
+        shown = shown.replace(",", "")
+    return shown.replace(",", "\u00a0").replace(".", ",")
+
+
 def N_(text):
     """Mark `text` for the catalog without translating it now."""
     return text

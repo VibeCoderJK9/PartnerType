@@ -31,7 +31,7 @@ describe("Drafts read from e-mails", () => {
     });
     expect(box).toHaveTextContent(list.inbox.address);
     expect(box).toHaveTextContent("Budex Sp. z o.o.");
-    expect(box).toHaveTextContent("To fill in: Contact email");
+    expect(box).toHaveTextContent("To fill in: Contact e-mail");
     expect(within(box).getByRole("link")).toHaveAttribute("href", `/partner/new-lead?draft=${list.drafts[0]!.id}`);
   });
 

@@ -92,6 +92,11 @@ def _is_public_path(parts):
     return Path(parts[-1]).suffix in PUBLIC_ASSET_TYPES.get(parts[0], ())
 
 
+def _is_page_address(parts):
+    """Whether an unknown address looks like a page, and not like a file or a hidden folder."""
+    return all(part and "." not in part and not part.startswith("__") for part in parts)
+
+
 def _is_spa_route(parts):
     if not parts or any(not part or part in (".", "..") or part.startswith((".", "__")) for part in parts):
         return False
@@ -512,6 +517,10 @@ def create_app() -> FastAPI:
                 return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
             return Response(status_code=404)
         if not _is_public_path(parts):
+            index_file = DIST_APP_DIR / "index.html"
+            if _is_page_address(parts) and "text/html" in request.headers.get("accept", "") and index_file.is_file():
+                # A person mistyped the address: the panel opens and leads them on.
+                return FileResponse(index_file, status_code=404, headers={"Cache-Control": "no-cache"})
             return Response(status_code=404)
         try:
             file = STATIC_DIR.joinpath(*parts).resolve(strict=True)

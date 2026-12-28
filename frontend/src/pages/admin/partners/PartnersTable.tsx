@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { whole } from "../../../company";
 import type { CommissionTier, Lead, PartnerRow } from "../../../api/types";
 import { Button, StatusBadge, type BadgeTone } from "../../../components/FormControls";
 import { PopMenu } from "../../../components/PopMenu";
@@ -134,7 +135,7 @@ export function PartnersTable({ partners, leads, tiers, highlight, busy, selecte
                 </td>
                 <td className="cell-client">
                   <div className="cell-primary">{partner.name}</div>
-                  <div className="text-xs text-tertiary">{partner.company || partner.email}</div>
+                  <div className="text-xs text-tertiary">{whole(partner.company || partner.email)}</div>
                 </td>
                 <td data-label={t("ap_state_heading")}><PartnerState partner={partner} /></td>
                 <td data-label={t("ap_tier_heading")}>

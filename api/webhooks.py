@@ -672,7 +672,7 @@ def _announce_disabled(endpoint_id, host):
             t("A webhook address was switched off: {host}", host=notif.quoted(host)),
             t(
                 "Deliveries to this address failed for 24 hours. Check the receiver, "
-                "then switch the address on again in Settings, Integrations."
+                "then switch the address on again in Settings, Connections."
             ),
             "settings.html",
             title_key="ntf_webhook_disabled_title",

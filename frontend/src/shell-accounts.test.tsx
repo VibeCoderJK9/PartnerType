@@ -93,8 +93,8 @@ describe("Menu and theme", () => {
     expect([...nav.children].map((item) => item.textContent)).toEqual([
       "Menu", "Dashboard", "Analytics",
       "Management", "Leads", "Partners", "Commissions", "Affiliate",
-      "System", "Audit Log", "Settings", "Plugins",
-      "Account", "My Profile", "Users", "Knowledge base",
+      "System", "Audit log", "Settings", "Plugins",
+      "Account", "My profile", "Users", "Knowledge base",
     ]);
     expect(within(nav).getByRole("link", { name: "Plugins" })).toHaveAttribute("href", "/admin/settings#plugins");
   });
@@ -109,8 +109,8 @@ describe("Menu and theme", () => {
     show(shell("partner"), { role: "partner", url: "/partner/leads" });
     await screen.findByText("Ada");
     expect([...screen.getByRole("navigation").children].map((item) => item.textContent)).toEqual([
-      "Menu", "Dashboard", "Leads", "Submit Lead", "My leads", "Earnings", "Affiliate",
-      "Account", "My Profile", "Knowledge base",
+      "Menu", "Dashboard", "Leads", "Submit lead", "My leads", "Earnings", "Affiliate",
+      "Account", "My profile", "Knowledge base",
     ]);
   });
 
@@ -208,6 +208,21 @@ describe("Notifications", () => {
     });
     await user.click(screen.getByRole("button", { name: "Powiadomienia" }));
     await waitFor(() => expect(document.querySelector(".notif-dropdown")?.textContent).toMatch(/2\s?520,50? EUR/));
+  });
+
+  it("writes an amount with its currency the way the rest of the panel does", async () => {
+    const { user } = show(shell(), {
+      lang: "pl",
+      routes: {
+        "GET /api/notifications": {
+          unread: 1,
+          notifications: [{ ...note, title_key: "ntf_new_lead_title", body_key: "ntf_new_lead_body", params: { client: "Acme", partner: "Ada", value: "52,000.00", currency: "PLN" } }],
+        },
+      },
+    });
+    await user.click(screen.getByRole("button", { name: "Powiadomienia" }));
+    await waitFor(() => expect(document.querySelector(".notif-dropdown")?.textContent).toMatch(/Wartość: 52\s000,00\szł/));
+    expect(document.querySelector(".notif-dropdown")?.textContent).not.toContain("PLN");
   });
 
   it("marks one as read and opens its page", async () => {
@@ -473,7 +488,7 @@ describe("Team", () => {
     await user.selectOptions(el("invite-role"), "observer");
     await user.click(el("invite-submit-btn"));
     expect(await screen.findByDisplayValue(contract.team_invitation.invite_url)).toBeInTheDocument();
-    expect(screen.getByText(/mail is not configured on this server/)).toBeInTheDocument();
+    expect(screen.getByText(/Mail on this server still needs to be set up/)).toBeInTheDocument();
     expect(written()).toEqual([{ method: "POST", url: "/api/users/team-invite", body: writes.team_invite }]);
   });
 

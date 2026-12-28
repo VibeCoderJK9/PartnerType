@@ -282,7 +282,7 @@ def list_documents(user):
 
 def upload(body, user):
     if not is_staff(user):
-        raise PermissionError(t("Only the producer adds documents."))
+        raise PermissionError(t("Only the vendor adds documents."))
     title = _title(body.get("title"))
     description = _description(body.get("description"))
     filename = clean_filename(body.get("filename"))
@@ -366,7 +366,7 @@ def upload(body, user):
 
 def update(document_id, body, user):
     if not is_staff(user):
-        raise PermissionError(t("Only the producer changes documents."))
+        raise PermissionError(t("Only the vendor changes documents."))
     changes = {}
     if "title" in body:
         changes["title"] = _title(body.get("title"))
@@ -398,7 +398,7 @@ def update(document_id, body, user):
 
 def delete(document_id, user):
     if not is_staff(user):
-        raise PermissionError(t("Only the producer removes documents."))
+        raise PermissionError(t("Only the vendor removes documents."))
     conn = get_conn()
     try:
         row = conn.execute(

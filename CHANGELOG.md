@@ -24,10 +24,23 @@ All notable changes to this project are documented here. The format follows
 - The sign-in page shows the vendor's name on a phone, and the page that connects an application has the
   logo and the language switch.
 - A partner's lead list and sales board show the forecast commission as an amount.
-- The producer's name on the sign-up and password pages opens the website from Settings › Company.
+- Every text of the panel, the e-mails and the notifications was read again in both languages. One thing has
+  one name: in English "vendor", "sign in" and "e-mail", in Polish "lead" also as an object.
+- The browser's tab names the open page and the vendor. A partner's window is headed with their name.
+- The vendor's name on the sign-up and password pages opens the website from Settings › Company.
 
 ### Fixed
 
+- E-mails to partners name the sales stage and the decision in words, write amounts in the reader's
+  language and show "&" in a company name as it is.
+- A partner who is assigned a lead is told that it is accepted. An invitation to the team names the role
+  the person is given.
+- The journal shows the name of a bonus, rates and amounts in place of codes, and stage names in the
+  reader's language.
+- A mistyped address opens the panel in place of the browser's error page.
+- The "New leads" tile on the dashboard shows only its own number. The percentage beside it described a
+  different one.
+- An administrator who has not turned assistants on yet is led to the switch from their profile.
 - Adding a question to a form published an empty question at once. It now appears after saving.
 - Company details are checked on the server, and a moderator no longer sees controls that answer with an
   error.

@@ -79,7 +79,7 @@ describe("Admin operations screens (settings, users, profile)", () => {
     expect(await answer(user)).toContain("Marek");
     await waitFor(() => expect(roleChanged).toBe(true));
     await user.click(screen.getByRole("button", { name: "More" }));
-    await user.click(screen.getByRole("button", { name: "Reset login code" }));
+    await user.click(screen.getByRole("button", { name: "Reset sign-in code" }));
     await answer(user);
     await waitFor(() => expect(mfaReset).toBe(true));
     await user.click(screen.getByRole("button", { name: "More" }));
