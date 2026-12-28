@@ -12,6 +12,7 @@ import { AssistantDock } from "./AssistantDock";
 import { DataTable, type Column } from "./DataTable";
 import { Button, Card, EmptyState, FormField, Pagination, StatusBadge, TextInput } from "./FormControls";
 import { Modal } from "./Modal";
+import { AskProvider } from "./Ask";
 import { ToastProvider, useToast } from "./Toast";
 
 function makeMockApi(handlers: Record<string, (method: string, body?: unknown) => unknown>) {
@@ -47,9 +48,9 @@ describe("Shared UI components", () => {
       return <Button onClick={() => showToast("success", "Saved", "All changes stored", 0)}>Notify</Button>;
     }
     renderEn(
-      <ToastProvider>
+      <ToastProvider><AskProvider>
         <Trigger />
-      </ToastProvider>,
+      </AskProvider></ToastProvider>,
     );
     await user.click(screen.getByRole("button", { name: "Notify" }));
     expect(document.getElementById("toast-container")).toHaveTextContent("Saved");
@@ -71,6 +72,31 @@ describe("Shared UI components", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole("button", { name: "Close" }));
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the keyboard inside a dialog and gives it back afterwards", async () => {
+    const user = userEvent.setup();
+    const dialog = (open: boolean) => (
+      <>
+        <button type="button">Open</button>
+        <Modal id="keys" open={open} title="Keys" onClose={() => undefined} footer={<Button>Save</Button>}>
+          <input aria-label="First" />
+        </Modal>
+      </>
+    );
+    const view = renderEn(dialog(false));
+    const shown = (open: boolean) => view.rerender(<I18nProvider initialLang="en">{dialog(open)}</I18nProvider>);
+    screen.getByRole("button", { name: "Open" }).focus();
+    shown(true);
+    expect(screen.getByLabelText("First")).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Save" })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Close" })).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(screen.getByRole("button", { name: "Save" })).toHaveFocus();
+    shown(false);
+    expect(screen.getByRole("button", { name: "Open" })).toHaveFocus();
   });
 
   it("labels the cells of a table that turns into cards on a phone", () => {

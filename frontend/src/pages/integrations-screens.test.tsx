@@ -24,9 +24,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("Settings › Integrations", () => {
+describe("Settings › Connections", () => {
   const open = async (routes: Record<string, unknown> = {}) => {
     const view = show(<AdminSettingsPage />, {
+      url: "/admin/settings#integrations",
       routes: {
         "GET /api/settings": { settings: {} },
         "GET /api/products": { products: [] },
@@ -39,7 +40,7 @@ describe("Settings › Integrations", () => {
         ...routes,
       },
     });
-    await view.user.click(await found("integrations-tile"));
+    await found("tab-integrations");
     return view;
   };
 

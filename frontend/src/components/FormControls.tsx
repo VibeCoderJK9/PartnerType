@@ -204,3 +204,25 @@ export function Pagination({
     </nav>
   );
 }
+
+/** Choosing a file, in the reader's language: the browser's own button speaks the browser's. */
+export function FileInput({ id, accept, name, onPick }: { id: string; accept: string; name?: string; onPick: (file: File) => void }) {
+  const { t } = useI18n();
+  return (
+    <div className="file-pick">
+      <label className="btn btn-secondary file-btn">
+        {t("st_logo_choose")}
+        <input
+          id={id}
+          type="file"
+          accept={accept}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) onPick(file);
+          }}
+        />
+      </label>
+      {name ? <span className="set-about">{name}</span> : null}
+    </div>
+  );
+}

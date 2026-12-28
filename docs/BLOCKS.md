@@ -12,11 +12,11 @@ person and their AI agent (for example Claude Code) can read it before building 
    `lead_workflow_events` table), and `affiliate.conversion` when an approved shop order becomes
    a won lead (see `docs/AFFILIATE.md`).
 2. **Run on a schedule**: daily together with the `maintenance` command, or when someone clicks
-   "Check now" in Settings › Plugins.
+   "Check now" in Plugins.
 
 ## Rules (mandatory)
 
-- **Off by default.** The producer's administrator switches it on in Settings › Plugins.
+- **Off by default.** The producer's administrator switches it on in Plugins.
 - **Works through the domain modules**, for example `api/notifications.py` or the functions in
   `api/leads.py`. It never writes its own SQL to CRM tables. It may read, it may not write.
 - **Keeps its memory in `block_state`** through `get_state` / `set_state`. It stores only

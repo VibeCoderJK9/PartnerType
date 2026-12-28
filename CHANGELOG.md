@@ -5,13 +5,36 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Settings › Company has a currency. Every amount in the panel, the CSV files, the e-mails and the
+  assistant's answers is shown in it.
+- The journal has two tabs: the history of changes and the requests about personal data. It says in words
+  what the server used to note in code.
+
 ### Changed
 
+- Settings are rebuilt into six topics. Each one is a list of rows with their current values, and every
+  change opens in one side panel with one Save button.
+- Questions before a change that cannot be taken back appear in PartnerType's own window, in the reader's
+  language.
+- The dashboard, the journal and the lists of partners, users and affiliate orders turn into cards on a
+  phone. Lists name the company first and the contact person second.
+- Page headings carry the same names as the menu. Leads are accepted; reported wins are confirmed.
+- The sign-in page shows the vendor's name on a phone, and the page that connects an application has the
+  logo and the language switch.
 - A partner's lead list and sales board show the forecast commission as an amount.
 - The producer's name on the sign-up and password pages opens the website from Settings › Company.
 
 ### Fixed
 
+- Adding a question to a form published an empty question at once. It now appears after saving.
+- Company details are checked on the server, and a moderator no longer sees controls that answer with an
+  error.
+- Requiring a code for the whole team no longer shuts out the administrator who switches it on: their own
+  code comes first.
+- A sales queue with one place gave every partner a share of 0%.
+- An empty number field was saved as 0, and an unknown product category was silently replaced.
 - Submitting, deciding on and closing a lead no longer wait for the mail server: the mail about it
   goes out in the background.
 - A message about the previous change showed on top of the bar for the ticked rows and blocked its

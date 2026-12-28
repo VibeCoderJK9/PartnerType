@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { CommissionTier, Lead, PartnerRow } from "../../../api/types";
 import { Button, StatusBadge, type BadgeTone } from "../../../components/FormControls";
+import { PopMenu } from "../../../components/PopMenu";
 import { useI18n } from "../../../i18n";
 import { useLeadLabels } from "../../../leads/labels";
 import { serverDate } from "../../../leads/model";
@@ -80,18 +81,24 @@ export function PartnersTable({ partners, leads, tiers, highlight, busy, selecte
       case "suspended":
         return act("primary", "ap_restore", () => onStatus(partner, "active"));
       case "active":
-        return act("danger", "ap_deactivate", () => onDeactivate(partner));
+        return (
+          <PopMenu label={t("row_more")} disabled={busy}>
+            {(close) => (
+              <button type="button" className="pop-item" onClick={() => { close(); onDeactivate(partner); }}>{t("ap_deactivate")}</button>
+            )}
+          </PopMenu>
+        );
       default:
         return null;
     }
   }
 
   return (
-    <div className="table-scroll">
-      <table className="data-table">
+    <div className="table-scroll table-cards">
+      <table className="data-table card-table">
         <thead>
           <tr>
-            <th>
+            <th className="cell-check" data-label={t("zaznacz_wszystkie")}>
               <input
                 id="partner-select-all"
                 type="checkbox"
@@ -102,7 +109,7 @@ export function PartnersTable({ partners, leads, tiers, highlight, busy, selecte
               />
             </th>
             {["partner", "ap_state_heading", "ap_tier_heading", "aktywnosc", "sprzedaz_laczna", "prowizja", "akcje"].map((key) => (
-              <th key={key}>{t(key)}</th>
+              <th key={key} className={key === "partner" ? "cell-client" : key === "akcje" ? "cell-actions" : undefined}>{t(key)}</th>
             ))}
           </tr>
         </thead>
@@ -114,7 +121,7 @@ export function PartnersTable({ partners, leads, tiers, highlight, busy, selecte
             const mark = partner.id === highlight;
             return (
               <tr key={partner.id} ref={mark ? marked : undefined} className={mark ? "row-highlight" : selected.has(partner.id) ? "table-row-selected" : undefined}>
-                <td>
+                <td className="cell-check">
                   {partner.state === "active" ? (
                     <input
                       type="checkbox"
@@ -125,12 +132,12 @@ export function PartnersTable({ partners, leads, tiers, highlight, busy, selecte
                     />
                   ) : null}
                 </td>
-                <td>
+                <td className="cell-client">
                   <div className="cell-primary">{partner.name}</div>
                   <div className="text-xs text-tertiary">{partner.company || partner.email}</div>
                 </td>
-                <td><PartnerState partner={partner} /></td>
-                <td>
+                <td data-label={t("ap_state_heading")}><PartnerState partner={partner} /></td>
+                <td data-label={t("ap_tier_heading")}>
                   <TierSelect
                     label={t("ap_change_tier_for", { name: partner.name })}
                     tiers={tiers}
@@ -139,15 +146,15 @@ export function PartnersTable({ partners, leads, tiers, highlight, busy, selecte
                     onChange={(tier) => tier && onTier(partner, tier.id)}
                   />
                 </td>
-                <td>
+                <td data-label={t("aktywnosc")}>
                   <div className="cell-primary">{pluralize(own.length, "unit_lead")}</div>
                   <div className="text-xs text-tertiary">
                     {latest ? t("ap_last_submission", { date: labels.date(latest) }) : t("ap_no_submissions")}
                   </div>
                 </td>
-                <td className="font-semibold">{formatCurrency(revenue)}</td>
-                <td>{formatNumber(Number(partner.total_percent || 0))}%</td>
-                <td>
+                <td data-label={t("sprzedaz_laczna")}><span className="font-semibold nowrap">{formatCurrency(revenue)}</span></td>
+                <td data-label={t("prowizja")}>{formatNumber(Number(partner.total_percent || 0))}%</td>
+                <td className="cell-actions">
                   <div className="row-actions">
                     <Button size="sm" variant="secondary" onClick={() => onDetails(partner)}>{t("ap_details")}</Button>
                     {actions(partner)}

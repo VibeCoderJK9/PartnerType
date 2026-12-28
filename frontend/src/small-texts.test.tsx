@@ -1,5 +1,5 @@
 import { screen, waitFor, within } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import english from "../../locales/en.json";
 import polish from "../../locales/pl.json";
 import { DataTable } from "./components/DataTable";
@@ -9,6 +9,7 @@ import { AdminCommissionsPage } from "./pages/admin/AdminCommissionsPage";
 import { AdminPartnersPage } from "./pages/admin/AdminPartnersPage";
 import { useFileSize } from "./pages/knowledge/DocumentList";
 import { el, Refusal, show } from "./test/harness";
+import { answer } from "./test/answer";
 
 it("names shared controls in the reader's language", async () => {
   show(
@@ -82,9 +83,8 @@ it("offers a whole quarter only when it joins several months", async () => {
   const rows = Array.from(el("settlement-tbody").querySelectorAll("tr")).map((one) => one.children[1]?.textContent);
   expect(rows).toEqual(["July 2026", "November 2026", "December 2026", "Whole Q4 2026"]);
   expect(el("tab-settle")).toHaveTextContent(/Total.*900/);
-  vi.stubGlobal("confirm", () => true);
   await user.click(within(screen.getByText("Whole Q4 2026").closest("tr") as HTMLElement).getByRole("button"));
-  vi.unstubAllGlobals();
+  await answer(user);
   await waitFor(() => expect(written()[0]).toEqual({
     method: "POST", url: "/api/payouts", body: { partner_id: 2, period_type: "quarter", period_key: "2026-Q4" },
   }));

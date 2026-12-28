@@ -272,12 +272,12 @@ function Ranking({ partners }: { partners: RankedPartner[] }) {
   const navigate = useNavigate();
   if (partners.length === 0) return <p className="form-hint">{t("brak_danych_do_rankingu_partnerow")}</p>;
   return (
-    <div className="table-scroll">
-      <table className="data-table">
+    <div className="table-scroll table-cards">
+      <table className="data-table card-table">
         <thead>
           <tr>
             <th>#</th>
-            <th>{t("tab_partner")}</th>
+            <th className="cell-client">{t("tab_partner")}</th>
             <th>{t("poziom_partnera")}</th>
             <th>{t("leady_ogolem")}</th>
             <th>{t("an_accepted")}</th>
@@ -298,9 +298,9 @@ function Ranking({ partners }: { partners: RankedPartner[] }) {
                 title={t("open_partner", { company })}
                 onClick={() => navigate(`/admin/partners?partner=${partner.id}`)}
               >
-                <td className="text-tertiary">{index + 1}</td>
-                <td className="cell-primary">{company}</td>
-                <td>
+                <td className="cell-rank text-tertiary">{index + 1}</td>
+                <td className="cell-client cell-primary">{company}</td>
+                <td data-label={t("poziom_partnera")}>
                   <TierBadge
                     color={tier ? partner.tier_color : null}
                     title={partner.tier_rate == null ? undefined : t("an_tier_rate", { rate: partner.tier_rate })}
@@ -308,9 +308,9 @@ function Ranking({ partners }: { partners: RankedPartner[] }) {
                     {tier || t("an_no_tier")}
                   </TierBadge>
                 </td>
-                <td>{partner.total}</td>
-                <td>{partner.accepted}</td>
-                <td>
+                <td data-label={t("leady_ogolem")}>{partner.total}</td>
+                <td data-label={t("an_accepted")}>{partner.accepted}</td>
+                <td data-label={t("an_conversion")}>
                   <div className="rate-cell">
                     <span className="bar-list-track">
                       <span className="bar-list-bar" style={{ width: `${rate}%` }} />
@@ -318,8 +318,8 @@ function Ranking({ partners }: { partners: RankedPartner[] }) {
                     {rate}%
                   </div>
                 </td>
-                <td className="cell-primary nowrap">{formatCurrency(partner.revenue)}</td>
-                <td className="nowrap">{formatCurrency(partner.commission)}</td>
+                <td data-label={t("sprzedaz")} className="cell-primary nowrap">{formatCurrency(partner.revenue)}</td>
+                <td data-label={t("earn_commission")} className="nowrap">{formatCurrency(partner.commission)}</td>
               </tr>
             );
           })}

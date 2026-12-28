@@ -57,7 +57,7 @@ export function AdminLeadDetail({ lead, stages, onLead, onClose }: DetailProps) 
       <div className="modal modal-lg partner-detail">
         <div className="modal-header">
           <div>
-            <h2 className="modal-title" id="lead-modal-title">{lead?.client_name ?? ""}</h2>
+            <h2 className="modal-title" id="lead-modal-title">{lead?.company || lead?.client_name}</h2>
             <div className="text-sm text-tertiary">{lead?.id}</div>
           </div>
           <button type="button" className="modal-close" data-close-modal="lead-modal" aria-label={t("zamknij_szczegoly_leada")} onClick={onClose}>

@@ -18,7 +18,7 @@ from datetime import datetime
 from api import audit
 from api.authz import can_configure
 from api.db import get_conn
-from api.settings_api import DEFAULTS, get_all
+from api.settings_api import DEFAULTS, currency, get_all
 from api.i18n import t
 
 LOGO_KEY, TYPE_KEY, VERSION_KEY = "brand_logo", "brand_logo_type", "brand_logo_version"
@@ -58,6 +58,8 @@ def public_info():
         # The old default name is nobody's brand: the page keeps PartnerType.
         "company_name": name if name and name != DEFAULTS["company_name"] else None,
         "logo_version": version or None,
+        # Every amount in the panel is written in it.
+        "currency": currency(),
         # Their name opens this address; many people type it without https.
         "company_url": (url if "://" in url else f"https://{url}") if url else None,
         # The partner sign-up form links the programme's terms here (js/branding.js).

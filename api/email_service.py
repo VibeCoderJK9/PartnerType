@@ -16,7 +16,7 @@ from pathlib import Path
 from api import email_layout
 from api.branding import logo as _producer_logo
 from api.config import secret
-from api.settings_api import get
+from api.settings_api import currency, get
 from api.validation import (
     parse_email,
     parse_integer_id,
@@ -243,7 +243,7 @@ def send_lead_status_changed(partner_email: str, partner_name: str,
     rows = [("Lead ID", lead_id), (t("Client"), client_name),
             (t("New status"), _badge(label, badge))]
     if commission:
-        rows.append((t("Commission"), f"{commission:,.0f} PLN"))
+        rows.append((t("Commission"), f"{commission:,.0f} {currency()}"))
     content = f"""
     {_hello(partner_name)}
     <p>{t("The status of your lead has changed.")}</p>

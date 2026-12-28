@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState, type InputHTMLAttributes, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useAuth } from "../../../auth/AuthContext";
-import { TextInput } from "../../../components/FormControls";
+import { useToast } from "../../../components/Toast";
 import { useI18n } from "../../../i18n";
+import { useLeadLabels } from "../../../leads/labels";
 
 export const errorText = (err: unknown, fallback: string) =>
   err instanceof Error && err.message ? err.message : fallback;
@@ -13,19 +14,30 @@ export interface SettingsProps {
   onSaved: (next: StoredSettings) => void;
 }
 
-/** The answer of one address; null until it arrives and when it is refused. */
-export function useAnswer<T>(path: string | null): T | null {
+/** Sends a few settings and hands over everything the server keeps; a refusal is thrown. */
+export function useSettingsWriter(onSaved: SettingsProps["onSaved"]) {
   const { api } = useAuth();
-  const [answer, setAnswer] = useState<T | null>(null);
-  useEffect(() => {
-    if (!path) return;
-    let current = true;
-    api.get<T>(path).then((data) => current && setAnswer(data), () => undefined);
-    return () => {
-      current = false;
-    };
-  }, [api, path]);
-  return answer;
+  return useCallback(
+    async (body: StoredSettings) => onSaved((await api.patch<{ settings: StoredSettings }>("/api/settings", body)).settings),
+    [api, onSaved],
+  );
+}
+
+/** For a switch or a choice in a row: runs the write at once and names the outcome. */
+export function useAtOnce() {
+  const { t } = useI18n();
+  const { showToast } = useToast();
+  return useCallback(
+    async (name: string, write: () => Promise<unknown>) => {
+      try {
+        await write();
+        showToast("success", t("st_saved"), name);
+      } catch (err) {
+        showToast("error", name, errorText(err, t("st_save_failed")));
+      }
+    },
+    [showToast, t],
+  );
 }
 
 /** Reads one list and keeps the last good copy when a later read fails. */
@@ -33,6 +45,7 @@ export function useList<T>(path: string, key: string) {
   const { api } = useAuth();
   const { t } = useI18n();
   const [items, setItems] = useState<T[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
 
   const reload = useCallback(async () => {
@@ -40,10 +53,10 @@ export function useList<T>(path: string, key: string) {
       const data = await api.get<Record<string, T[] | undefined>>(path);
       const rows = data[key];
       setItems(Array.isArray(rows) ? rows : []);
-      return true;
+      setLoaded(true);
+      setError("");
     } catch (err) {
-      setError(errorText(err, t("st_fields_load_failed")));
-      return false;
+      setError(errorText(err, t("st_load_failed")));
     }
   }, [api, path, key, t]);
 
@@ -51,52 +64,35 @@ export function useList<T>(path: string, key: string) {
     void reload();
   }, [reload]);
 
-  /** Runs a write, then re-reads the list so the screen shows what the server kept. */
+  /** Runs a write, then re-reads the list so the screen shows what the server kept. A refusal is thrown. */
   const change = useCallback(
     async (write: () => Promise<unknown>) => {
-      let refusal = "";
       try {
         await write();
-      } catch (err) {
-        refusal = errorText(err, t("st_save_failed"));
+      } finally {
+        await reload();
       }
-      const fresh = await reload();
-      if (refusal) setError(refusal);
-      else if (fresh) setError("");
-      return !refusal;
     },
-    [reload, t],
+    [reload],
   );
 
-  return { items, error, reload, change };
+  return { items, loaded, error, reload, change };
 }
 
-/** Saves when the field is left. A refused value gives way to the stored one. */
-export function AutosaveInput({
-  value,
-  onSave,
-  ...props
-}: Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | "onBlur"> & {
-  value: string;
-  onSave: (next: string) => Promise<boolean>;
-}) {
-  const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
-  return (
-    <TextInput
-      {...props}
-      value={draft}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={async () => {
-        const next = draft.trim();
-        if (next === value) {
-          setDraft(value);
-          return;
-        }
-        if (!(await onSave(next))) setDraft(value);
-      }}
-    />
-  );
+/** The name in the language of the panel, or the one that exists. */
+export function useOwnName() {
+  const { own } = useLeadLabels();
+  return ({ name, name_en }: { name: string; name_en?: string | null }) => own(name, name_en ?? undefined);
+}
+
+/** Empty for a number within the limits; otherwise says what is expected. */
+export function useNumberCheck() {
+  const { t } = useI18n();
+  return (value: string, min: number, max?: number) => {
+    const number = Number(value);
+    if (value.trim() && Number.isFinite(number) && number >= min && (max === undefined || number <= max)) return "";
+    return max === undefined ? t("st_number_from", { min }) : t("st_number_range", { min, max });
+  };
 }
 
 export function Check({
@@ -118,16 +114,6 @@ export function Check({
       <span>{label}</span>
     </label>
   );
-}
-
-export interface EnglishNames {
-  shown: boolean;
-  setShown: (next: boolean) => void;
-}
-
-export function EnglishToggle({ english }: { english: EnglishNames }) {
-  const { t } = useI18n();
-  return <Check label={t("st_show_english_names")} checked={english.shown} onChange={english.setShown} />;
 }
 
 export function ErrorBox({ children }: { children: ReactNode }) {

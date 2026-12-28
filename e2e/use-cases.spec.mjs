@@ -15,11 +15,12 @@ async function ensureBonus(page, lang, kind, name, value) {
   const { bonuses } = await (await page.request.get('/api/bonus-defs')).json();
   if (bonuses.some((bonus) => bonus.name === name && bonus.active)) return;
   await visit(page, '/admin/settings#bonuses');
-  await page.getByRole('button', { name: t(lang, `st_add_${kind}_bonus`) }).click();
-  await page.locator('#new-bonus-name').fill(name);
-  await page.locator('#new-bonus-value').fill(String(value));
-  await page.getByRole('button', { name: t(lang, `st_create_${kind}_bonus`) }).click();
-  await expect(page.locator('#bonus-modal')).toHaveCount(0);
+  await page.getByRole('button', { name: t(lang, 'st_add_bonus') }).click();
+  await page.getByRole('radio', { name: t(lang, `st_kind_${kind}`) }).check();
+  await page.locator('#bonus-name').fill(name);
+  await page.locator('#bonus-value').fill(String(value));
+  await page.locator('#panel-save').click();
+  await expect(page.locator('#edit-panel')).toHaveCount(0);
 }
 
 // Stories played by hand before release 0.3.1. Every amount is worked out beforehand.
@@ -100,8 +101,8 @@ test.describe('Stories of a producer and its partners', () => {
     const win = admin.locator('#wins-tbody tr', { hasText: company });
     await expect(money(win, 3637.5)).toBeVisible();
     await win.locator('input[type="checkbox"]').check();
-    admin.on('dialog', (dialog) => dialog.accept());
     await admin.locator('#confirm-wins-btn').click();
+    await admin.locator('#ask-yes').click();
     await expect(win).toHaveCount(0);
 
     // With the 300 in cash the payment is 3937.50.
@@ -109,6 +110,7 @@ test.describe('Stories of a producer and its partners', () => {
     const owed = admin.locator('#settlement-tbody tr', { hasText: name });
     await expect(money(owed, 3937.5)).toBeVisible();
     await owed.getByRole('button', { name: t(lang, 'cm_paid') }).click();
+    await admin.locator('#ask-yes').click();
     await expect(owed).toHaveCount(0);
 
     await visit(marta, '/partner/earnings');

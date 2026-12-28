@@ -2,10 +2,12 @@ import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "../../auth/AuthContext";
 import { AppShell } from "../../components/AppShell";
 import { Button, Card, FormField, SelectInput, TextInput } from "../../components/FormControls";
+import { Tabs } from "../../components/Tabs";
 import { useI18n } from "../../i18n";
 import { DATE_TIME } from "../../i18n/dateTime";
 import { actionLook, entityLabel, TONE_COLOR } from "./audit/actions";
 import { DataRequests } from "./audit/DataRequests";
+import { useAuditNote } from "./audit/notes";
 import { ROLE_LABELS } from "./audit/roles";
 
 interface AuditLog {
@@ -56,6 +58,7 @@ function address(filters: typeof NO_FILTERS, page: number) {
 export function AdminAuditPage() {
   const { api, user } = useAuth();
   const { t, pluralize, formatDate } = useI18n();
+  const note = useAuditNote();
   const [draft, setDraft] = useState(NO_FILTERS);
   const [asked, setAsked] = useState({ filters: NO_FILTERS, page: 1 });
   const [data, setData] = useState<AuditPage | null>(null);
@@ -81,7 +84,7 @@ export function AdminAuditPage() {
 
   /** A detail kept as a sentence is put together in the reader's language. */
   function detailOf(log: AuditLog) {
-    if (!log.detail_key || t(log.detail_key) === log.detail_key) return log.detail;
+    if (!log.detail_key || t(log.detail_key) === log.detail_key) return note(log.detail ?? "");
     const params = Object.fromEntries(
       Object.entries(log.detail_params ?? {}).map(([name, value]) =>
         name.endsWith("_key") && typeof value === "string" && value ? [name.slice(0, -4), t(value)] : [name, value],
@@ -95,146 +98,153 @@ export function AdminAuditPage() {
   const set = (part: Partial<typeof NO_FILTERS>) => setDraft((prev) => ({ ...prev, ...part }));
   const turn = (step: number) => setAsked((prev) => ({ ...prev, page: prev.page + step }));
 
-  return (
-    <AppShell area="admin" heading={t("audit_title")}>
+  const history = (
+    <div className="stack-md">
       <p className="page-subheading">
         {t("audit_subtitle")}
         {data ? <> · <span id="audit-total">{pluralize(total, "unit_entry")}</span></> : null}
       </p>
-
-      <div className="stack-md">
-        <Card>
-          <form
-            className="inline-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              setAsked({ filters: draft, page: 1 });
+      <Card>
+        <form
+          className="inline-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setAsked({ filters: draft, page: 1 });
+          }}
+        >
+          <FormField label={t("audit_change")} htmlFor="audit-action-filter">
+            <SelectInput id="audit-action-filter" value={draft.action} onChange={(e) => set({ action: e.target.value })}>
+              {CHOICES.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {t(label)}
+                </option>
+              ))}
+            </SelectInput>
+          </FormField>
+          <FormField label={t("uzytkownik")} htmlFor="audit-user-filter">
+            <TextInput
+              id="audit-user-filter"
+              placeholder={t("szukaj_po_nazwie")}
+              value={draft.user}
+              onChange={(e) => set({ user: e.target.value })}
+            />
+          </FormField>
+          <FormField label={t("data_od")} htmlFor="audit-date-from">
+            <TextInput id="audit-date-from" type="date" value={draft.from} onChange={(e) => set({ from: e.target.value })} />
+          </FormField>
+          <FormField label={t("data_do")} htmlFor="audit-date-to">
+            <TextInput id="audit-date-to" type="date" value={draft.to} onChange={(e) => set({ to: e.target.value })} />
+          </FormField>
+          <Button type="submit" id="audit-apply-btn">
+            {t("audit_search")}
+          </Button>
+          <Button
+            id="audit-clear-btn"
+            variant="secondary"
+            onClick={() => {
+              setDraft(NO_FILTERS);
+              setAsked({ filters: NO_FILTERS, page: 1 });
             }}
           >
-            <FormField label={t("audit_change")} htmlFor="audit-action-filter">
-              <SelectInput id="audit-action-filter" value={draft.action} onChange={(e) => set({ action: e.target.value })}>
-                {CHOICES.map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {t(label)}
-                  </option>
-                ))}
-              </SelectInput>
-            </FormField>
-            <FormField label={t("uzytkownik")} htmlFor="audit-user-filter">
-              <TextInput
-                id="audit-user-filter"
-                placeholder={t("szukaj_po_nazwie")}
-                value={draft.user}
-                onChange={(e) => set({ user: e.target.value })}
-              />
-            </FormField>
-            <FormField label={t("data_od")} htmlFor="audit-date-from">
-              <TextInput id="audit-date-from" type="date" value={draft.from} onChange={(e) => set({ from: e.target.value })} />
-            </FormField>
-            <FormField label={t("data_do")} htmlFor="audit-date-to">
-              <TextInput id="audit-date-to" type="date" value={draft.to} onChange={(e) => set({ to: e.target.value })} />
-            </FormField>
-            <Button type="submit" id="audit-apply-btn">
-              {t("audit_search")}
-            </Button>
-            <Button
-              id="audit-clear-btn"
-              variant="secondary"
-              onClick={() => {
-                setDraft(NO_FILTERS);
-                setAsked({ filters: NO_FILTERS, page: 1 });
-              }}
-            >
-              {t("wyczysc")}
-            </Button>
-          </form>
-        </Card>
+            {t("wyczysc")}
+          </Button>
+        </form>
+      </Card>
 
-        <Card>
-          {failed ? (
-            <div className="empty-state" role="alert">
-              <p>{t("audit_retry_copy")}</p>
-              <Button variant="secondary" size="sm" onClick={reload}>
-                {t("retry")}
+      <Card>
+        {failed ? (
+          <div className="empty-state" role="alert">
+            <p>{t("audit_retry_copy")}</p>
+            <Button variant="secondary" size="sm" onClick={reload}>
+              {t("retry")}
+            </Button>
+          </div>
+        ) : (
+          <>
+            <div className="table-scroll table-cards">
+              <table className="data-table card-table">
+                <thead>
+                  <tr>
+                    <th>{t("audit_when")}</th>
+                    <th>{t("audit_who")}</th>
+                    <th>{t("audit_change")}</th>
+                    <th>{t("audit_object")}</th>
+                    <th>{t("audit_details")}</th>
+                  </tr>
+                </thead>
+                <tbody id="audit-tbody">
+                  {!data || data.logs.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="text-center text-tertiary">
+                        {t(data ? "audit_empty" : "loading")}
+                      </td>
+                    </tr>
+                  ) : (
+                    data.logs.map((log) => {
+                      const look = actionLook(log.action);
+                      const color = TONE_COLOR[look.tone];
+                      const detail = detailOf(log);
+                      const role = log.user_role ?? "";
+                      const entity = entityLabel(log.entity ?? "");
+                      return (
+                        <tr key={log.id}>
+                          <td data-label={t("audit_when")}>
+                            <div className="text-xs nowrap">{formatDate(log.created_at, DATE_TIME)}</div>
+                            {log.ip ? <div className="text-xs text-tertiary">{log.ip}</div> : null}
+                          </td>
+                          <td data-label={t("audit_who")}>
+                            <div className="cell-primary nowrap">{log.user_name || "—"}</div>
+                            <div className="text-xs text-tertiary">{ROLE_LABELS[role] ? t(ROLE_LABELS[role]) : role}</div>
+                          </td>
+                          <td data-label={t("audit_change")}>
+                            <span
+                              className="audit-action-badge"
+                              style={{ color, background: `color-mix(in srgb, ${color} 15%, transparent)` }}
+                            >
+                              <look.icon size={14} aria-hidden="true" />
+                              {look.label ? t(look.label) : data.labels[log.action] || log.action}
+                            </span>
+                          </td>
+                          <td className="text-xs text-secondary" data-label={t("audit_object")}>
+                            {[entity ? t(entity) : log.entity, log.entity_id].filter(Boolean).join(" ") || "—"}
+                          </td>
+                          <td data-label={t("audit_details")}>
+                            <div className="audit-detail">{detail || "—"}</div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <div className="action-row pager">
+              <Button id="audit-prev-btn" variant="secondary" size="sm" disabled={asked.page <= 1} onClick={() => turn(-1)}>
+                {t("audit_previous")}
+              </Button>
+              <span id="audit-pager-info" className="text-sm text-secondary">
+                {t("audit_page", { page: asked.page, pages })}
+              </span>
+              <Button id="audit-next-btn" variant="secondary" size="sm" disabled={asked.page >= pages} onClick={() => turn(1)}>
+                {t("audit_next")}
               </Button>
             </div>
-          ) : (
-            <>
-              <div className="table-scroll">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>{t("audit_when")}</th>
-                      <th>{t("audit_who")}</th>
-                      <th>{t("audit_change")}</th>
-                      <th>{t("audit_object")}</th>
-                      <th>{t("col_id")}</th>
-                      <th>{t("poprzednia_nowa_wartosc_i_komentarz")}</th>
-                      <th>{t("audit_ip")}</th>
-                    </tr>
-                  </thead>
-                  <tbody id="audit-tbody">
-                    {!data || data.logs.length === 0 ? (
-                      <tr>
-                        <td colSpan={7} className="text-center text-tertiary">
-                          {t(data ? "audit_empty" : "loading")}
-                        </td>
-                      </tr>
-                    ) : (
-                      data.logs.map((log) => {
-                        const look = actionLook(log.action);
-                        const color = TONE_COLOR[look.tone];
-                        const detail = detailOf(log);
-                        const role = log.user_role ?? "";
-                        const entity = entityLabel(log.entity ?? "");
-                        return (
-                          <tr key={log.id}>
-                            <td className="text-xs text-tertiary nowrap">{formatDate(log.created_at, DATE_TIME)}</td>
-                            <td>
-                              <div className="cell-primary">{log.user_name || "—"}</div>
-                              <div className="text-xs text-tertiary">{ROLE_LABELS[role] ? t(ROLE_LABELS[role]) : role}</div>
-                            </td>
-                            <td>
-                              <span
-                                className="audit-action-badge"
-                                style={{ color, background: `color-mix(in srgb, ${color} 15%, transparent)` }}
-                              >
-                                <look.icon size={14} aria-hidden="true" />
-                                {look.label ? t(look.label) : data.labels[log.action] || log.action}
-                              </span>
-                            </td>
-                            <td className="text-xs text-secondary">{entity ? t(entity) : log.entity || "—"}</td>
-                            <td className="text-xs text-secondary">{log.entity_id || "—"}</td>
-                            <td>
-                              <div className="audit-detail" title={detail}>
-                                {detail || "—"}
-                              </div>
-                            </td>
-                            <td className="text-xs text-tertiary">{log.ip || "—"}</td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
-              </div>
-              <div className="action-row pager">
-                <Button id="audit-prev-btn" variant="secondary" size="sm" disabled={asked.page <= 1} onClick={() => turn(-1)}>
-                  {t("audit_previous")}
-                </Button>
-                <span id="audit-pager-info" className="text-sm text-secondary">
-                  {t("audit_page", { page: asked.page, pages })}
-                </span>
-                <Button id="audit-next-btn" variant="secondary" size="sm" disabled={asked.page >= pages} onClick={() => turn(1)}>
-                  {t("audit_next")}
-                </Button>
-              </div>
-            </>
-          )}
-        </Card>
+          </>
+        )}
+      </Card>
+    </div>
+  );
 
-        {user?.role === "admin" ? <DataRequests onDone={reload} /> : null}
-      </div>
+  return (
+    <AppShell area="admin" heading={t("audit_title")}>
+      {user?.role === "admin" ? (
+        <Tabs
+          tabs={[
+            { id: "history", label: t("audit_tab_history"), content: history },
+            { id: "requests", label: t("data_requests_title"), content: <DataRequests onDone={reload} /> },
+          ]}
+        />
+      ) : history}
     </AppShell>
   );
 }

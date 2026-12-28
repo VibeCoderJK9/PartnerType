@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useAuth } from "../../../auth/AuthContext";
+import { useAsk } from "../../../components/Ask";
 import { Button, Card, FormField, TextInput } from "../../../components/FormControls";
 import { useToast } from "../../../components/Toast";
 import { useI18n } from "../../../i18n";
@@ -30,6 +31,7 @@ export function DataRequests({ onDone }: { onDone: () => void }) {
   const { api } = useAuth();
   const { t } = useI18n();
   const { showToast } = useToast();
+  const ask = useAsk();
   const [email, setEmail] = useState("");
   const [preview, setPreview] = useState<ErasurePreview | null>(null);
   const [error, setError] = useState("");
@@ -61,8 +63,8 @@ export function DataRequests({ onDone }: { onDone: () => void }) {
       setPreview(await api.post<ErasurePreview>("/api/data-requests/erasure-preview", { email: email.trim() }));
     });
 
-  const erase = (subject: string) => {
-    if (!window.confirm(t("data_requests_erase_q", { email: subject }))) return;
+  const erase = async (subject: string) => {
+    if (!(await ask({ text: t("data_requests_erase_q", { email: subject }), action: t("data_requests_erase"), danger: true }))) return;
     void run(async () => {
       await api.post("/api/data-requests/erase", { email: subject, confirm: true });
       setPreview(null);
@@ -116,7 +118,7 @@ export function DataRequests({ onDone }: { onDone: () => void }) {
                 <p>{t("data_requests_drafts", { count: preview.drafts_to_delete })}</p>
               ) : null}
               <p className="text-secondary">{preview.keeps}</p>
-              <Button variant="danger" size="sm" disabled={busy} onClick={() => erase(preview.subject)}>
+              <Button variant="danger" size="sm" disabled={busy} onClick={() => void erase(preview.subject)}>
                 {t("data_requests_erase")}
               </Button>
             </>

@@ -46,7 +46,7 @@
   height: 18px;
   padding: 0 4px;
   border-radius: var(--radius-full);
-  background: var(--error-400);
+  background: #b42318;
   color: white;
   font-size: var(--font-small);
   font-weight: 700;

@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { AffiliateLink, PartnerAffiliateSummary } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
+import { useAsk } from "../../components/Ask";
 import { AppShell } from "../../components/AppShell";
 import { CopyField } from "../../components/CopyField";
 import { Button, Card, FormField, TextInput } from "../../components/FormControls";
 import { useToast } from "../../components/Toast";
 import { useI18n } from "../../i18n";
-import { DAY } from "../../i18n/dateTime";
 import { errorText } from "../admin/settings/shared";
 import { LinkActions, LinkStatus, OrderBadges, OrderStatus, useLinkLabel, useMoney } from "../affiliate/parts";
 
@@ -17,6 +17,7 @@ export function PartnerAffiliatePage() {
   const { api } = useAuth();
   const { t } = useI18n();
   const { showToast } = useToast();
+  const ask = useAsk();
   const labelOf = useLinkLabel();
   const [summary, setSummary] = useState<Summary | null>(null);
   const [loading, setLoading] = useState(true);
@@ -52,13 +53,13 @@ export function PartnerAffiliatePage() {
     }
   }
 
-  function revoke(link: AffiliateLink) {
-    if (!window.confirm(t("aff_link_revoke_q", { name: labelOf(link) }))) return;
+  async function revoke(link: AffiliateLink) {
+    if (!(await ask({ text: t("aff_link_revoke_q", { name: labelOf(link) }), action: t("aff_link_revoke"), danger: true }))) return;
     void run(() => api.post(`${ME}/links/${link.id}/revoke`, {}), "aff_link_revoked");
   }
 
   return (
-    <AppShell area="partner" heading={t("aff_title")}>
+    <AppShell area="partner" heading={t("nav_affiliate")}>
       <p className="page-subheading">{t("aff_partner_sub")}</p>
       {loading || !summary?.enabled ? (
         <Card>
@@ -155,11 +156,11 @@ function Results({ summary }: { summary: Summary }) {
       {summary.orders.length > 0 ? (
         <>
           <h4 className="section-title">{t("aff_recent_orders")}</h4>
-          <div className="table-scroll">
-            <table className="data-table" id="affiliate-orders">
+          <div className="table-scroll table-cards">
+            <table className="data-table card-table" id="affiliate-orders">
               <thead>
                 <tr>
-                  <th>{t("aff_col_order")}</th>
+                  <th className="cell-client">{t("aff_col_order")}</th>
                   <th>{t("aff_col_date")}</th>
                   <th>{t("aff_col_amount")}</th>
                   <th>{t("aff_col_commission")}</th>
@@ -169,16 +170,16 @@ function Results({ summary }: { summary: Summary }) {
               <tbody>
                 {summary.orders.map((order) => (
                   <tr key={order.id}>
-                    <td>
+                    <td className="cell-client">
                       <div className="action-row">
                         <span>{order.order_id}</span>
                         <OrderBadges order={order} />
                       </div>
                     </td>
-                    <td className="nowrap">{formatDate(order.occurred_at, DAY)}</td>
-                    <td>{money(order.amount, order.currency)}</td>
-                    <td>{money(order.commission, order.currency)}</td>
-                    <td>
+                    <td data-label={t("aff_col_date")} className="nowrap">{formatDate(order.occurred_at)}</td>
+                    <td data-label={t("aff_col_amount")}>{money(order.amount, order.currency)}</td>
+                    <td data-label={t("aff_col_commission")}>{money(order.commission, order.currency)}</td>
+                    <td data-label={t("aff_col_status")}>
                       <OrderStatus status={order.status} />
                     </td>
                   </tr>
@@ -222,11 +223,11 @@ function NamedLinks({
     <Card id="affiliate-links-card" title={t("aff_links_title")}>
       <p className="text-sm text-secondary">{t("aff_links_hint")}</p>
       {summary.links.length > 0 ? (
-        <div className="table-scroll">
-          <table className="data-table aff-links-table" id="affiliate-links-table">
+        <div className="table-scroll table-cards">
+          <table className="data-table card-table aff-links-table" id="affiliate-links-table">
             <thead>
               <tr>
-                <th>{t("aff_link_col_name")}</th>
+                <th className="cell-client">{t("aff_link_col_name")}</th>
                 <th>{t("aff_link_col_url")}</th>
                 <th>{t("aff_link_col_page")}</th>
                 <th>{t("aff_clicks")}</th>
@@ -235,14 +236,14 @@ function NamedLinks({
                 <th>{t("aff_pending_commission")}</th>
                 <th>{t("aff_approved_commission")}</th>
                 <th>{t("aff_link_col_status")}</th>
-                <th />
+                <th className="cell-actions" />
               </tr>
             </thead>
             <tbody>
               {summary.links.map((link) => (
                 <tr key={link.id}>
-                  <td>{labelOf(link)}</td>
-                  <td>
+                  <td className="cell-client">{labelOf(link)}</td>
+                  <td data-label={t("aff_link_col_url")}>
                     {link.status === "live" ? (
                       <CopyField
                         id={`affiliate-link-url-${link.id}`}
@@ -256,16 +257,16 @@ function NamedLinks({
                       <span className="aff-link-cell-wrap text-tertiary">{link.url}</span>
                     )}
                   </td>
-                  <td className="aff-link-cell-wrap">{link.landing_path || "—"}</td>
-                  <td>{link.clicks}</td>
-                  <td>{link.purchases}</td>
-                  {renewals ? <td>{link.renewals}</td> : null}
-                  <td>{money(link.pending_commission)}</td>
-                  <td>{money(link.approved_commission)}</td>
-                  <td>
+                  <td data-label={t("aff_link_col_page")} className="aff-link-cell-wrap">{link.landing_path || "—"}</td>
+                  <td data-label={t("aff_clicks")}>{link.clicks}</td>
+                  <td data-label={t("aff_purchases")}>{link.purchases}</td>
+                  {renewals ? <td data-label={t("aff_renewals")}>{link.renewals}</td> : null}
+                  <td data-label={t("aff_pending_commission")}>{money(link.pending_commission)}</td>
+                  <td data-label={t("aff_approved_commission")}>{money(link.approved_commission)}</td>
+                  <td data-label={t("aff_link_col_status")}>
                     <LinkStatus link={link} />
                   </td>
-                  <td>
+                  <td className="cell-actions">
                     <LinkActions link={link} onRevoke={busy ? undefined : () => onRevoke(link)} />
                   </td>
                 </tr>

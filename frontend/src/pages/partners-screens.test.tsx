@@ -7,12 +7,14 @@ import leadContract from "../../../api/tests/contracts/leads_screen.json";
 import contract from "../../../api/tests/contracts/partners_screen.json";
 import { createApiClient } from "../api/client";
 import { AuthProvider } from "../auth/AuthContext";
+import { AskProvider } from "../components/Ask";
 import { ToastProvider } from "../components/Toast";
 import { I18nProvider } from "../i18n";
 import { ThemeProvider } from "../theme/ThemeContext";
 import { AdminPartnersPage } from "./admin/AdminPartnersPage";
 import { AdminProfilePage } from "./admin/AdminProfilePage";
 import { PartnerProfilePage } from "./partner/PartnerProfilePage";
+import { answer } from "../test/answer";
 
 // Responses and expected request bodies come from the file the backend suite
 // checks against the real API.
@@ -87,9 +89,9 @@ function show(page: ReactElement, { role = "admin", url = "/", routes = {} }: {
     <MemoryRouter initialEntries={[url]}>
       <I18nProvider initialLang="en">
         <ThemeProvider initialTheme="light">
-          <ToastProvider>
+          <ToastProvider><AskProvider>
             <AuthProvider apiClientOverride={api}>{page}</AuthProvider>
-          </ToastProvider>
+          </AskProvider></ToastProvider>
         </ThemeProvider>
       </I18nProvider>
     </MemoryRouter>,
@@ -108,12 +110,6 @@ const digits = (node: Element | null | undefined) => (node?.textContent ?? "").r
 const partnerRow = async (name = "Gold Partner") =>
   (await within(await waitFor(() => el("partners-tbody"))).findByText(name)).closest("tr") as HTMLElement;
 const button = (scope: HTMLElement, name: string) => within(scope).getByRole("button", { name });
-function answerConfirm(yes: boolean) {
-  const confirm = vi.fn((_question?: string) => yes);
-  vi.stubGlobal("confirm", confirm);
-  return confirm;
-}
-
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Partners list", () => {
@@ -184,7 +180,8 @@ describe("Partners list", () => {
 
   it("deactivates only after a confirmation", async () => {
     const { user, written } = show(<AdminPartnersPage />);
-    await user.click(button(await partnerRow(), "Deactivate"));
+    await user.click(button(await partnerRow(), "More"));
+    await user.click(screen.getByRole("button", { name: "Deactivate" }));
     expect(el("deactivate-partner-modal")).toHaveTextContent("Gold Partner");
     expect(written()).toEqual([]);
     await user.click(el("deactivate-partner-confirm"));
@@ -371,14 +368,13 @@ describe("Partner rates", () => {
   });
 
   it("asks before a tier change and leaves the tier alone on a no", async () => {
-    const confirm = answerConfirm(false);
     const { user, written } = await openPanel();
     await user.selectOptions(el("pd-tier-select"), "4");
-    expect(confirm.mock.calls[0]?.[0]).toMatch(/Platinum.*7%.*9%/);
+    expect(await answer(user, false)).toMatch(/Platinum.*7%.*9%/);
     expect(written()).toEqual([]);
     expect(el("pd-tier-select")).toHaveValue("3");
-    confirm.mockReturnValue(true);
     await user.selectOptions(el("pd-tier-select"), "4");
+    await answer(user);
     await waitFor(() => expect(written()).toEqual([{ method: "POST", url: "/api/partner-bonuses/2/tier", body: writes.tier }]));
   });
 

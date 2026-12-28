@@ -33,7 +33,7 @@ MAX_ANSWER_LENGTH = 200
 # label_en is the producer's OWN English wording of the question he wrote.
 # Empty means "not translated yet": the reader gets the Polish question rather
 # than a blank one.
-CREATE_FIELDS = ("label", "label_en", "max_length", "sort_order")
+CREATE_FIELDS = ("label", "label_en", "max_length", "sort_order", "active")
 UPDATE_FIELDS = ("label", "label_en", "max_length", "sort_order", "active")
 
 
@@ -99,12 +99,15 @@ def create_field(data, user):
         cursor = conn.execute(
             """INSERT INTO registration_fields
                (label, label_en, max_length, sort_order, active, created_at)
-               VALUES (?,?,?,?,0,?)""",
+               VALUES (?,?,?,?,?,?)""",
             (
                 data["label"],
                 data.get("label_en", ""),
                 data.get("max_length", MAX_ANSWER_LENGTH),
                 data.get("sort_order", count),
+                # Off unless its author says otherwise: whoever only wants to
+                # prepare a question must not change the public form with it.
+                data.get("active", 0),
                 datetime.utcnow().isoformat(),
             ),
         )

@@ -6,6 +6,7 @@ CSV export for leads and commissions.
 import csv
 import io
 from api.db import get_conn
+from api.settings_api import currency
 from api.i18n import N_, t
 
 # What the "Status" column says for a lead with no sales stage yet: the
@@ -77,9 +78,10 @@ def _leads_csv(user: dict, status_filter: str = None) -> str:
 
     buf = io.StringIO()
     w = _SafeWriter(buf)
-    w.writerow([t(h) for h in (
+    money = currency()
+    w.writerow([t(h, currency=money) for h in (
         N_("ID"), N_("Client"), N_("Client e-mail"), N_("Phone"), N_("Client company"),
-        N_("Value (PLN)"), N_("Commission (PLN)"), N_("Status"), N_("Sector"),
+        N_("Value ({currency})"), N_("Commission ({currency})"), N_("Status"), N_("Sector"),
         N_("Notes"), N_("Partner"), N_("Partner company"), N_("Submission date"))])
     for r in rows:
         w.writerow([
@@ -117,8 +119,9 @@ def _commissions_csv(user: dict) -> str:
 
     buf = io.StringIO()
     w = _SafeWriter(buf)
-    w.writerow([t(h) for h in (
-        N_("Lead ID"), N_("Client"), N_("Company"), N_("Value (PLN)"), N_("Commission (PLN)"),
+    money = currency()
+    w.writerow([t(h, currency=money) for h in (
+        N_("Lead ID"), N_("Client"), N_("Company"), N_("Value ({currency})"), N_("Commission ({currency})"),
         N_("Rate %"), N_("Status"), N_("Partner"), N_("Partner company"),
         N_("Partner tier"), N_("Date"))])
     for r in rows:

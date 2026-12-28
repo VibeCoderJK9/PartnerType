@@ -5,11 +5,13 @@ import { describe, expect, it, vi } from "vitest";
 import contract from "../../../../api/tests/contracts/panel_figures.json";
 import { createApiClient } from "../../api/client";
 import { AuthProvider } from "../../auth/AuthContext";
+import { AskProvider } from "../../components/Ask";
 import { ToastProvider } from "../../components/Toast";
 import { I18nProvider } from "../../i18n";
 import { ThemeProvider } from "../../theme/ThemeContext";
 import { AdminCommissionsPage } from "./AdminCommissionsPage";
 import { AdminLeadsPage } from "./AdminLeadsPage";
+import { answer } from "../../test/answer";
 
 const ADMIN = { id: 1, email: "admin@test.pl", name: "Vendor Admin", role: "admin" as const };
 
@@ -66,11 +68,11 @@ describe("Admin core screens (leads, commissions)", () => {
       <MemoryRouter>
         <I18nProvider initialLang="en">
           <ThemeProvider initialTheme="light">
-            <ToastProvider>
+            <ToastProvider><AskProvider>
               <AuthProvider apiClientOverride={api}>
                 <AdminLeadsPage />
               </AuthProvider>
-            </ToastProvider>
+            </AskProvider></ToastProvider>
           </ThemeProvider>
         </I18nProvider>
       </MemoryRouter>,
@@ -95,9 +97,6 @@ describe("Admin core screens (leads, commissions)", () => {
 
   it("confirms pending wins and records monthly payout on AdminCommissionsPage", async () => {
     const user = userEvent.setup();
-    const origConfirm = window.confirm;
-    const confirmMock = vi.fn().mockReturnValue(true);
-    window.confirm = confirmMock;
     let payoutSent: unknown = null;
 
     const api = makeApi({
@@ -116,41 +115,38 @@ describe("Admin core screens (leads, commissions)", () => {
       },
     });
 
-    try {
-      render(
-        <MemoryRouter>
-          <I18nProvider initialLang="en">
-            <ThemeProvider initialTheme="light">
-              <ToastProvider>
-                <AuthProvider apiClientOverride={api}>
-                  <AdminCommissionsPage />
-                </AuthProvider>
-              </ToastProvider>
-            </ThemeProvider>
-          </I18nProvider>
-        </MemoryRouter>,
-      );
+    render(
+      <MemoryRouter>
+        <I18nProvider initialLang="en">
+          <ThemeProvider initialTheme="light">
+            <ToastProvider><AskProvider>
+              <AuthProvider apiClientOverride={api}>
+                <AdminCommissionsPage />
+              </AuthProvider>
+            </AskProvider></ToastProvider>
+          </ThemeProvider>
+        </I18nProvider>
+      </MemoryRouter>,
+    );
 
-      await screen.findByText("MegaCorp");
-      await user.click(document.querySelector("#wins-tbody input[type='checkbox']") as HTMLElement);
-      await user.click(document.getElementById("confirm-wins-btn") as HTMLElement);
+    await screen.findByText("MegaCorp");
+    await user.click(document.querySelector("#wins-tbody input[type='checkbox']") as HTMLElement);
+    await user.click(document.getElementById("confirm-wins-btn") as HTMLElement);
 
-      expect(String(confirmMock.mock.lastCall?.[0]).replace(/\s/g, " ")).toBe(
-        "Confirm 1 win worth PLN 600.00 in commission? They go to settlement.",
-      );
+    expect(await answer(user)).toContain(
+      "Confirm 1 win worth PLN 600.00 in commission? They go to settlement.",
+    );
 
-      await user.click(document.querySelector('[data-tab="tab-settle"]') as HTMLElement);
-      await waitFor(() => {
-        expect(document.getElementById("settlement-tbody")?.textContent).toContain("Katarzyna Lis");
-      });
-      // One owed month is one row with one button, without a quarter that says the same.
-      const payable = document.getElementById("settlement-tbody") as HTMLElement;
-      expect(payable.querySelectorAll("tr")).toHaveLength(1);
-      expect(payable).toHaveTextContent("December 2026");
-      await user.click(payable.querySelector("button") as HTMLElement);
-      await waitFor(() => expect(payoutSent).toMatchObject({ partner_id: 2, period_key: "2026-12" }));
-    } finally {
-      window.confirm = origConfirm;
-    }
+    await user.click(document.querySelector('[data-tab="tab-settle"]') as HTMLElement);
+    await waitFor(() => {
+      expect(document.getElementById("settlement-tbody")?.textContent).toContain("Katarzyna Lis");
+    });
+    // One owed month is one row with one button, without a quarter that says the same.
+    const payable = document.getElementById("settlement-tbody") as HTMLElement;
+    expect(payable.querySelectorAll("tr")).toHaveLength(1);
+    expect(payable).toHaveTextContent("December 2026");
+    await user.click(payable.querySelector("button") as HTMLElement);
+    expect(await answer(user)).toContain("Katarzyna Lis");
+    await waitFor(() => expect(payoutSent).toMatchObject({ partner_id: 2, period_key: "2026-12" }));
   });
 });

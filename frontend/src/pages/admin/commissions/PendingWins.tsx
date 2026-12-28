@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useAuth } from "../../../auth/AuthContext";
+import { useAsk } from "../../../components/Ask";
 import { DataTable, type Column } from "../../../components/DataTable";
 import { Button, Card } from "../../../components/FormControls";
 import { useToast } from "../../../components/Toast";
@@ -23,6 +24,7 @@ export function PendingWins({ wins, onChanged }: { wins: PendingWin[]; onChanged
   const { api } = useAuth();
   const { t, formatCurrency, formatDate, pluralize } = useI18n();
   const { showToast } = useToast();
+  const ask = useAsk();
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const chosen = wins.filter((win) => selected.has(win.id));
@@ -36,7 +38,8 @@ export function PendingWins({ wins, onChanged }: { wins: PendingWin[]; onChanged
   async function confirm() {
     const worth = chosen.reduce((sum, win) => sum + Number(win.commission ?? 0), 0);
     const question = t("cm_confirm_wins_q", { wins: pluralize(chosen.length, "unit_win_accusative") });
-    if (!window.confirm(question + t("cm_confirm_wins_amount", { amount: formatCurrency(worth) }))) return;
+    const amount = t("cm_confirm_wins_amount", { amount: formatCurrency(worth) });
+    if (!(await ask({ text: question + amount, action: t("cm_confirm_wins") }))) return;
     setBusy(true);
     try {
       const res = await api.post<{ confirmed?: number }>("/api/payouts/confirm-wins", { lead_ids: chosen.map((win) => win.id) });

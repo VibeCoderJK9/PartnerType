@@ -77,40 +77,40 @@ export function DeliveryHistory({
     );
   }
   return (
-    <div className="wh-history table-scroll">
-      <table className="data-table">
+    <div className="wh-history table-scroll table-cards">
+      <table className="data-table card-table">
         <thead>
           <tr>
-            <th>{t("wh_col_event")}</th>
+            <th className="cell-client">{t("wh_col_event")}</th>
             <th>{t("wh_col_status")}</th>
             <th>{t("wh_col_attempts")}</th>
             <th>{t("wh_col_http_status")}</th>
             <th>{t("wh_col_reason")}</th>
             <th>{t("wh_col_time")}</th>
-            <th />
+            <th className="cell-actions" />
           </tr>
         </thead>
         <tbody>
           {rows.map((row) => (
             <tr key={row.id}>
-              <td>
+              <td className="cell-client">
                 <div className="chip-list">
                   <span>{eventLabel(t, row.type)}</span>
                   {row.is_test ? <StatusBadge>{t("wh_test_marker")}</StatusBadge> : null}
                 </div>
               </td>
-              <td>
+              <td data-label={t("wh_col_status")}>
                 <StatusBadge tone={TONES[row.status] ?? "neutral"}>
                   {TONES[row.status] ? t(`wh_status_${row.status}`) : row.status}
                 </StatusBadge>
               </td>
-              <td>{row.attempts}</td>
-              <td>{row.last_status ?? "—"}</td>
-              <td>{row.last_error ? reasonText(t, row.last_error) : "—"}</td>
-              <td className="nowrap">
+              <td data-label={t("wh_col_attempts")}>{row.attempts}</td>
+              <td data-label={t("wh_col_http_status")}>{row.last_status ?? "—"}</td>
+              <td data-label={t("wh_col_reason")}>{row.last_error ? reasonText(t, row.last_error) : "—"}</td>
+              <td data-label={t("wh_col_time")} className="nowrap">
                 {formatDate(row.delivered_at || row.last_attempt_at || row.created_at, DATE_TIME)}
               </td>
-              <td>
+              <td className="cell-actions">
                 {endpoint.enabled && !row.is_test && (row.status === "failed" || row.status === "delivered") ? (
                   <Button variant="secondary" size="sm" disabled={sending === row.id} onClick={() => void resend(row)}>
                     <RotateCcw size={14} aria-hidden="true" />

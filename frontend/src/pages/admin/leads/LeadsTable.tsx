@@ -54,7 +54,7 @@ export function LeadsTable({
         <thead>
           <tr>
             {staff ? (
-              <th className="cell-check">
+              <th className="cell-check" data-label={t("zaznacz_wszystkie")}>
                 <input
                   id="select-all-cb"
                   type="checkbox"

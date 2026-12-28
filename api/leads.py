@@ -33,7 +33,7 @@ from api import partner_bonuses
 from api import blocks
 from api import webhooks
 from api.postgres import system_context
-from api.settings_api import DEFAULTS as _SETTING_DEFAULTS, get as get_setting
+from api.settings_api import DEFAULTS as _SETTING_DEFAULTS, currency, get as get_setting
 from api.validation import (
     ValidationError,
     parse_allowed_fields,
@@ -990,20 +990,20 @@ def create_lead(user: dict, data: dict):
         # an error nor skip the audit entry and the effects after it.
         _run_after_commit(new_id, (
             lambda: audit.log(user, "lead.create", "lead", new_id,
-                              f"{client_name} / {result['company']} / {value:,.0f} PLN"),
+                              f"{client_name} / {result['company']} / {value:,.0f} {currency()}"),
             # The owning partner's in-app receipt for the submission.
             lambda: notif.notify_partner_lead_submitted(user["id"], new_id, client_name),
             lambda: notif.notify_all_admins(
                 "info",
                 t("New lead: {client}", client=notif.quoted(client_name)),
-                t("Partner: {partner} · Value: {amount} PLN",
-                  partner=result['partner_name'], amount=f"{value:,.0f}"),
+                t("Partner: {partner} · Value: {amount} {currency}",
+                  partner=result['partner_name'], amount=f"{value:,.0f}", currency=currency()),
                 _lead_page(new_id),
                 title_key="ntf_new_lead_title",
                 body_key="ntf_new_lead_body",
                 params={"client": client_name,
                         "partner": result["partner_name"],
-                        "value": f"{value:,.0f}"},
+                        "value": f"{value:,.0f}", "currency": currency()},
             ),
             lambda: mailer.send_lead_created(
                 user.get("email", ""), user.get("name", ""), new_id, client_name
@@ -1495,7 +1495,7 @@ def _commission_projection(row, data, target_stage):
 
     if "commission" in data and data["commission"] is not None:
         projection["commission"] = data["commission"]
-        projection["context"] = f"prowizja jawna: {data['commission']:g} PLN"
+        projection["context"] = f"prowizja jawna: {data['commission']:g} {currency()}"
         return projection
 
     # A rate correction recomputes the money from the corrected rate, so the
@@ -1905,23 +1905,23 @@ def update_lead(lead_id: str, user: dict, data: dict,
                     now_value = t("tier rate") if requested is None else f"{requested:g}%"
                     audit.log(
                         user, "lead.commission_rate", "lead", lead_id,
-                        t("{client} rate correction: {before} → {after} | {amount} PLN",
+                        t("{client} rate correction: {before} → {after} | {amount} {currency}",
                           client=client_name, before=previous, after=now_value,
-                          amount=f"{result['commission_projected']:g}"),
+                          amount=f"{result['commission_projected']:g}", currency=currency()),
                     )
                 elif "commission" in data:
                     # The previous amount is recorded alongside the new one: a
                     # correction the log cannot state the "before" of is not much of
                     # an audit trail.
                     previous = (
-                        f"{row['commission']:g} PLN" if row["commission"] is not None
+                        f"{row['commission']:g} {currency()}" if row["commission"] is not None
                         else t("none")
                     )
                     audit.log(
                         user, "lead.commission", "lead", lead_id,
-                        t("{client} commission correction: {before} → {after} PLN",
+                        t("{client} commission correction: {before} → {after} {currency}",
                           client=client_name, before=previous,
-                          after=f"{data.get('commission'):g}"),
+                          after=f"{data.get('commission'):g}", currency=currency()),
                     )
 
             def notify():
@@ -1930,13 +1930,14 @@ def update_lead(lead_id: str, user: dict, data: dict,
                     notif.create_notification(
                         partner_id, "success",
                         t("Lead accepted: {client}", client=notif.quoted(client_name)),
-                        t("Expected commission: {amount} PLN",
-                          amount=f"{result['commission_projected']:,.0f}"),
+                        t("Expected commission: {amount} {currency}",
+                          amount=f"{result['commission_projected']:,.0f}", currency=currency()),
                         _lead_page(lead_id),
                         title_key="ntf_lead_accepted_title",
                         body_key="ntf_lead_accepted_body",
                         params={"client": client_name,
-                                "amount": f"{result['commission_projected']:,.0f}"},
+                                "amount": f"{result['commission_projected']:,.0f}",
+                                "currency": currency()},
                     )
                 elif registration_changed and new_registration == "rejected":
                     notif.create_notification(
@@ -1966,11 +1967,12 @@ def update_lead(lead_id: str, user: dict, data: dict,
                     notif.create_notification(
                         partner_id, "success",
                         t("Sale won: {client}", client=notif.quoted(client_name)),
-                        t("Commission to approve: {amount} PLN", amount=f"{comm:,.0f}"),
+                        t("Commission to approve: {amount} {currency}", amount=f"{comm:,.0f}",
+                          currency=currency()),
                         "earnings.html",
                         title_key="ntf_sale_won_title",
                         body_key="ntf_sale_won_body",
-                        params={"client": client_name, "amount": f"{comm:,.0f}"},
+                        params={"client": client_name, "amount": f"{comm:,.0f}", "currency": currency()},
                     )
                 elif is_lose_transition:
                     notif.create_notification(
@@ -2579,12 +2581,13 @@ def move_partner_lead(lead_id, user, data):
             if is_win_transition:
                 ctx.after_commit(lambda: notif.create_notification(
                     partner_id, "success", t("Sale won: {client}", client=notif.quoted(client_name)),
-                    t("Commission to approve: {amount} PLN",
-                      amount=f"{(ctx.result.get('commission') or 0):,.0f}"),
+                    t("Commission to approve: {amount} {currency}",
+                      amount=f"{(ctx.result.get('commission') or 0):,.0f}", currency=currency()),
                     "earnings.html",
                     title_key="ntf_sale_won_title", body_key="ntf_sale_won_body",
                     params={"client": client_name,
-                            "amount": f"{(ctx.result.get('commission') or 0):,.0f}"}))
+                            "amount": f"{(ctx.result.get('commission') or 0):,.0f}",
+                            "currency": currency()}))
             elif is_lose_transition:
                 ctx.after_commit(lambda: notif.create_notification(
                     partner_id, "info", t("Sale lost: {client}", client=notif.quoted(client_name)),

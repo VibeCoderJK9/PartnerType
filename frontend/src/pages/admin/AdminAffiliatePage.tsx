@@ -24,7 +24,7 @@ export function AdminAffiliatePage() {
   }, [api]);
 
   return (
-    <AppShell area="admin" heading={t("aff_title")}>
+    <AppShell area="admin" heading={t("nav_affiliate")}>
       <Tabs
         tabs={[
           { id: "orders", label: t("aff_tab_orders"), content: <SalesPanel partners={partners} isAdmin={isAdmin} reads={saves} /> },

@@ -24,7 +24,7 @@ describe("Lead inbox settings", () => {
 
   it("explains who connects the mailbox", async () => {
     open({ configured: false, enabled: false, address: "" });
-    expect(await panel()).toHaveTextContent("The server operator connects the mailbox");
+    expect(await panel()).toHaveTextContent("The person who runs the server connects the mailbox");
     expect(el("li-toggle")).toBeNull();
   });
 

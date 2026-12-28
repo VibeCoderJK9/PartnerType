@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import type { KnowledgeDoc } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
-import { Button, FormField, TextareaInput, TextInput } from "../../components/FormControls";
+import { Button, FileInput, FormField, TextareaInput, TextInput } from "../../components/FormControls";
 import { useToast } from "../../components/Toast";
 import { useI18n } from "../../i18n";
 import { ErrorBox, errorText } from "../admin/settings/shared";
@@ -86,11 +86,11 @@ export function DocumentForm({
       </FormField>
       {doc ? null : (
         <FormField label={t("kb_field_file")} htmlFor="kb-file" hint={t("kb_file_hint", { mb })} required>
-          <TextInput
+          <FileInput
             id="kb-file"
-            type="file"
             accept=".pdf,.docx,.xlsx,.pptx,.png,.jpg,.jpeg"
-            onChange={(e) => choose(e.target.files?.[0] ?? null)}
+            name={file?.name}
+            onPick={choose}
           />
         </FormField>
       )}

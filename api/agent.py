@@ -19,6 +19,7 @@ from api import agent_providers, audit
 from api.agent_providers import ProviderBusyError, ProviderQuotaError, ProviderUnavailableError
 from api.agent_tools import TOOL_REGISTRY, execute_tool, tools_for_user
 from api.db import get_conn
+from api.settings_api import currency
 from api.i18n import current_language, language_meta, normalize as normalize_language, t, use_language
 
 
@@ -127,7 +128,7 @@ def _system_instruction(user, lang="en"):
     )
     return f"""You are the local CRM assistant in the PartnerType system.
 Always answer in {language}, whatever language the tools, the data or these
-instructions use. Answer briefly and concretely. Amounts are in PLN.
+instructions use. Answer briefly and concretely. Amounts are in {currency()}.
 
 PERMISSION CONTEXT
 {role_rules}

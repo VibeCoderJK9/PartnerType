@@ -4,7 +4,9 @@ request body the screen sends is really stored."""
 import json
 from pathlib import Path
 
-from api import blocks, branding, lead_fields, registration_fields, settings_api
+import pyotp
+
+from api import blocks, branding, lead_fields, mfa, registration_fields, settings_api
 from api.bonus_defs import create_bonus, delete_bonus, get_all as all_bonuses
 from api.commission_tiers import create_tier, delete_tier, get_all as all_tiers
 from api.lead_stages import create_stage, delete_stage, get_all as all_stages
@@ -22,7 +24,12 @@ def _stored(sent, row):
 def test_settings_keys_and_saves(admin_user):
     # get_all() also carries internal bookkeeping rows; the screen reads these.
     assert set(CONTRACT["settings"]) == set(settings_api.DEFAULTS)
-    for body in (WRITES[name] for name in ("company", "links", "security", "decision", "queue", "lead_form")):
+    # Codes for the whole team can be required only by somebody who has one.
+    started = mfa.begin_enrolment(admin_user)
+    mfa.confirm_enrolment(admin_user, pyotp.TOTP(started["secret"]).now())
+    for body in (WRITES[name] for name in (
+        "company", "currency", "links", "security", "deadline", "commission", "queue", "reject", "lead_form",
+    )):
         status, data = settings_api.handle_update(None, admin_user, dict(body))
         assert status == 200
         assert _stored(body, data["settings"]) == body

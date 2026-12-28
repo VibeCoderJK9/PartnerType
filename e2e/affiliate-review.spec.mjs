@@ -14,7 +14,7 @@ test.describe('Affiliate order review (approve flagged + reject)', () => {
     await login(page, { ...DEMO_USERS.admin, lang });
     await page.goto('/pages/admin/affiliate.html', { waitUntil: 'domcontentloaded' });
     await expect(page.locator('html')).toHaveAttribute('lang', lang);
-    await expect(page.locator('.page-heading')).toHaveText(t(lang, 'aff_title'));
+    await expect(page.locator('.page-heading')).toHaveText(t(lang, 'nav_affiliate'));
 
     await page.locator('[data-tab="tab-settings"]').click();
     await expect(page.locator('#aff-shop-url')).toBeVisible();
@@ -100,16 +100,11 @@ test.describe('Affiliate order review (approve flagged + reject)', () => {
     await expect(approveRow).toContainText(t(lang, 'aff_flag_self_referral'));
     await expect(rejectRow).toContainText(t(lang, 'aff_flag_self_referral'));
 
-    // Approve flagged order: browser confirm dialog must name the order and reason.
-    let dialogSeen = false;
-    page.once('dialog', async (dialog) => {
-      dialogSeen = true;
-      expect(dialog.message()).toContain(approveOrderId);
-      await dialog.accept();
-    });
+    // Approve flagged order: the question must name the order.
     await approveRow.getByRole('button', { name: t(lang, 'aff_approve') }).click();
+    await expect(page.locator('#ask')).toContainText(approveOrderId);
+    await page.locator('#ask-yes').click();
     await expect(page.locator('#toast-container')).toContainText(t(lang, 'aff_approved_toast'));
-    expect(dialogSeen).toBe(true);
     await expect(approveRow).toHaveCount(0);
 
     // Reject second flagged order.

@@ -69,8 +69,8 @@ describe("Producer dashboard", () => {
     expect(chart).toHaveTextContent("Dec 26");
     expect(chart).toHaveTextContent("Dec 26: 5");
     expect(await leadRow("Ewa Bąk")).toHaveTextContent("Accepted");
-    expect(el("activity-list")).toHaveTextContent("Lead LD-2 (Ewa Bąk) — Negotiation");
-    expect(el("activity-list")).toHaveTextContent("Lead LD-1 (Jan Nowak) — Awaiting decision");
+    expect(el("activity-list")).toHaveTextContent("Bąk — Negotiation");
+    expect(el("activity-list")).toHaveTextContent("Nowak SA — Awaiting decision");
     expect(screen.getByText("Lis IT").closest("a")).toHaveAttribute("href", "/admin/partners?partner=2");
   });
 
@@ -78,13 +78,20 @@ describe("Producer dashboard", () => {
     const { user, written } = admin({
       "POST /api/leads/LD-1/registration": { lead: { ...PENDING, status: "negotiation", registration_status: "accepted" } },
     });
-    await user.click(within(await leadRow("Jan Nowak")).getByRole("button", { name: "Confirm" }));
+    await user.click(within(await leadRow("Jan Nowak")).getByRole("button", { name: "Accept" }));
     await waitFor(() => expect(written()[0]).toMatchObject({
       url: "/api/leads/LD-1/registration", body: { action: "accept", expected_revision: 4 },
     }));
     await waitFor(async () => expect(await leadRow("Jan Nowak")).toHaveTextContent("Accepted"));
-    expect(within(await leadRow("Jan Nowak")).queryByRole("button", { name: "Confirm" })).toBeNull();
-    expect(within(await leadRow("Ewa Bąk")).queryByRole("button", { name: "Confirm" })).toBeNull();
+    expect(within(await leadRow("Jan Nowak")).queryByRole("button", { name: "Accept" })).toBeNull();
+    expect(within(await leadRow("Ewa Bąk")).queryByRole("button", { name: "Accept" })).toBeNull();
+  });
+
+  it("leads each row with the company and keeps the partner beside it", async () => {
+    admin();
+    const cells = [...(await leadRow("Ewa Bąk")).children].map((cell) => cell.textContent);
+    expect(cells[0]).toMatch(/^Bąk/);
+    expect(document.querySelectorAll("#recent-leads-tbody td[data-label]").length).toBeGreaterThan(0);
   });
 
   it("asks for a reason before rejecting", async () => {

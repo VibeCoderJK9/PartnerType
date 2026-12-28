@@ -95,7 +95,7 @@ Instructions for owners and users: [../MCP.md](../MCP.md). This section covers o
   | `PARTNERTYPE_MCP_EXTRA_ORIGINS` | `api.mcp_extra_origins` (a list or comma-separated text) | `https://claude.ai,https://claude.com` | `https://` addresses |
   | `PARTNERTYPE_OAUTH_REDIRECT_HOSTS` | `api.oauth_redirect_hosts` (a list or comma-separated text) | `claude.ai,claude.com` | hostnames, or `*` for any https host |
 
-  The first two are the operator's ceiling: the administrator in Settings › Integrations can only
+  The first two are the operator's ceiling: the administrator in Settings › Connections can only
   set less. The `MCP_EXTRA_ORIGINS` list **replaces** the default, so if you set it, add the Claude
   addresses too. `OAUTH_REDIRECT_HOSTS` lists where an OAuth client may receive its codes; loopback
   (Claude Code) is always allowed. Add a host only for an AI client you trust: an open list lets a

@@ -4,7 +4,7 @@ Outgoing webhooks send signed HTTPS event notices from PartnerType to external s
 
 ## Switching it on
 
-Administrators configure outgoing webhooks in **Settings › Integrations › Webhooks** (up to 10 addresses per installation).
+Administrators configure outgoing webhooks in **Settings › Connections › Webhooks** (up to 10 addresses per installation).
 
 1. Click **Add address**, enter a public `https://` receiver URL, an optional short description (up to 100 characters), and tick one or more events.
 2. Save the address. PartnerType generates a signing secret prefixed with `ptwh_` and displays it once. Copy it into your receiver right away; afterwards the list shows only its 12-character fingerprint. Replacing a secret later takes effect immediately for all following deliveries.

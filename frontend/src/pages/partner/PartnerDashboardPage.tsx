@@ -152,8 +152,8 @@ function LeadCard({ lead, stage }: { lead: Lead; stage?: LeadStage }) {
       <div className="lead-card-header">
         <div>
           <div className="lead-card-id">{lead.id}</div>
-          <div className="lead-card-name">{lead.client_name}</div>
-          <div className="lead-card-company">{lead.company}</div>
+          <div className="lead-card-name">{lead.company || lead.client_name}</div>
+          <div className="lead-card-company">{lead.client_name}</div>
         </div>
         {stage ? <TierBadge color={stageColor(stage)}>{labels.stage(stage)}</TierBadge> : <RegistrationBadge lead={lead} />}
       </div>

@@ -1,9 +1,10 @@
 import { screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import contract from "../../../api/tests/contracts/operations_screens.json";
 import { el, found, Refusal, show } from "../test/harness";
 import { AdminAffiliatePage } from "./admin/AdminAffiliatePage";
 import { PartnerAffiliatePage } from "./partner/PartnerAffiliatePage";
+import { answer } from "../test/answer";
 
 const { writes } = contract;
 const [unattributed, clean, flagged] = contract.conversions.items as [object, object, object];
@@ -31,11 +32,6 @@ const row = async (table: string, text: string) =>
   });
 const button = (box: HTMLElement, name: string) => within(box).getByRole("button", { name });
 
-let confirmed: ReturnType<typeof vi.fn>;
-beforeEach(() => {
-  confirmed = vi.fn(() => true);
-  vi.stubGlobal("confirm", confirmed);
-});
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Affiliate tabs", () => {
@@ -112,11 +108,11 @@ describe("Affiliate sales", () => {
     const { user, written } = open({ [`POST ${APPROVE}`]: { results: [{ id: 1, result: "approved" }] } });
     const order = await row("aff-table", "A-1");
     expect(order).toHaveTextContent("Buyer's e-mail matches the partner's e-mail");
-    confirmed.mockReturnValueOnce(false);
     await user.click(button(order, "Approve"));
-    expect(confirmed).toHaveBeenCalledWith(expect.stringContaining("Buyer's e-mail matches"));
+    expect(await answer(user, false)).toContain("Buyer's e-mail matches");
     expect(written()).toEqual([]);
     await user.click(button(order, "Approve"));
+    await answer(user);
     await waitFor(() => expect(written()[0]?.body).toEqual({ ids: [1], confirm_flagged: true }));
   });
 
@@ -200,7 +196,7 @@ describe("Affiliate sales", () => {
     expect(await row("aff-table", "A-9")).toHaveTextContent("Partly refunded");
     expect(await row("aff-table", "A-9")).toHaveTextContent("refunded PLN 10.00");
     await user.click(button(await row("aff-table", "A-2"), "Reverse commission"));
-    expect(confirmed).toHaveBeenCalled();
+    await answer(user);
     await waitFor(() => expect(written()[0]?.url).toBe("/api/affiliate/conversions/2/reverse"));
   });
 
@@ -239,8 +235,8 @@ describe("Affiliate codes and links", () => {
       expect(written()[0]).toEqual({ method: "POST", url: "/api/affiliate/coupons", body: { partner_id: 2, ...writes.coupon } }));
     await waitFor(() => expect(el("aff-code-text")).toBeNull());
     await user.click(button(await row("aff-codes-table", "SUMMER10"), "Revoke"));
+    expect(await answer(user)).toContain("SUMMER10");
     await waitFor(() => expect(written()[1]?.url).toBe("/api/affiliate/coupons/1/revoke"));
-    expect(confirmed).toHaveBeenCalledWith(expect.stringContaining("SUMMER10"));
   });
 
   it("keeps what was typed when the code is refused", async () => {
@@ -270,6 +266,7 @@ describe("Affiliate codes and links", () => {
     await waitFor(() =>
       expect(written()[0]).toEqual({ method: "POST", url: "/api/affiliate/links", body: { partner_id: 2, ...writes.admin_link } }));
     await user.click(button(await row("aff-links-table", "/pricing"), "Switch off"));
+    expect(await answer(user)).toContain("Newsletter");
     await waitFor(() => expect(written()[1]?.url).toBe(`/api/affiliate/links/${contract.links.items[0]!.id}/revoke`));
     await user.selectOptions(el("aff-links-filter-partner"), "2");
     await user.selectOptions(el("aff-links-filter-status"), "revoked");
@@ -387,6 +384,7 @@ describe("Partner's affiliate page", () => {
     await waitFor(() =>
       expect(written()[0]).toEqual({ method: "POST", url: "/api/affiliate/me/links", body: writes.partner_link }));
     await user.click(button(await row("affiliate-links-table", "Newsletter"), "Switch off"));
+    expect(await answer(user)).toContain("Newsletter");
     await waitFor(() => expect(written()[1]?.url).toBe(`/api/affiliate/me/links/${me.links[1]!.id}/revoke`));
   });
 

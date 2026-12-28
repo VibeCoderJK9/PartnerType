@@ -58,7 +58,7 @@ The connection uses TLS with a checked certificate.
 
 ### Switching it on
 
-An administrator opens **Settings › Integrations › Leads from e-mails**, presses **Test the
+An administrator opens **Settings › Connections › Leads from e-mails**, presses **Test the
 connection** and then **Switch on**. Reading starts with the e-mails that arrive after the first
 successful look; everything already in the mailbox stays unread by PartnerType. The same applies
 after switching the inbox off and on again.

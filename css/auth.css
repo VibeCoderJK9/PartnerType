@@ -24,10 +24,6 @@
 
 /* Decorative mesh-gradient background from the old Nebula theme — removed,
    not recoloured: Sharp Business is flat, no glow/blob decoration. */
-.auth-tree-bg {
-  display: none;
-}
-
 .auth-brand::before,
 .auth-brand::after {
   display: none;
@@ -66,16 +62,14 @@
 }
 
 .auth-brand-tagline {
-  font-size: 3rem;
+  max-width: 16ch;
+  font-size: 2.75rem;
   font-weight: 600;
+  text-wrap: balance;
   line-height: 1.1;
   letter-spacing: -0.02em;
   color: var(--text-primary);
   margin-bottom: 24px;
-}
-
-.auth-brand-tagline span {
-  color: var(--brand-700);
 }
 
 .auth-brand-desc {
@@ -101,26 +95,6 @@
   position: absolute;
   top: 24px;
   right: 24px;
-}
-
-.lang-btn {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--font-small);
-  font-weight: 500;
-  color: var(--text-secondary);
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-full);
-  padding: 6px 14px;
-  cursor: pointer;
-  transition: all var(--transition-fast);
-  font-family: inherit;
-}
-.lang-btn:hover {
-  border-color: var(--border-default);
-  color: var(--text-primary);
 }
 
 .auth-form-container {
@@ -310,8 +284,13 @@
 @media (max-width: 900px) {
   .auth-page {
     grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
   }
+  /* The narrow screen keeps the name and the logo of the programme. */
   .auth-brand {
+    padding: 20px 24px;
+  }
+  .auth-brand .auth-brand-content {
     display: none;
   }
   .auth-form-panel {

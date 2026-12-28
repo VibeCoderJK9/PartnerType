@@ -1,11 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type InputHTMLAttributes } from "react";
 import type { BonusDef, CommissionTier, PartnerCard } from "../../../api/types";
 import { useAuth } from "../../../auth/AuthContext";
-import { Button, FormField } from "../../../components/FormControls";
+import { useAsk } from "../../../components/Ask";
+import { Button, FormField, TextInput } from "../../../components/FormControls";
 import { useI18n } from "../../../i18n";
 import { useLeadLabels } from "../../../leads/labels";
 import { messageOf } from "../../../leads/model";
-import { AutosaveInput, ErrorBox } from "../settings/shared";
+import { ErrorBox } from "../settings/shared";
 import { TierSelect } from "./TierSelect";
 
 /**
@@ -20,6 +21,7 @@ export function PartnerRate({ partnerId, tiers, bonuses, onChanged }: {
 }) {
   const { api, user } = useAuth();
   const { t, formatCurrency, formatDate, formatNumber } = useI18n();
+  const ask = useAsk();
   const labels = useLeadLabels();
   const [card, setCard] = useState<PartnerCard | null>(null);
   const [error, setError] = useState("");
@@ -49,14 +51,14 @@ export function PartnerRate({ partnerId, tiers, bonuses, onChanged }: {
   const assign = (bonus: BonusDef, value: number | null) =>
     change(() => api.post(`${base}/assign`, { bonus_def_id: bonus.id, custom_value: value }));
 
-  function changeTier(tier: CommissionTier) {
+  async function changeTier(tier: CommissionTier) {
     const question = t("cm_rate_change_confirm", {
       tier: labels.own(tier.name, tier.name_en),
       old: Number(card?.base_rate ?? 0),
       new: Number(tier.base_rate ?? 0),
       date: formatDate(new Date()),
     });
-    if (window.confirm(question)) void change(() => api.post(`${base}/tier`, { tier_id: tier.id }));
+    if (await ask({ text: question, action: t("cm_change_tier") })) void change(() => api.post(`${base}/tier`, { tier_id: tier.id }));
   }
 
   // The answer to taking an award back carries only its id, so the card is read again.
@@ -84,7 +86,7 @@ export function PartnerRate({ partnerId, tiers, bonuses, onChanged }: {
           </div>
 
           <FormField label={t("poziom_partnera")} htmlFor="pd-tier-select">
-            <TierSelect id="pd-tier-select" tiers={tiers} value={card.tier_id} disabled={busy} onChange={(tier) => tier && changeTier(tier)} />
+            <TierSelect id="pd-tier-select" tiers={tiers} value={card.tier_id} disabled={busy} onChange={(tier) => tier && void changeTier(tier)} />
           </FormField>
 
           {percent.length ? <div className="bonus-section-title">{t("cm_percentage_bonuses")}</div> : null}
@@ -143,5 +145,26 @@ export function PartnerRate({ partnerId, tiers, bonuses, onChanged }: {
         </>
       ) : error ? null : <span className="spinner" aria-label={t("loading")} />}
     </div>
+  );
+}
+
+/** Saves when the field is left. A refused value gives way to the stored one. */
+function AutosaveInput({ value, onSave, ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | "onBlur"> & {
+  value: string;
+  onSave: (next: string) => Promise<boolean>;
+}) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  return (
+    <TextInput
+      {...props}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={async () => {
+        const next = draft.trim();
+        if (next === value) setDraft(value);
+        else if (!(await onSave(next))) setDraft(value);
+      }}
+    />
   );
 }

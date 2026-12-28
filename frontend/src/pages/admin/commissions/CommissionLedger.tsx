@@ -29,20 +29,20 @@ export function CommissionLedger() {
       {failed ? <p role="alert">{t("nie_udalo_sie_wczytac_danych_sprobuj_ponownie")}</p> : null}
       {leads && !leads.length ? <p className="text-sm text-tertiary">{t("brak_naliczonych_prowizji")}</p> : null}
       {leads?.length ? (
-        <div className="table-scroll">
-          <table className="data-table">
+        <div className="table-scroll table-cards">
+          <table className="data-table card-table">
             <thead>
               <tr>{["lead", "klient", "partner", "wartosc", "prowizja", "status"].map((key) => <th key={key}>{t(key)}</th>)}</tr>
             </thead>
             <tbody id="ledger-tbody">
               {leads.map((lead) => (
                 <tr key={lead.id}>
-                  <td><a href={`/admin/leads?lead=${encodeURIComponent(lead.id)}`}>{lead.id}</a></td>
-                  <td>{lead.company}</td>
-                  <td>{lead.partner_name || "—"}</td>
-                  <td>{formatCurrency(Number(lead.value || 0))}</td>
-                  <td>{formatCurrency(Number(lead.commission))}</td>
-                  <td>{stageName(lead.status)}</td>
+                  <td className="cell-client"><a href={`/admin/leads?lead=${encodeURIComponent(lead.id)}`}>{lead.id}</a></td>
+                  <td data-label={t("klient")}>{lead.company}</td>
+                  <td data-label={t("partner")}>{lead.partner_name || "—"}</td>
+                  <td data-label={t("wartosc")}>{formatCurrency(Number(lead.value || 0))}</td>
+                  <td data-label={t("prowizja")}>{formatCurrency(Number(lead.commission))}</td>
+                  <td data-label={t("status")}>{stageName(lead.status)}</td>
                 </tr>
               ))}
             </tbody>

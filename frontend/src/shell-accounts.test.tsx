@@ -10,6 +10,7 @@ import contract from "../../api/tests/contracts/shell_accounts.json";
 import { createApiClient } from "./api/client";
 import { AuthProvider } from "./auth/AuthContext";
 import { AppShell } from "./components/AppShell";
+import { AskProvider } from "./components/Ask";
 import { ToastProvider } from "./components/Toast";
 import { I18nProvider } from "./i18n";
 import { AdminSettingsPage } from "./pages/admin/AdminSettingsPage";
@@ -17,6 +18,7 @@ import { AdminUsersPage } from "./pages/admin/AdminUsersPage";
 import { RegisterPage } from "./pages/auth/RegisterPage";
 import { SetPasswordPage } from "./pages/auth/SetPasswordPage";
 import { ThemeProvider } from "./theme/ThemeContext";
+import { answer } from "./test/answer";
 
 // Responses and expected request bodies come from the file the backend suite
 // checks against the real API.
@@ -64,12 +66,12 @@ function show(page: ReactElement, { role = "admin", url = "/admin/leads", lang =
     <MemoryRouter initialEntries={[url]}>
       <I18nProvider initialLang={lang}>
         <ThemeProvider>
-          <ToastProvider>
+          <ToastProvider><AskProvider>
             <AuthProvider apiClientOverride={api}>
               <Address />
               <Routes><Route path="*" element={page} /></Routes>
             </AuthProvider>
-          </ToastProvider>
+          </AskProvider></ToastProvider>
         </ThemeProvider>
       </I18nProvider>
     </MemoryRouter>,
@@ -97,6 +99,12 @@ describe("Menu and theme", () => {
     expect(within(nav).getByRole("link", { name: "Plugins" })).toHaveAttribute("href", "/admin/settings#plugins");
   });
 
+  it("takes a person who owes a sign-in code to the place where it is set up", async () => {
+    const me = { user: { id: 1, email: "a@test.pl", name: "Ada", role: "admin", mfa_required: true, mfa_enabled: false } };
+    show(shell(), { routes: { "GET /api/auth/me": me } });
+    await waitFor(() => expect(address()).toBe("/admin/profile"));
+  });
+
   it("lists the partner's sections in groups", async () => {
     show(shell("partner"), { role: "partner", url: "/partner/leads" });
     await screen.findByText("Ada");
@@ -106,11 +114,11 @@ describe("Menu and theme", () => {
     ]);
   });
 
-  it("opens the plugins tab from its address and marks that entry", async () => {
+  it("opens the plugins from their address and marks that entry", async () => {
     show(<AdminSettingsPage />, { url: "/admin/settings#plugins" });
-    await waitFor(() => expect(el("tab-blocks")).not.toHaveAttribute("hidden"));
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Plugins");
     const menu = within(document.getElementById("sidebar") as HTMLElement);
-    expect(menu.getByRole("link", { name: "Plugins" })).toHaveClass("active");
+    expect(await menu.findByRole("link", { name: "Plugins" })).toHaveClass("active");
     expect(menu.getByRole("link", { name: "Settings" })).not.toHaveClass("active");
   });
 
@@ -482,9 +490,9 @@ describe("Team", () => {
   });
 
   it("changes a role after a confirmation", async () => {
-    vi.stubGlobal("confirm", () => true);
     const { user, written } = show(<AdminUsersPage />, { url: "/admin/users", routes });
     await user.selectOptions(await screen.findByLabelText("Role: Anna Nowak"), "observer");
+    expect(await answer(user)).toContain("Anna Nowak");
     await waitFor(() => expect(written()).toEqual([{ method: "PATCH", url: "/api/users/5", body: writes.role }]));
   });
 });

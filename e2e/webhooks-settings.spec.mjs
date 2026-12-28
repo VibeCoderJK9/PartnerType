@@ -12,14 +12,12 @@ test.describe('Outgoing webhook settings', () => {
     await login(page, { ...DEMO_USERS.admin, lang });
     await page.goto('/pages/admin/settings.html', { waitUntil: 'domcontentloaded' });
     await expect(page.locator('html')).toHaveAttribute('lang', lang);
-    await expect(page.locator('.page-heading')).toHaveText(t(lang, 'st_system_settings'));
+    await expect(page.locator('.page-heading')).toHaveText(t(lang, 'nav_settings'));
     // Playwright calls a fully transparent page visible, so its opacity is checked by itself.
     await expect(page.locator('body')).toHaveCSS('opacity', '1');
 
-    const integrationsTile = page.locator('#integrations-tile');
-    await expect(integrationsTile).toBeVisible();
-    await integrationsTile.click();
-    await expect(page.locator('#tab-integrations')).toHaveClass(/active/);
+    await page.getByRole('navigation', { name: t(lang, 'st_topics') }).getByText(t(lang, 'st_nav_integrations'), { exact: true }).click();
+    await expect(page.locator('#tab-integrations')).toBeVisible();
 
     const addBtn = page.locator('#wh-add-btn');
     await expect(addBtn).toBeVisible();
@@ -54,8 +52,8 @@ test.describe('Outgoing webhook settings', () => {
     // Reload page and confirm endpoint persisted as enabled without re-exposing the secret.
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(page.locator('html')).toHaveAttribute('lang', lang);
-    // The address keeps the screen: a reload comes back to Integrations.
-    await expect(page.locator('#tab-integrations')).toHaveClass(/active/);
+    // The address keeps the screen: a reload comes back to Connections.
+    await expect(page.locator('#tab-integrations')).toBeVisible();
 
     const reloadedCard = page.locator('#wh-list .wh-item', { hasText: endpointUrl });
     await expect(reloadedCard).toBeVisible();

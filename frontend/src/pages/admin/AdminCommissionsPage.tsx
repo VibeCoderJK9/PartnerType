@@ -48,7 +48,7 @@ export function AdminCommissionsPage() {
   return (
     <AppShell
       area="admin"
-      heading={t("system_prowizji")}
+      heading={t("nav_commissions")}
       headerActions={
         <a className="btn btn-secondary btn-sm" href="/api/export/commissions" download>
           CSV

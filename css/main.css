@@ -490,11 +490,9 @@ img, svg { display: block; }
      darker ink — it carries real words ("Etap nieznany", "* pola wymagane"),
      not decoration. */
   color: var(--gray-700);
-  /* A fixed ramp value, like the background above: this chip is a light grey
-     block in BOTH themes, so a token that flips with the theme would put a
-     translucent-white hairline on a paper-coloured chip. */
   border-color: var(--gray-200);
 }
+[data-theme="dark"] .badge-neutral { background: #2b3036; color: #d7dde6; border-color: #3b4047; }
 .badge-brand {
   background: var(--brand-100);
   color: var(--brand-700);

@@ -37,7 +37,7 @@ test.describe('Core referral funnel (lead -> won -> commission -> payout)', () =
     await login(page, { ...DEMO_USERS.partnerSilver, lang });
     await page.goto('/pages/partner/new-lead.html', { waitUntil: 'domcontentloaded' });
     await expect(page.locator('html')).toHaveAttribute('lang', lang);
-    await expect(page.locator('.page-heading')).toHaveText(t(lang, 'form_lead_title'));
+    await expect(page.locator('.page-heading')).toHaveText(t(lang, 'nav_new_lead'));
 
     const productSelect = page.locator('#lead-product');
     await expect(productSelect).toBeEnabled();
@@ -97,7 +97,7 @@ test.describe('Core referral funnel (lead -> won -> commission -> payout)', () =
     // 4. Admin confirms the won deal in Pending approval, then settles the payable payout.
     await page.goto('/pages/admin/commissions.html', { waitUntil: 'domcontentloaded' });
     await expect(page.locator('html')).toHaveAttribute('lang', lang);
-    await expect(page.locator('.page-heading')).toHaveText(t(lang, 'system_prowizji'));
+    await expect(page.locator('.page-heading')).toHaveText(t(lang, 'nav_commissions'));
 
     const winRow = page.locator('#wins-tbody tr', { hasText: companyName }).first();
     await expect(winRow).toBeVisible();
@@ -106,8 +106,8 @@ test.describe('Core referral funnel (lead -> won -> commission -> payout)', () =
 
     const confirmWinsBtn = page.locator('#confirm-wins-btn');
     await expect(confirmWinsBtn).toBeVisible();
-    page.once('dialog', (dialog) => dialog.accept());
     await confirmWinsBtn.click();
+    await page.locator('#ask-yes').click();
     await expect(page.locator('#toast-container')).toContainText(t(lang, 'toast_confirmed'));
 
     await page.locator('[data-tab="tab-settle"]').click();
@@ -115,8 +115,8 @@ test.describe('Core referral funnel (lead -> won -> commission -> payout)', () =
 
     const partnerRow = page.locator('#settlement-tbody tr', { hasText: DEMO_USERS.partnerSilver.name }).first();
     await expect(partnerRow).toBeVisible();
-    page.once('dialog', (dialog) => dialog.accept());
     await partnerRow.getByRole('button', { name: t(lang, 'cm_paid') }).click();
+    await page.locator('#ask-yes').click();
 
     await expect(page.locator('#toast-container')).toContainText(t(lang, 'cm_payout_recorded'));
 
@@ -130,7 +130,7 @@ test.describe('Core referral funnel (lead -> won -> commission -> payout)', () =
     await login(page, { ...DEMO_USERS.partnerSilver, lang });
     await page.goto('/pages/partner/earnings.html', { waitUntil: 'domcontentloaded' });
     await expect(page.locator('html')).toHaveAttribute('lang', lang);
-    await expect(page.locator('.page-heading')).toHaveText(t(lang, 'earn_heading'));
+    await expect(page.locator('.page-heading')).toHaveText(t(lang, 'nav_earnings'));
     await expect(page.locator('#earnings-content .spinner')).toHaveCount(0);
     await expect(page.locator('#earnings-content')).not.toBeEmpty();
   });

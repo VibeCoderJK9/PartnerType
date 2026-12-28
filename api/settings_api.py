@@ -9,8 +9,12 @@ import math
 from api import audit, lead_form
 from api.authz import can_configure, can_manage_users
 from api.db import get_conn
-from api.validation import ValidationError, parse_enum
-from api.i18n import t
+from api.validation import (
+    ValidationError, parse_email, parse_enum, parse_optional_string, parse_website,
+)
+from api.i18n import N_, t
+
+CURRENCIES = ("PLN", "EUR", "USD", "GBP")
 
 DEFAULTS = {
     "company_name":          "PartnerType",
@@ -100,6 +104,20 @@ def _parse_action_days(value):
 def _validate_action_days(updates):
     if "lead_action_days" in updates:
         _parse_action_days(updates["lead_action_days"])
+
+
+def _validate_company(updates):
+    """The company's own details; everything but the currency may stay empty."""
+    if "currency" in updates:
+        updates["currency"] = parse_enum(updates["currency"], N_("Currency"), CURRENCIES)
+    if "company_name" in updates:
+        updates["company_name"] = parse_optional_string(updates["company_name"], N_("Company name"), 120)
+    if updates.get("company_email"):
+        updates["company_email"] = parse_email(updates["company_email"])
+    if updates.get("company_url"):
+        # Kept as typed: the address may lead to one page of the site.
+        parse_website(updates["company_url"])
+        updates["company_url"] = str(updates["company_url"]).strip()
 
 
 def _validate_terms_url(updates):
@@ -218,6 +236,11 @@ def get(key: str) -> str:
         conn.close()
 
 
+def currency() -> str:
+    """The code every amount is written with."""
+    return (get("currency") or DEFAULTS["currency"]).strip().upper()
+
+
 def set_many(updates: dict, user: dict):
     if not can_configure(user):
         raise PermissionError(t("Only an administrator can change the settings."))
@@ -227,6 +250,7 @@ def set_many(updates: dict, user: dict):
     try:
         _validate_queue_updates(conn, updates)
         _validate_action_days(updates)
+        _validate_company(updates)
         _validate_terms_url(updates)
         _validate_switches(updates)
         _validate_lead_form(updates)
@@ -282,6 +306,17 @@ def handle_get(handler, user, qs):
 def handle_update(handler, user, body):
     if not can_configure(user):
         return 403, {"error": t("Only an administrator can change the settings.")}
+    from api import mfa  # imported here to avoid a circular import
+
+    # The requirement works from the next request on, so whoever switches it on
+    # without a code of their own would shut themselves out with one press.
+    if (
+        str((body or {}).get("mfa_required_for_staff", "")) == "1"
+        and not mfa_required_for_staff()
+        and can_manage_users(user)
+        and not mfa.is_enabled(user["id"])
+    ):
+        return 400, {"error": t("Turn on the sign-in code on your own account first, in My profile.")}
     try:
         result = set_many(body, user)
     except PermissionError as e:

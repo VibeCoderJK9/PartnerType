@@ -4,7 +4,6 @@ import { App } from "../App";
 import { el, found, show } from "../test/harness";
 import { AdminAffiliatePage } from "./admin/AdminAffiliatePage";
 import { AdminLeadsPage } from "./admin/AdminLeadsPage";
-import { AdminSettingsPage } from "./admin/AdminSettingsPage";
 import { PartnerDashboardPage } from "./partner/PartnerDashboardPage";
 import { PartnerEarningsPage } from "./partner/PartnerEarningsPage";
 import { PartnerLeadsPage } from "./partner/PartnerLeadsPage";
@@ -112,17 +111,6 @@ describe("money is shown only where there is money", () => {
 });
 
 describe("the vendor's screens say what is really there", () => {
-  it("offers to bring a withdrawn product back", async () => {
-    const { user, written } = show(<AdminSettingsPage />, { url: "/admin/settings#products", routes: {
-      "GET /api/products": { products: [{ id: 5, name: "K2", active: 0, offered: 1 }] },
-    } });
-    const row = (await screen.findByText("K2")).closest("tr") as HTMLElement;
-    expect(within(row).queryByRole("button", { name: "Withdraw" })).not.toBeInTheDocument();
-    expect(within(row).queryByRole("button", { name: /Hide/ })).not.toBeInTheDocument();
-    await user.click(within(row).getByRole("button", { name: "Bring back" }));
-    await waitFor(() => expect(written()).toEqual([{ method: "PATCH", url: "/api/products/5", body: { active: 1 } }]));
-  });
-
   it("shows every order when none waits for approval", async () => {
     const order = { id: 2, order_id: "K-1002", status: "unattributed", amount: "50.00", occurred_at: "2026-12-27", partner_id: null, flags: [] };
     show(<AdminAffiliatePage />, { routes: {
@@ -135,16 +123,6 @@ describe("the vendor's screens say what is really there", () => {
 });
 
 describe("a page outside somebody's role", () => {
-  it("lists for a moderator only the settings a moderator can open", async () => {
-    const { asked } = show(<AdminSettingsPage />, { role: "manager", url: "/admin/settings#integrations" });
-    expect(await screen.findByText("Sales stages")).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /Integrations/, hidden: false })).not.toBeInTheDocument();
-    expect(document.querySelector('.settings-list a[href="/admin/users"]')).toBeNull();
-    for (const refused of ["/api/users", "/api/lead-inbox", "/api/webhooks", "/api/integrations/settings", "/api/affiliate/settings"]) {
-      expect(asked(refused)).toEqual([]);
-    }
-  });
-
   it("asks for the partner list only when the viewer may read it", async () => {
     const { asked } = show(<AdminLeadsPage />, { role: "observer", routes: {
       "GET /api/leads?*": { total: 1, leads: [lead("LD-1", "accepted")] }, "GET /api/lead-stages": STAGES,
