@@ -1,3 +1,5 @@
+<!-- Title: type(scope): summary, for example "feat(leads): lead inbox" or "fix(ui): close the side panel on Escape". See CONTRIBUTING.md. -->
+
 ## What and why
 
 <!-- What does this change, and which problem does it solve? Link the issue: Fixes #123 -->
