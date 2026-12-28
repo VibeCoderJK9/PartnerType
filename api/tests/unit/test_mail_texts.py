@@ -120,3 +120,13 @@ def test_a_stored_sentence_writes_money_in_its_own_language(partner_user, monkey
         leads.create_lead(partner_user, {"client_name": "Anna", "client_email": "a@example.test",
                                          "company": "Acme", "value": 12000})
     assert "12\u00a0000,00 PLN" in told[0][2]
+
+
+@pytest.mark.parametrize("company, ending", [
+    ("Alfa sp. z o.o.", "w imieniu Alfa sp. z o.o."), ("Alfa", "w imieniu Alfa."),
+])
+def test_the_footer_ends_with_one_full_stop(monkeypatch, company, ending):
+    monkeypatch.setattr(email_service, "get", lambda key: company if key == "company_name" else "")
+    with use_language("pl"):
+        words = html.unescape(re.sub(r"<[^>]+>", " ", email_service._base_html("Tytuł", "Treść")))
+    assert re.search(re.escape(ending) + r"\s*$", words), words[-200:]

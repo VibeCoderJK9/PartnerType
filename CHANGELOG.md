@@ -52,6 +52,8 @@ All notable changes to this project are documented here. The format follows
   goes out in the background.
 - A message about the previous change showed on top of the bar for the ticked rows and blocked its
   buttons for a few seconds. It now shows under the page header.
+- The footer of an e-mail and the note about a discount code ended with two full stops after a name such as
+  "Alfa sp. z o.o.".
 - Deleting an instance's data (`destroy-data`) also deletes the settings and the password of its lead
   inbox.
 
