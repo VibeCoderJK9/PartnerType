@@ -255,7 +255,7 @@ class TestHistoryThatBlocksDeletion:
         finally:
             conn.close()
 
-        with pytest.raises(ValueError, match="potwierdzał wygrane"):
+        with pytest.raises(ValueError, match="potwierdzone wygrane"):
             delete_user(member["id"], admin_user)
         assert _exists(member["id"])
 
