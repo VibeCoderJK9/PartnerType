@@ -5,6 +5,7 @@ import { useAuth } from "../../../auth/AuthContext";
 import { useAsk } from "../../../components/Ask";
 import { Button, Card, SelectInput, StatusBadge } from "../../../components/FormControls";
 import { useToast } from "../../../components/Toast";
+import { closing } from "../../../company";
 import { useI18n } from "../../../i18n";
 import { OrderBadges, OrderStatus, useMoney } from "../../affiliate/parts";
 import { errorText } from "../settings/shared";
@@ -319,7 +320,7 @@ function SourceLines({ order }: { order: Order }) {
   }
   if (order.attribution === "code" && order.coupon_code) lines.push(t("aff_code_used", { code: order.coupon_code }));
   else if (order.coupon_ref) lines.push(t("aff_code_given", { code: order.coupon_ref }));
-  if (order.link_partner_name) lines.push(t("aff_link_overridden", { partner: order.link_partner_name }));
+  if (order.link_partner_name) lines.push(t("aff_link_overridden", { partner: closing(order.link_partner_name) }));
   return (
     <>
       {lines.map((line) => (

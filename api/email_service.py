@@ -165,7 +165,9 @@ def _base_html(title: str, content: str) -> str:
     mail is written in the language of the request that sends it (api/i18n.py).
     """
     company = " ".join(str(get("company_name") or "").split())
-    footer = (t("Message sent automatically by PartnerType on behalf of {company}.", company=company)
+    footer = (t("Message sent automatically by PartnerType on behalf of {company}.",
+                # `sp. z o.o.` brings its own full stop; the sentence already ends with one.
+                company=company.removesuffix("."))
               if company else t("Message sent automatically by PartnerType."))
     return email_layout.render(title, content, sender_name=company or "PartnerType",
                                footer=footer, has_logo=_logo() is not None,
