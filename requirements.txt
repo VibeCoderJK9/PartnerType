@@ -1,10 +1,10 @@
 # Runtime dependencies only. Development and test dependencies live in
 # requirements-dev.txt.
 bcrypt==5.1.0
-fastapi==0.168.4
+fastapi==0.170.1
 uvicorn==0.58.0
 pydantic==2.14.4
-psycopg[binary,pool]==3.3.10
+psycopg[binary,pool]==3.3.11
 alembic==1.20.1
 SQLAlchemy==2.1.10
 # Second factor: pyotp implements RFC 6238 so the six-digit code is not
